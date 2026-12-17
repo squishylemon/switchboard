@@ -1,0 +1,209 @@
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron'
+import { basename, join } from 'node:path'
+import { toolSummary } from './cli'
+import { existsSync } from 'node:fs'
+import { DEFAULT_MODELS, type ModelOption, type PermissionDecision, type SendRequest, type Settings } from '../shared/types'
+import { AccountManager } from './accounts'
+import { emit } from './events'
+import { allLogs, log } from './log'
+import { claudeVersion, dataDir, findClaude } from './paths'
+import { Installer } from './installer'
+import { SessionRunner } from './runner'
+import { listSessions, loadTranscript } from './sessions'
+import { store } from './store'
+
+let claudePath: string | null = null
+let claudeVer: string | null = null
+let models: ModelOption[] = DEFAULT_MODELS
+
+const appInfo = () => ({ claudePath, claudeVersion: claudeVer, dataDir: dataDir(), platform: process.platform })
+
+function detectClaude(): void {
+  claudePath = findClaude(store.data.settings.claudePath)
+  claudeVer = claudeVersion(claudePath)
+  log({ kind: claudePath ? 'info' : 'error', summary: claudePath ? `Using ${claudePath} (${claudeVer ?? 'version unknown'})` : 'Claude Code CLI not found' })
+  emit({ type: 'info', info: appInfo() })
+}
+
+const installer = new Installer((ok) => {
+  detectClaude()
+  if (!claudePath) {
+    return ok
+      ? 'The installer finished, but Switchboard still can’t find claude. Use “Locate claude…” to point to it.'
+      : null
+  }
+  accounts.refreshAll()
+  return null
+})
+
+const accounts = new AccountManager(() => claudePath)
+const runner = new SessionRunner(accounts, () => claudePath)
+accounts.onModels = (m) => {
+  if (!m.length) return
+  models = m
+  emit({ type: 'models', models })
+}
+
+// Tell the user when a session needs approval and Switchboard isn't in front.
+const activeNotes = new Set<Notification>()
+runner.onPermissionRequest = (pr, cwd) => {
+  const win = BrowserWindow.getAllWindows()[0]
+  if (!win || (win.isFocused() && !win.isMinimized())) return
+  win.flashFrame(true)
+  if (!store.data.settings.notifyOnPermission || !Notification.isSupported()) return
+  const title = listSessions().find((s) => s.id === pr.sessionId)?.title ?? basename(cwd)
+  const what =
+    pr.toolName === 'AskUserQuestion' ? 'Claude has a question for you'
+      : pr.toolName === 'ExitPlanMode' ? 'Claude wants you to approve a plan'
+      : `Allow ${pr.displayName ?? pr.toolName}${toolSummary(pr.toolName, pr.input) ? ': ' + toolSummary(pr.toolName, pr.input).slice(0, 120) : ''}?`
+  const note = new Notification({ title: `${title} needs your approval`, body: what, silent: false })
+  activeNotes.add(note) // keep a reference so the click handler isn't garbage-collected
+  const done = () => activeNotes.delete(note)
+  note.on('click', () => {
+    done()
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    emit({ type: 'focusSession', sessionId: pr.sessionId })
+  })
+  note.on('close', done)
+  note.show()
+}
+
+function createWindow(): void {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 960,
+    minHeight: 600,
+    title: 'Switchboard',
+    backgroundColor: '#16171a',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) {
+      e.preventDefault()
+      if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    }
+  })
+  win.on('focus', () => win.flashFrame(false))
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(__dirname, '../renderer/index.html'))
+}
+
+function handle(channel: string, fn: (...args: any[]) => any): void {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try {
+      return { ok: true, value: await fn(...args) }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+  })
+}
+
+function registerIpc(): void {
+  handle('app:info', () => appInfo())
+  handle('cli:detect', () => {
+    detectClaude()
+    if (claudePath) accounts.refreshAll()
+    return appInfo()
+  })
+  handle('cli:installState', () => installer.state)
+  handle('cli:install', () => installer.run())
+  handle('settings:get', () => store.data.settings)
+  handle('settings:set', (patch: Partial<Settings>) => {
+    const before = store.data.settings
+    store.data.settings = { ...before, ...patch }
+    store.save()
+    if (patch.claudePath !== undefined && patch.claudePath !== before.claudePath) detectClaude()
+    if (patch.usagePollMinutes !== undefined) accounts.startPolling()
+    if (patch.autoAllow) runner.applyAutoAllowToPending()
+    if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
+      for (const a of accounts.accounts) accounts.prepare(a)
+      runner.emitSessions()
+    }
+    emit({ type: 'settings', settings: store.data.settings })
+    return store.data.settings
+  })
+  handle('models:list', () => models)
+
+  handle('accounts:list', () => accounts.views())
+  handle('accounts:add', (label: string) => {
+    const acc = accounts.add(label)
+    accounts.login(acc.id)
+    return acc.id
+  })
+  handle('accounts:login', (id: string) => accounts.login(id))
+  handle('accounts:logout', (id: string) => accounts.logout(id))
+  handle('accounts:remove', (id: string) => accounts.remove(id))
+  handle('accounts:update', (id: string, patch: { label?: string; enabled?: boolean }) => accounts.update(id, patch))
+  handle('accounts:move', (id: string, delta: number) => accounts.move(id, delta))
+  handle('accounts:refresh', (id?: string) => (id ? accounts.refresh(id) : accounts.refreshAll()))
+
+  handle('sessions:list', () => listSessions())
+  handle('sessions:load', (id: string) => loadTranscript(id))
+  handle('sessions:send', (req: SendRequest) => {
+    store.data.settings.lastCwd = req.cwd
+    store.save()
+    return runner.send(req)
+  })
+  handle('sessions:interrupt', (id: string) => runner.interrupt(id))
+  handle('sessions:permission', (sid: string, rid: string, decision: PermissionDecision) => runner.respondPermission(sid, rid, decision))
+  handle('sessions:runtimes', () => runner.runtimes())
+
+  handle('log:list', () => allLogs())
+  handle('dialog:folder', async (defaultPath?: string) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const r = await dialog.showOpenDialog(win, {
+      properties: ['openDirectory'],
+      defaultPath: defaultPath && existsSync(defaultPath) ? defaultPath : undefined
+    })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  handle('dialog:file', async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'] })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  handle('shell:openPath', (p: string) => shell.openPath(p))
+}
+
+// Windows only shows notifications for an app with an AppUserModelID.
+if (process.platform === 'win32') app.setAppUserModelId('Switchboard')
+
+app.whenReady().then(() => {
+  detectClaude()
+  registerIpc()
+  createWindow()
+  for (const a of accounts.accounts) {
+    try {
+      accounts.prepare(a)
+    } catch (e) {
+      log({ kind: 'error', accountId: a.id, summary: (e as Error).message })
+    }
+  }
+  if (claudePath) accounts.refreshAll()
+  accounts.startPolling()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('before-quit', () => {
+  runner.shutdown()
+  store.flush()
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

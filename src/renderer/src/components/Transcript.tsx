@@ -1,0 +1,189 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleX, FileText, Globe, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
+import type { Block, SessionRuntime, TranscriptItem } from '../../../shared/types'
+import { useApp } from '../state'
+import { accountColor, mergeItems, toolSummary } from '../util'
+import { Markdown } from './Markdown'
+
+type ToolResult = Extract<Block, { kind: 'tool_result' }>
+
+function toolIcon(name: string) {
+  if (name === 'Bash' || name === 'PowerShell') return <SquareTerminal size={14} />
+  if (name === 'Read') return <FileText size={14} />
+  if (name === 'Edit' || name === 'Write' || name === 'MultiEdit' || name === 'NotebookEdit') return <Pencil size={14} />
+  if (name === 'Grep' || name === 'Glob') return <Search size={14} />
+  if (name === 'WebFetch' || name === 'WebSearch') return <Globe size={14} />
+  return <Wrench size={14} />
+}
+
+export function ToolInput({ name, input }: { name: string; input: any }) {
+  if (input && typeof input === 'object') {
+    if ((name === 'Edit' || name === 'MultiEdit') && ('old_string' in input || 'edits' in input)) {
+      const edits = input.edits ?? [{ old_string: input.old_string, new_string: input.new_string }]
+      return (
+        <div className="diff">
+          {edits.map((e: any, i: number) => (
+            <div key={i} className="diff-hunk">
+              {String(e.old_string ?? '').split('\n').map((l: string, j: number) => (
+                <div key={'o' + j} className="diff-del">- {l}</div>
+              ))}
+              {String(e.new_string ?? '').split('\n').map((l: string, j: number) => (
+                <div key={'n' + j} className="diff-add">+ {l}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )
+    }
+    if (name === 'Write' && typeof input.content === 'string') {
+      return <pre className="tool-pre">{input.content.length > 8000 ? input.content.slice(0, 8000) + '\n…' : input.content}</pre>
+    }
+    if ((name === 'Bash' || name === 'PowerShell') && typeof input.command === 'string') {
+      return <pre className="tool-pre">$ {input.command}</pre>
+    }
+  }
+  return <pre className="tool-pre">{JSON.stringify(input, null, 2)}</pre>
+}
+
+function ToolCard({ block, result, live }: { block: Extract<Block, { kind: 'tool_use' }>; result?: ToolResult; live: boolean }) {
+  const [open, setOpen] = useState(false)
+  const summary = toolSummary(block.name, block.input)
+  const state = result ? (result.isError ? 'error' : 'done') : live ? 'running' : 'unknown'
+  return (
+    <div className={`tool-card ${state}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="tool-icon">{toolIcon(block.name)}</span>
+        <span className="tool-name">{block.name}</span>
+        <span className="tool-summary">{summary}</span>
+        <span className="tool-state">
+          {state === 'running' && <LoaderCircle size={13} className="spin" />}
+          {state === 'done' && <CircleCheck size={13} />}
+          {state === 'error' && <CircleX size={13} />}
+        </span>
+      </button>
+      {open && (
+        <div className="tool-body">
+          <div className="tool-section-label">Input</div>
+          <ToolInput name={block.name} input={block.input} />
+          {result && (
+            <>
+              <div className="tool-section-label">{result.isError ? 'Error' : 'Output'}</div>
+              <pre className={`tool-pre ${result.isError ? 'err' : ''}`}>{result.content || '(no output)'}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Thinking({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="thinking">
+      <button className="thinking-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Brain size={13} /> Thinking {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+      </button>
+      {open && <div className="thinking-body">{text}</div>}
+    </div>
+  )
+}
+
+function AccountChip({ id }: { id: string }) {
+  const acc = useApp((s) => s.accounts.find((a) => a.id === id))
+  return (
+    <span className="acct-chip" title={acc?.email ?? undefined}>
+      <span className="dot" style={{ background: accountColor(id) }} />
+      {acc?.label ?? 'removed account'}
+    </span>
+  )
+}
+
+export function Transcript({ sessionId, items, runtime }: { sessionId: string; items: TranscriptItem[]; runtime?: SessionRuntime }) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+  const merged = useMemo(() => mergeItems(items), [items])
+  const results = useMemo(() => {
+    const m = new Map<string, ToolResult>()
+    for (const it of items) for (const b of it.blocks) if (b.kind === 'tool_result') m.set(b.toolUseId, b)
+    return m
+  }, [items])
+  const live = !!runtime && runtime.status !== 'idle' && runtime.status !== 'error'
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  })
+  useEffect(() => {
+    stick.current = true
+  }, [sessionId])
+
+  let lastAccount: string | null = null
+  return (
+    <div
+      className="transcript"
+      ref={scroller}
+      onScroll={(e) => {
+        const el = e.currentTarget
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+      }}
+    >
+      <div className="transcript-inner">
+        {merged.map((it, idx) => {
+          if (it.role === 'notice') {
+            return (
+              <div key={it.id + idx} className={`notice ${it.level ?? 'info'}`}>
+                {it.level === 'info' ? <Info size={13} /> : <TriangleAlert size={13} />}
+                <span>{it.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join(' ')}</span>
+              </div>
+            )
+          }
+          if (it.role === 'user') {
+            const visible = it.blocks.filter((b) => b.kind === 'text' || b.kind === 'image' || (b.kind === 'tool_result' && !hasToolUse(merged, b.toolUseId)))
+            if (!visible.length) return null
+            return (
+              <div key={it.id + idx} className="msg user">
+                <div className="bubble">
+                  {visible.map((b, i) =>
+                    b.kind === 'text' ? <div key={i} className="user-text">{b.text}</div> :
+                    b.kind === 'image' ? <div key={i} className="attach">[image]</div> :
+                    b.kind === 'tool_result' ? <pre key={i} className="tool-pre">{b.content}</pre> : null
+                  )}
+                </div>
+              </div>
+            )
+          }
+          const showAccount = it.accountId && it.accountId !== lastAccount
+          if (it.accountId) lastAccount = it.accountId
+          return (
+            <div key={it.id + idx} className={`msg assistant ${it.apiError ? 'api-error' : ''}`}>
+              {showAccount && <AccountChip id={it.accountId!} />}
+              {it.blocks.map((b, i) => {
+                if (b.kind === 'text') return it.apiError ? <div key={i} className="api-error-box"><TriangleAlert size={14} /> {b.text}</div> : <Markdown key={i} text={b.text} />
+                if (b.kind === 'thinking') return <Thinking key={i} text={b.text} />
+                if (b.kind === 'tool_use') return <ToolCard key={b.id} block={b} result={results.get(b.id)} live={live} />
+                return null
+              })}
+            </div>
+          )
+        })}
+        {runtime?.partial ? (
+          <div className="msg assistant streaming">
+            <Markdown text={runtime.partial} />
+            <span className="caret" />
+          </div>
+        ) : null}
+        {runtime?.pending.length ? (
+          <div className="notice waiting-note">
+            <ShieldQuestion size={14} /> Waiting for your approval below
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function hasToolUse(items: TranscriptItem[], id: string): boolean {
+  return items.some((it) => it.role === 'assistant' && it.blocks.some((b) => b.kind === 'tool_use' && b.id === id))
+}

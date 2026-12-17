@@ -1,0 +1,103 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Pause, Play, Trash2, X } from 'lucide-react'
+import type { LogEntry } from '../../../shared/types'
+import { useApp } from '../state'
+import { accountColor } from '../util'
+
+const KIND_LABEL: Record<LogEntry['kind'], string> = {
+  spawn: 'RUN',
+  exit: 'EXIT',
+  send: 'IN',
+  recv: 'OUT',
+  stderr: 'ERR',
+  info: 'INFO',
+  warn: 'WARN',
+  error: 'FAIL'
+}
+
+function pretty(raw?: string): string {
+  if (!raw) return ''
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2)
+  } catch {
+    return raw
+  }
+}
+
+export default function CommandLog() {
+  const logs = useApp((s) => s.logs)
+  const activeId = useApp((s) => s.activeId)
+  const accounts = useApp((s) => s.accounts)
+  const [onlyThis, setOnlyThis] = useState(false)
+  const [filter, setFilter] = useState('')
+  const [paused, setPaused] = useState<LogEntry[] | null>(null)
+  const [clearedAt, setClearedAt] = useState(0)
+  const [open, setOpen] = useState<number | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const stick = useRef(true)
+
+  const source = paused ?? logs
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase()
+    return source.filter(
+      (e) => e.id > clearedAt && (!onlyThis || !activeId || e.sessionId === activeId) && (!q || e.summary.toLowerCase().includes(q))
+    )
+  }, [source, onlyThis, activeId, filter, clearedAt])
+
+  useEffect(() => {
+    const el = scroller.current
+    if (el && stick.current) el.scrollTop = el.scrollHeight
+  }, [shown.length])
+
+  const label = (id: string | null) => (id ? accounts.find((a) => a.id === id)?.label ?? id : '')
+
+  return (
+    <section className="cmdlog" aria-label="Command log">
+      <div className="cmdlog-head">
+        <span className="cmdlog-title">Command log</span>
+        <div className="spacer" />
+        <button className="icon-btn" title={paused ? 'Resume' : 'Pause'} aria-label={paused ? 'Resume log' : 'Pause log'} onClick={() => setPaused(paused ? null : logs.slice())}>
+          {paused ? <Play size={14} /> : <Pause size={14} />}
+        </button>
+        <button className="icon-btn" title="Clear view" aria-label="Clear log view" onClick={() => setClearedAt(logs[logs.length - 1]?.id ?? 0)}>
+          <Trash2 size={14} />
+        </button>
+        <button className="icon-btn" title="Hide" aria-label="Hide command log" onClick={() => useApp.getState().toggleLog()}>
+          <X size={14} />
+        </button>
+      </div>
+      <div className="cmdlog-filters">
+        <input className="input small" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter log" />
+        <label className="check small">
+          <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> This session only
+        </label>
+      </div>
+      <div
+        className="cmdlog-list"
+        ref={scroller}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+        }}
+      >
+        {shown.map((e) => (
+          <div key={e.id} className={`log-row k-${e.kind} ${open === e.id ? 'open' : ''}`}>
+            <button className="log-line" onClick={() => setOpen(open === e.id ? null : e.id)} disabled={!e.raw}>
+              <span className="log-time">{new Date(e.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
+              <span className="log-kind">{KIND_LABEL[e.kind]}</span>
+              {e.accountId && (
+                <span className="log-acct" title={label(e.accountId)}>
+                  <span className="dot" style={{ background: accountColor(e.accountId) }} />
+                </span>
+              )}
+              {e.procId && <span className="log-proc">{e.procId}</span>}
+              <span className="log-summary">{e.summary}</span>
+            </button>
+            {open === e.id && e.raw && <pre className="log-raw">{pretty(e.raw)}</pre>}
+          </div>
+        ))}
+        {!shown.length && <div className="empty-hint">Nothing yet. Every claude command and message shows up here.</div>}
+      </div>
+    </section>
+  )
+}

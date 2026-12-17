@@ -1,0 +1,596 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
+import { RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy } from '../../../shared/types'
+import { api } from '../api'
+import { useApp, type SettingsTab } from '../state'
+import {
+  accountColor, addStats, combinedUsage, emptyStats, fmtReset, fmtTokens, fmtUsd, isLimited, planName, sumStats, totalTokens, usageScore
+} from '../util'
+import { UsageBar } from './UsageBar'
+import { MODES } from './SessionView'
+import { SetupCard } from './SetupCard'
+
+const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
+  { id: 'accounts', label: 'Accounts', icon: <Users size={15} /> },
+  { id: 'usage', label: 'Usage', icon: <Gauge size={15} /> },
+  { id: 'permissions', label: 'Permissions', icon: <ShieldCheck size={15} /> },
+  { id: 'general', label: 'General', icon: <SettingsIcon size={15} /> }
+]
+
+function act(p: Promise<unknown>) {
+  p.catch((e) => useApp.getState().showToast(e.message))
+}
+
+function StatusPill({ a }: { a: AccountView }) {
+  if (a.loginInProgress) return <span className="pill info">Signing in…</span>
+  if (!a.loggedIn) return <span className="pill muted">Not signed in</span>
+  if (!a.enabled) return <span className="pill muted">Off</span>
+  if (isLimited(a)) return <span className="pill hot">Limited until {fmtReset(a.limitedUntil)}</span>
+  return <span className="pill ok">Signed in</span>
+}
+
+function AccountCard({ a, index, count }: { a: AccountView; index: number; count: number }) {
+  const [editing, setEditing] = useState(false)
+  const [label, setLabel] = useState(a.label)
+  const [confirming, setConfirming] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  useEffect(() => setLabel(a.label), [a.label])
+
+  const saveLabel = () => {
+    setEditing(false)
+    if (label.trim() && label.trim() !== a.label) act(api.updateAccount(a.id, { label: label.trim() }))
+    else setLabel(a.label)
+  }
+
+  return (
+    <div className={`acct-card ${a.enabled ? '' : 'disabled'}`}>
+      <div className="acct-card-head">
+        <span className="dot big" style={{ background: accountColor(a.id) }} />
+        <div className="acct-ident">
+          {editing ? (
+            <input
+              className="input"
+              autoFocus
+              value={label}
+              aria-label="Account name"
+              onChange={(e) => setLabel(e.target.value)}
+              onBlur={saveLabel}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveLabel()
+                if (e.key === 'Escape') {
+                  setLabel(a.label)
+                  setEditing(false)
+                }
+              }}
+            />
+          ) : (
+            <button className="acct-name" onClick={() => setEditing(true)} title="Rename">
+              {a.label}
+            </button>
+          )}
+          <div className="acct-sub">
+            {a.email ?? 'No account signed in'}
+            {a.subscriptionType ? ` · ${planName(a.subscriptionType)}` : ''}
+            {a.organization ? ` · ${a.organization}` : ''}
+          </div>
+        </div>
+        <StatusPill a={a} />
+      </div>
+
+      {a.loggedIn && a.usage?.available && (
+        <div className="acct-usage">
+          <UsageBar label="5-hour" value={a.usage.fiveHour?.utilization ?? null} resetsAt={a.usage.fiveHour?.resetsAt} />
+          <UsageBar label="Weekly" value={a.usage.sevenDay?.utilization ?? null} resetsAt={a.usage.sevenDay?.resetsAt} />
+        </div>
+      )}
+      {a.lastError && <div className="acct-error">{a.lastError}</div>}
+
+      <div className="acct-actions">
+        {a.loggedIn ? (
+          <button className="btn" onClick={() => act(api.logout(a.id))}>
+            <LogOut size={14} /> Sign out
+          </button>
+        ) : (
+          <button className="btn primary" disabled={a.loginInProgress} onClick={() => act(api.login(a.id))}>
+            <LogIn size={14} /> {a.loginInProgress ? 'Waiting for sign-in…' : 'Sign in'}
+          </button>
+        )}
+        <button
+          className="btn"
+          disabled={refreshing}
+          onClick={() => {
+            setRefreshing(true)
+            api.refreshAccounts(a.id).catch((e) => useApp.getState().showToast(e.message)).finally(() => setRefreshing(false))
+          }}
+        >
+          <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> Refresh
+        </button>
+        <label className="check">
+          <input type="checkbox" checked={a.enabled} onChange={(e) => act(api.updateAccount(a.id, { enabled: e.target.checked }))} /> Use for new sessions
+        </label>
+        <div className="spacer" />
+        <button className="icon-btn" disabled={index === 0} onClick={() => act(api.moveAccount(a.id, -1))} title="Move up" aria-label="Move up">
+          <ArrowUp size={14} />
+        </button>
+        <button className="icon-btn" disabled={index === count - 1} onClick={() => act(api.moveAccount(a.id, 1))} title="Move down" aria-label="Move down">
+          <ArrowDown size={14} />
+        </button>
+        {confirming ? (
+          <span className="confirm">
+            Remove “{a.label}”? It is signed out and its login folder deleted. Shared sessions stay.
+            <button className="btn danger" onClick={() => act(api.removeAccount(a.id))}>
+              Remove {a.label}
+            </button>
+            <button className="btn" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <button className="icon-btn" onClick={() => setConfirming(true)} title="Remove account" aria-label={`Remove ${a.label}`}>
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function AccountsTab() {
+  const accounts = useApp((s) => s.accounts)
+  const settings = useApp((s) => s.settings)!
+  const info = useApp((s) => s.info)
+  const [label, setLabel] = useState('')
+  const [adding, setAdding] = useState(false)
+
+  const add = async () => {
+    setAdding(true)
+    try {
+      await api.addAccount(label || `Account ${accounts.length + 1}`)
+      setLabel('')
+    } catch (e) {
+      useApp.getState().showToast((e as Error).message)
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return (
+    <div className="tab">
+      <h2>Accounts</h2>
+      <p className="muted">
+        Each account signs in through the Claude Code CLI (<code>claude auth login</code>) and keeps its login in its own folder. Sessions, settings, skills and plugins are shared from{' '}
+        <code>{settings.sharedDir}</code>, so any account can pick up any session.
+      </p>
+      {!info?.claudePath && <SetupCard compact />}
+
+      <div className="add-account">
+        <input
+          className="input"
+          placeholder={`Name, e.g. "Personal" or "Work"`}
+          value={label}
+          aria-label="New account name"
+          onChange={(e) => setLabel(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+        />
+        <button className="btn primary" onClick={add} disabled={adding || !info?.claudePath}>
+          <LogIn size={14} /> Add and sign in
+        </button>
+      </div>
+      <p className="hint">A terminal window opens and your browser goes to the Claude sign-in page. Sign in with the account you want to add; the window closes when you're done.</p>
+
+      <div className="acct-list">
+        {accounts.length === 0 && <div className="empty-card">No accounts yet. Add your first one above.</div>}
+        {accounts.map((a, i) => (
+          <AccountCard key={a.id} a={a} index={i} count={accounts.length} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function UsageTab() {
+  const accounts = useApp((s) => s.accounts)
+  const [refreshing, setRefreshing] = useState(false)
+  const combined = combinedUsage(accounts)
+  const periods: [string, number][] = [['Today', 1], ['7 days', 7], ['30 days', 30]]
+  const totals = periods.map(([, d]) => accounts.reduce((acc, a) => addStats(acc, sumStats(a.stats, d)), emptyStats()))
+  const headroom = accounts
+    .filter((a) => a.loggedIn && a.enabled && !isLimited(a) && usageScore(a.usage) != null)
+    .sort((x, y) => (usageScore(x.usage) ?? 0) - (usageScore(y.usage) ?? 0))[0]
+
+  return (
+    <div className="tab">
+      <div className="tab-head">
+        <h2>Usage</h2>
+        <button
+          className="btn"
+          disabled={refreshing}
+          onClick={() => {
+            setRefreshing(true)
+            api.refreshAccounts().catch((e) => useApp.getState().showToast(e.message)).finally(() => setRefreshing(false))
+          }}
+        >
+          <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> Refresh all
+        </button>
+      </div>
+
+      <h3>All accounts</h3>
+      <div className="total-grid">
+        <div className="stat-card">
+          <UsageBar label="5-hour limit, average" value={combined.fiveHour} />
+        </div>
+        <div className="stat-card">
+          <UsageBar label="Weekly limit, average" value={combined.sevenDay} />
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Most headroom</div>
+          <div className="stat-value">{headroom ? headroom.label : '–'}</div>
+          <div className="stat-sub">{combined.counted} account{combined.counted === 1 ? '' : 's'} reporting plan limits</div>
+        </div>
+      </div>
+      <table className="table">
+        <thead>
+          <tr>
+            <th />
+            <th>Turns</th>
+            <th>Input</th>
+            <th>Output</th>
+            <th>Cache read</th>
+            <th>Cache write</th>
+            <th title="What these tokens would cost at API prices. Subscriptions don't bill this.">API-equivalent</th>
+          </tr>
+        </thead>
+        <tbody>
+          {periods.map(([name], i) => (
+            <tr key={name}>
+              <td>{name}</td>
+              <td>{totals[i].turns}</td>
+              <td>{fmtTokens(totals[i].inputTokens)}</td>
+              <td>{fmtTokens(totals[i].outputTokens)}</td>
+              <td>{fmtTokens(totals[i].cacheReadTokens)}</td>
+              <td>{fmtTokens(totals[i].cacheWriteTokens)}</td>
+              <td>{fmtUsd(totals[i].estCostUsd)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h3>By account</h3>
+      <div className="breakdown">
+        {accounts.length === 0 && <div className="empty-card">No accounts yet.</div>}
+        {accounts.map((a) => {
+          const today = sumStats(a.stats, 1)
+          const month = sumStats(a.stats, 30)
+          const u = a.usage
+          return (
+            <div key={a.id} className="breakdown-row">
+              <div className="breakdown-ident">
+                <span className="dot big" style={{ background: accountColor(a.id) }} />
+                <div>
+                  <div className="acct-name static">{a.label}</div>
+                  <div className="acct-sub">
+                    {a.email ?? 'Not signed in'}
+                    {a.subscriptionType ? ` · ${planName(a.subscriptionType)}` : ''}
+                  </div>
+                  <StatusPill a={a} />
+                </div>
+              </div>
+              <div className="breakdown-bars">
+                {u?.available ? (
+                  <>
+                    <UsageBar label="5-hour" value={u.fiveHour?.utilization ?? null} resetsAt={u.fiveHour?.resetsAt} />
+                    <UsageBar label="Weekly" value={u.sevenDay?.utilization ?? null} resetsAt={u.sevenDay?.resetsAt} />
+                    {u.sevenDayOpus?.utilization != null && <UsageBar label="Weekly · Opus" value={u.sevenDayOpus.utilization} resetsAt={u.sevenDayOpus.resetsAt} />}
+                    {u.sevenDaySonnet?.utilization != null && <UsageBar label="Weekly · Sonnet" value={u.sevenDaySonnet.utilization} resetsAt={u.sevenDaySonnet.resetsAt} />}
+                    {u.modelScoped.map((m) => (
+                      <UsageBar key={m.name} label={`Weekly · ${m.name}`} value={m.utilization} resetsAt={m.resetsAt} />
+                    ))}
+                    {u.extra?.enabled && (
+                      <div className="stat-sub">
+                        Extra usage: {u.extra.usedCredits ?? 0}
+                        {u.extra.monthlyLimit != null ? ` of ${u.extra.monthlyLimit}` : ''} {u.extra.currency ?? ''}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="muted small">{a.loggedIn ? (u?.error ? `Couldn't read plan limits: ${u.error}` : 'No plan-limit data yet. Press Refresh.') : 'Sign in to see plan limits.'}</div>
+                )}
+                {u?.fetchedAt ? <div className="stat-sub">Updated {new Date(u.fetchedAt).toLocaleTimeString()}</div> : null}
+              </div>
+              <div className="breakdown-stats">
+                <div>
+                  <span className="stat-label">Today</span> {today.turns} turns · {fmtTokens(totalTokens(today))} tokens · {fmtUsd(today.estCostUsd)}
+                </div>
+                <div>
+                  <span className="stat-label">30 days</span> {month.turns} turns · {fmtTokens(totalTokens(month))} tokens · {fmtUsd(month.estCostUsd)}
+                </div>
+                <div>
+                  <span className="stat-label">Live sessions</span> {a.liveSessions}
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      <p className="hint">
+        Plan limits are each account's own figures, read from the CLI's usage data. Token counts cover turns that Switchboard ran. The API-equivalent figure estimates what the same tokens would cost on the API; it isn't what your plan charges.
+      </p>
+    </div>
+  )
+}
+
+const STRATEGIES: { value: Strategy; label: string; desc: string }[] = [
+  {
+    value: 'session-least-used',
+    label: 'Per session, least used (recommended)',
+    desc: 'Each new session goes to the account with the most headroom and stays there, which keeps the prompt cache warm. It moves only when that account hits a limit.'
+  },
+  {
+    value: 'message-least-used',
+    label: 'Every message, least used',
+    desc: 'Each message goes to whichever account has the most headroom right now. Evens usage out most tightly, but switching mid-session re-reads the whole conversation uncached.'
+  },
+  {
+    value: 'fill-first',
+    label: 'Fill one, then the next',
+    desc: 'Use accounts in list order (reorder them under Accounts) and move on when one is nearly full.'
+  }
+]
+
+const MODE_DESC: Record<PermissionMode, string> = {
+  default: 'Claude asks before it edits files, runs commands or uses the web. Each request pops up for you to allow or deny.',
+  auto: 'Claude Code decides: routine actions go ahead, and anything risky is checked or sent to you.',
+  acceptEdits: 'File edits in the session’s folder go ahead without asking. Commands and web access still ask.',
+  plan: 'Claude only reads and plans, then asks you to approve the plan before it changes anything.',
+  bypassPermissions: 'Nothing asks, not even risky commands. Only for a throwaway folder or a sandbox.'
+}
+
+const AUTO_ALLOW: { key: keyof AutoAllow; label: string; desc: string; risky?: boolean }[] = [
+  {
+    key: 'edits',
+    label: 'Edit and create files in the session’s folder',
+    desc: 'Edit, Write and notebook edits. Files outside the folder, and folders such as .git, .claude and .vscode, still ask.'
+  },
+  { key: 'reads', label: 'Read files outside the session’s folder', desc: 'Read, Glob and Grep anywhere on this computer. Reading inside the folder never asks.' },
+  { key: 'commands', label: 'Run terminal commands', desc: 'Bash and PowerShell. Claude can then run any command, including ones that delete files or push code.', risky: true },
+  { key: 'web', label: 'Fetch web pages and search the web', desc: 'WebFetch and WebSearch.' },
+  { key: 'mcp', label: 'Use tools from MCP servers', desc: 'Any tool from a connected MCP server. Some can send messages or change data in other services.', risky: true },
+  { key: 'other', label: 'Other tools', desc: 'Sub-agents, skills and any other tool that asks.' }
+]
+
+const toLines = (text: string) => text.split('\n').map((s) => s.trim()).filter(Boolean)
+
+function RuleList({ id, label, value, placeholder, onSave }: { id: string; label: string; value: string[]; placeholder: string; onSave: (rules: string[]) => void }) {
+  const joined = value.join('\n')
+  const [text, setText] = useState(joined)
+  useEffect(() => setText(joined), [joined])
+  const bad = toLines(text).filter((l) => !RULE_RE.test(l))
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <textarea
+        id={id}
+        className="input rules"
+        rows={4}
+        spellCheck={false}
+        placeholder={placeholder}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => {
+          const lines = toLines(e.target.value)
+          if (lines.join('\n') !== joined) onSave(lines)
+        }}
+      />
+      {bad.length > 0 && (
+        <div className="field-warn">
+          <TriangleAlert size={13} />
+          <span>
+            Skipped, not a rule: {bad.map((b) => `“${b}”`).join(', ')}. A rule is a tool name, optionally followed by a pattern in brackets.
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PermissionsTab() {
+  const settings = useApp((s) => s.settings)!
+  const save = (patch: Partial<Settings>) => api.setSettings(patch).catch((e) => useApp.getState().showToast(e.message))
+
+  return (
+    <div className="tab">
+      <h2>Permissions</h2>
+      <p className="muted">
+        Claude asks before it edits files, runs commands or uses the web. Requests pop up for you to allow or deny, or you can choose what goes ahead without asking. These settings apply to every account.
+      </p>
+
+      <h3>Default mode for new sessions</h3>
+      <div className="radio-list" role="radiogroup" aria-label="Default permission mode">
+        {MODES.map((m) => (
+          <label key={m.value} className={`radio-card ${settings.defaultPermissionMode === m.value ? 'on' : ''}`}>
+            <input type="radio" name="perm-mode" checked={settings.defaultPermissionMode === m.value} onChange={() => save({ defaultPermissionMode: m.value })} />
+            <div>
+              <div className="radio-label">{m.label}</div>
+              <div className="hint">{MODE_DESC[m.value]}</div>
+            </div>
+          </label>
+        ))}
+      </div>
+      <p className="hint">You can change the mode for one session from the menu under the message box.</p>
+
+      <h3>Allow without asking</h3>
+      <div className="auto-list">
+        {AUTO_ALLOW.map((o) => (
+          <label key={o.key} className={`auto-row ${settings.autoAllow[o.key] ? 'on' : ''}`}>
+            <input type="checkbox" checked={settings.autoAllow[o.key]} onChange={(e) => save({ autoAllow: { ...settings.autoAllow, [o.key]: e.target.checked } })} />
+            <div>
+              <div className="radio-label">
+                {o.label} {o.risky && <span className="pill hot">Use with care</span>}
+              </div>
+              <div className="hint">{o.desc}</div>
+            </div>
+          </label>
+        ))}
+      </div>
+      <p className="hint">
+        Some requests always come to you: Claude’s questions and plans, Claude Code’s safety checks (such as writes to settings or git files, or work outside the session’s folder), and anything a hook or an “ask” rule sends to you. Each automatic approval is listed in the Command log.
+      </p>
+
+      <h3>Rules</h3>
+      <p className="muted small">
+        One Claude Code permission rule per line, such as <code>Bash(npm run test:*)</code>, <code>Edit(src/**)</code> or <code>WebFetch(domain:github.com)</code>. Deny rules win over allow rules. Changes take effect on each session’s next message.
+      </p>
+      <div className="grid2">
+        <RuleList id="allow-rules" label="Always allow" value={settings.allowRules} placeholder={'Bash(npm run test:*)\nBash(git status)'} onSave={(rules) => save({ allowRules: rules })} />
+        <RuleList id="deny-rules" label="Always deny" value={settings.denyRules} placeholder={'Bash(git push:*)\nRead(./.env)'} onSave={(rules) => save({ denyRules: rules })} />
+      </div>
+      <p className="hint">
+        “Always allow” in a popup saves the rule Claude Code suggests, usually in the project’s <code>.claude/settings.local.json</code>, which every account reads.
+      </p>
+
+      <h3>Notifications</h3>
+      <label className="check">
+        <input type="checkbox" checked={settings.notifyOnPermission} onChange={(e) => save({ notifyOnPermission: e.target.checked })} />
+        Show a desktop notification when a session needs approval and Switchboard isn’t in front
+      </label>
+    </div>
+  )
+}
+
+function GeneralTab() {
+  const settings = useApp((s) => s.settings)!
+  const info = useApp((s) => s.info)
+  const models = useApp((s) => s.models)
+  const save = (patch: Partial<Settings>) =>
+    api
+      .setSettings(patch)
+      .then(async () => useApp.setState({ info: await api.info() }))
+      .catch((e) => useApp.getState().showToast(e.message))
+
+  return (
+    <div className="tab">
+      <h2>General</h2>
+
+      <h3>Claude Code CLI</h3>
+      <div className="field">
+        <label htmlFor="claude-path">Path to claude</label>
+        <div className="row">
+          <input id="claude-path" className="input" placeholder="Auto-detect" defaultValue={settings.claudePath} onBlur={(e) => save({ claudePath: e.target.value.trim() })} />
+          <button className="btn" onClick={async () => { const p = await api.pickFile(); if (p) save({ claudePath: p }) }}>
+            <FolderOpen size={14} /> Browse
+          </button>
+        </div>
+        <div className="hint">{info?.claudePath ? `Using ${info.claudePath} · ${info.claudeVersion ?? 'version unknown'}` : 'Not found.'}</div>
+        {!info?.claudePath && <SetupCard compact />}
+      </div>
+      <div className="field">
+        <label htmlFor="shared-dir">Shared folder</label>
+        <div className="row">
+          <input id="shared-dir" className="input" defaultValue={settings.sharedDir} onBlur={(e) => e.target.value.trim() && save({ sharedDir: e.target.value.trim() })} />
+          <button className="btn" onClick={async () => { const p = await api.pickFolder(settings.sharedDir); if (p) save({ sharedDir: p }) }}>
+            <FolderOpen size={14} /> Browse
+          </button>
+        </div>
+        <div className="hint">Sessions, settings, skills and plugins in this folder are shared by every account. Normally your Claude Code folder (~/.claude).</div>
+      </div>
+
+      <h3>Balancing</h3>
+      <div className="radio-list" role="radiogroup" aria-label="Balancing strategy">
+        {STRATEGIES.map((s) => (
+          <label key={s.value} className={`radio-card ${settings.strategy === s.value ? 'on' : ''}`}>
+            <input type="radio" name="strategy" checked={settings.strategy === s.value} onChange={() => save({ strategy: s.value })} />
+            <div>
+              <div className="radio-label">{s.label}</div>
+              <div className="hint">{s.desc}</div>
+            </div>
+          </label>
+        ))}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={settings.autoFailover} onChange={(e) => save({ autoFailover: e.target.checked })} />
+        Move a session to another account automatically when its account hits a usage limit
+      </label>
+
+      <h3>Defaults for new sessions</h3>
+      <div className="grid2">
+        <div className="field">
+          <label htmlFor="def-model">Model</label>
+          <select id="def-model" className="select" value={settings.defaultModel} onChange={(e) => save({ defaultModel: e.target.value })}>
+            {models.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="def-effort">Effort</label>
+          <select id="def-effort" className="select" value={settings.defaultEffort} onChange={(e) => save({ defaultEffort: e.target.value as Effort })}>
+            {['default', 'low', 'medium', 'high', 'xhigh', 'max'].map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <p className="hint">
+        The default permission mode is under{' '}
+        <button className="link-btn" onClick={() => useApp.setState({ settingsTab: 'permissions' })}>
+          Permissions
+        </button>
+        .
+      </p>
+
+      <h3>Usage</h3>
+      <div className="field narrow">
+        <label htmlFor="poll">Refresh plan usage every (minutes)</label>
+        <input id="poll" className="input" type="number" min={1} max={120} defaultValue={settings.usagePollMinutes} onBlur={(e) => save({ usagePollMinutes: Math.max(1, Number(e.target.value) || 5) })} />
+      </div>
+
+      <h3>Data</h3>
+      <div className="field">
+        <label>Switchboard data folder</label>
+        <div className="row">
+          <code className="path">{info?.dataDir}</code>
+          <button className="btn" onClick={() => info && act(api.openPath(info.dataDir))}>
+            <FolderOpen size={14} /> Open
+          </button>
+        </div>
+        <div className="hint">Holds each account's login folder and Switchboard's own settings and usage history.</div>
+      </div>
+    </div>
+  )
+}
+
+export default function SettingsModal() {
+  const tab = useApp((s) => s.settingsTab)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && useApp.getState().closeSettings()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && useApp.getState().closeSettings()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Settings">
+        <nav className="modal-nav">
+          <div className="modal-nav-title">Settings</div>
+          {TABS.map((t) => (
+            <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => useApp.setState({ settingsTab: t.id })}>
+              {t.icon} {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="modal-body">
+          <button className="icon-btn modal-close" onClick={() => useApp.getState().closeSettings()} aria-label="Close settings">
+            <X size={16} />
+          </button>
+          {tab === 'accounts' && <AccountsTab />}
+          {tab === 'usage' && <UsageTab />}
+          {tab === 'permissions' && <PermissionsTab />}
+          {tab === 'general' && <GeneralTab />}
+        </div>
+      </div>
+    </div>
+  )
+}

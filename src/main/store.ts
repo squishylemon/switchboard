@@ -1,0 +1,98 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Account, AccountUsage, DayStats, Settings } from '../shared/types'
+import { dataDir, defaultSharedDir } from './paths'
+import { homedir } from 'node:os'
+
+interface Persisted {
+  version: 1
+  settings: Settings
+  accounts: Account[]
+  /** Sticky session → account assignment. */
+  sessionAccounts: Record<string, string>
+  usage: Record<string, AccountUsage>
+  /** accountId → YYYY-MM-DD → stats */
+  stats: Record<string, Record<string, DayStats>>
+  rr: number
+}
+
+const defaults = (): Persisted => ({
+  version: 1,
+  settings: {
+    claudePath: '',
+    sharedDir: defaultSharedDir(),
+    strategy: 'session-least-used',
+    autoFailover: true,
+    defaultModel: 'default',
+    defaultEffort: 'default',
+    defaultPermissionMode: 'default',
+    autoAllow: { edits: false, reads: false, commands: false, web: false, mcp: false, other: false },
+    allowRules: [],
+    denyRules: [],
+    notifyOnPermission: true,
+    usagePollMinutes: 5,
+    lastCwd: homedir()
+  },
+  accounts: [],
+  sessionAccounts: {},
+  usage: {},
+  stats: {},
+  rr: 0
+})
+
+class Store {
+  data: Persisted
+  private file: string
+  private timer: NodeJS.Timeout | null = null
+
+  constructor() {
+    const dir = dataDir()
+    mkdirSync(dir, { recursive: true })
+    this.file = join(dir, 'state.json')
+    this.data = defaults()
+    if (existsSync(this.file)) {
+      try {
+        const loaded = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Persisted>
+        const d = defaults()
+        this.data = {
+          ...d,
+          ...loaded,
+          settings: {
+            ...d.settings,
+            ...(loaded.settings || {}),
+            autoAllow: { ...d.settings.autoAllow, ...(loaded.settings?.autoAllow || {}) }
+          }
+        } as Persisted
+      } catch (e) {
+        console.error('state.json unreadable, starting fresh', e)
+      }
+    }
+  }
+
+  save(): void {
+    if (this.timer) return
+    this.timer = setTimeout(() => {
+      this.timer = null
+      this.flush()
+    }, 300)
+  }
+
+  flush(): void {
+    const tmp = this.file + '.tmp'
+    writeFileSync(tmp, JSON.stringify(this.data, null, 2))
+    renameSync(tmp, this.file)
+  }
+
+  addStats(accountId: string, delta: Partial<DayStats>): void {
+    const day = new Date().toISOString().slice(0, 10)
+    const byDay = (this.data.stats[accountId] ||= {})
+    const s = (byDay[day] ||= { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estCostUsd: 0 })
+    for (const [k, v] of Object.entries(delta) as [keyof DayStats, number][]) s[k] += v || 0
+    // keep ~90 days
+    const days = Object.keys(byDay).sort()
+    while (days.length > 90) delete byDay[days.shift()!]
+    this.save()
+  }
+}
+
+export const store = new Store()
