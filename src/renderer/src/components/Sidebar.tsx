@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, Plus, ScrollText, Search, Settings, Users } from 'lucide-react'
+import { ChevronDown, ChevronRight, SquarePen, Search, Settings, Users } from 'lucide-react'
 import { useApp } from '../state'
 import { accountColor, basename, combinedUsage, fmtRel } from '../util'
 import { UsageBar } from './UsageBar'
@@ -12,7 +12,6 @@ export default function Sidebar() {
   const activeId = useApp((s) => s.activeId)
   const runtimes = useApp((s) => s.runtimes)
   const accounts = useApp((s) => s.accounts)
-  const logOpen = useApp((s) => s.logOpen)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -34,14 +33,12 @@ export default function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-top">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden />
-          Switchboard
-        </div>
-        <button className="btn primary new-session-btn" onClick={() => useApp.getState().openSession(null)}>
-          <Plus size={15} /> New session
+      <div className="sidebar-head">
+        <button className={`new-session-btn ${activeId ? '' : 'on'}`} onClick={() => useApp.getState().openSession(null)} title="New session (Ctrl+N)">
+          <SquarePen size={16} /> New session
         </button>
+      </div>
+      <div className="sidebar-search">
         <label className="search">
           <Search size={14} />
           <input placeholder="Search sessions" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search sessions" />
@@ -98,24 +95,19 @@ export default function Sidebar() {
       </nav>
 
       <div className="sidebar-bottom">
-        <button className="usage-widget" onClick={() => useApp.getState().openSettings('usage')} title="Open usage breakdown">
+        <button className="usage-widget" onClick={() => useApp.getState().openSettings('usage')} title="Usage for each account">
           <div className="usage-widget-head">
             <Users size={13} />
             <span>
               {signedIn} of {accounts.length} account{accounts.length === 1 ? '' : 's'} signed in
             </span>
           </div>
-          <UsageBar compact label="5-hour (avg)" value={combined.fiveHour} />
-          <UsageBar compact label="Weekly (avg)" value={combined.sevenDay} />
+          <UsageBar compact label="5-hour, average" value={combined.fiveHour} />
+          <UsageBar compact label="Weekly, average" value={combined.sevenDay} />
         </button>
-        <div className="sidebar-actions">
-          <button className="btn ghost" onClick={() => useApp.getState().openSettings()}>
-            <Settings size={15} /> Settings
-          </button>
-          <button className={`btn ghost ${logOpen ? 'on' : ''}`} onClick={() => useApp.getState().toggleLog()} aria-pressed={logOpen}>
-            <ScrollText size={15} /> Command log
-          </button>
-        </div>
+        <button className="sidebar-row" onClick={() => useApp.getState().openSettings()} title="Settings (Ctrl+,)">
+          <Settings size={16} /> Settings
+        </button>
       </div>
     </aside>
   )

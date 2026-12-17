@@ -14,6 +14,8 @@ interface Persisted {
   /** accountId → YYYY-MM-DD → stats */
   stats: Record<string, Record<string, DayStats>>
   rr: number
+  /** Window chrome colours from the last theme, so the next launch opens in the right colours. */
+  ui: { background: string; titleBar: { color: string; symbolColor: string } }
 }
 
 const defaults = (): Persisted => ({
@@ -31,13 +33,18 @@ const defaults = (): Persisted => ({
     denyRules: [],
     notifyOnPermission: true,
     usagePollMinutes: 5,
-    lastCwd: homedir()
+    lastCwd: homedir(),
+    theme: 'builtin:dark',
+    themeLight: 'builtin:light',
+    themeDark: 'builtin:dark',
+    voice: { speakReplies: false, voiceName: '', rate: 1 }
   },
   accounts: [],
   sessionAccounts: {},
   usage: {},
   stats: {},
-  rr: 0
+  rr: 0,
+  ui: { background: '#181818', titleBar: { color: '#181818', symbolColor: '#e8e8e8' } }
 })
 
 class Store {
@@ -60,8 +67,10 @@ class Store {
           settings: {
             ...d.settings,
             ...(loaded.settings || {}),
-            autoAllow: { ...d.settings.autoAllow, ...(loaded.settings?.autoAllow || {}) }
-          }
+            autoAllow: { ...d.settings.autoAllow, ...(loaded.settings?.autoAllow || {}) },
+            voice: { ...d.settings.voice, ...(loaded.settings?.voice || {}) }
+          },
+          ui: { ...d.ui, ...(loaded.ui || {}) }
         } as Persisted
       } catch (e) {
         console.error('state.json unreadable, starting fresh', e)

@@ -1,31 +1,122 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { LoaderCircle, PanelRight, TriangleAlert, X } from 'lucide-react'
 import { useApp } from './state'
+import { api } from './api'
+import { activeThemeId, applyTheme, findTheme, resolveTheme } from './theme'
 import Sidebar from './components/Sidebar'
 import SessionView from './components/SessionView'
 import CommandLog from './components/CommandLog'
 import SettingsModal from './components/Settings'
 import { PermissionAlerts } from './components/PermissionCard'
-import { TriangleAlert, X } from 'lucide-react'
+
+function usePrefersDark(): boolean {
+  const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const on = () => setDark(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return dark
+}
+
+/** Keep the page in the chosen theme (or the one being edited, while the editor is open). */
+function useTheme(): void {
+  const settings = useApp((s) => s.settings)
+  const themes = useApp((s) => s.themes)
+  const preview = useApp((s) => s.themePreview)
+  const prefersDark = usePrefersDark()
+  useEffect(() => {
+    const t = preview ? resolveTheme(preview.id, preview.data) : findTheme(activeThemeId(settings, prefersDark), themes)
+    applyTheme(t, (c) => api.setWindowChrome(c).catch(() => {}))
+  }, [settings?.theme, settings?.themeLight, settings?.themeDark, themes, preview, prefersDark])
+}
+
+function Elapsed({ since }: { since: number | null }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => tick((x) => x + 1), 1000)
+    return () => clearInterval(t)
+  }, [])
+  if (!since) return null
+  const s = Math.floor((Date.now() - since) / 1000)
+  return <span>{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>
+}
+
+function Topbar() {
+  const activeId = useApp((s) => s.activeId)
+  const title = useApp((s) => s.sessions.find((x) => x.id === s.activeId)?.title)
+  const runtime = useApp((s) => (s.activeId ? s.runtimes[s.activeId] : undefined))
+  const logOpen = useApp((s) => s.logOpen)
+  const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
+  return (
+    <header className="topbar">
+      <div className="topbar-title">{activeId ? title ?? 'Session' : 'New session'}</div>
+      {busy && (
+        <span className={`topbar-status ${runtime!.status}`} role="status">
+          {runtime!.status === 'waiting' ? (
+            'Waiting for you'
+          ) : (
+            <>
+              <LoaderCircle size={13} className="spin" />
+              {runtime!.status === 'starting' ? 'Starting' : 'Working'} <Elapsed since={runtime!.startedAt} />
+            </>
+          )}
+        </span>
+      )}
+      {runtime?.status === 'error' && <span className="topbar-status error">Last turn failed</span>}
+      <div className="spacer" />
+      <button
+        className={`icon-btn ${logOpen ? 'on' : ''}`}
+        onClick={() => useApp.getState().toggleLog()}
+        aria-pressed={logOpen}
+        aria-label="Command log"
+        title={logOpen ? 'Hide the command log' : 'Show the command log: every claude command and message'}
+      >
+        <PanelRight size={16} />
+      </button>
+    </header>
+  )
+}
 
 export default function App() {
   const ready = useApp((s) => s.ready)
   const logOpen = useApp((s) => s.logOpen)
   const settingsOpen = useApp((s) => s.settingsOpen)
   const toast = useApp((s) => s.toast)
+  useTheme()
 
   useEffect(() => {
+    document.documentElement.classList.add(`platform-${navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'}`)
     useApp.getState().init().catch((e) => useApp.getState().showToast(String(e?.message ?? e)))
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        useApp.getState().closeSettings()
+        useApp.getState().openSession(null)
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault()
+        useApp.getState().openSettings()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  if (!ready) return <div className="boot">Starting Switchboard…</div>
+  if (!ready) return <div className="boot" />
 
   return (
-    <div className={`app ${logOpen ? 'with-log' : ''}`}>
+    <div className="app">
       <Sidebar />
-      <SessionView />
-      {logOpen && <CommandLog />}
-      {settingsOpen && <SettingsModal />}
-      <PermissionAlerts />
+      <div className={`workspace ${logOpen ? 'with-log' : ''}`}>
+        <Topbar />
+        <div className="workspace-body">
+          <SessionView />
+          {logOpen && <CommandLog />}
+        </div>
+      </div>
+      {settingsOpen ? <SettingsModal /> : <PermissionAlerts />}
       {toast && (
         <div className={`toast ${toast.level}`} role="alert">
           <TriangleAlert size={16} />

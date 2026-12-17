@@ -1,19 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
-import { RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy } from '../../../shared/types'
+import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
+import { EFFORT_LABEL, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
   accountColor, addStats, combinedUsage, emptyStats, fmtReset, fmtTokens, fmtUsd, isLimited, planName, sumStats, totalTokens, usageScore
 } from '../util'
 import { UsageBar } from './UsageBar'
-import { MODES } from './SessionView'
+import { MODES } from './Composer'
 import { SetupCard } from './SetupCard'
+import ThemesTab from './ThemesTab'
+import { canSpeak, speak, stopSpeaking, voices } from '../voice'
 
 const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: 'accounts', label: 'Accounts', icon: <Users size={15} /> },
   { id: 'usage', label: 'Usage', icon: <Gauge size={15} /> },
   { id: 'permissions', label: 'Permissions', icon: <ShieldCheck size={15} /> },
+  { id: 'themes', label: 'Themes', icon: <Palette size={15} /> },
   { id: 'general', label: 'General', icon: <SettingsIcon size={15} /> }
 ]
 
@@ -416,7 +419,7 @@ function PermissionsTab() {
           </label>
         ))}
       </div>
-      <p className="hint">You can change the mode for one session from the menu under the message box.</p>
+      <p className="hint">To change the mode for one session, use the shield menu under the message box.</p>
 
       <h3>Allow without asking</h3>
       <div className="auto-list">
@@ -425,7 +428,7 @@ function PermissionsTab() {
             <input type="checkbox" checked={settings.autoAllow[o.key]} onChange={(e) => save({ autoAllow: { ...settings.autoAllow, [o.key]: e.target.checked } })} />
             <div>
               <div className="radio-label">
-                {o.label} {o.risky && <span className="pill hot">Use with care</span>}
+                {o.label} {o.risky && <span className="pill warn">Use with care</span>}
               </div>
               <div className="hint">{o.desc}</div>
             </div>
@@ -454,6 +457,58 @@ function PermissionsTab() {
         Show a desktop notification when a session needs approval and Switchboard isn’t in front
       </label>
     </div>
+  )
+}
+
+function VoiceSection() {
+  const settings = useApp((s) => s.settings)!
+  const v = settings.voice
+  const [list, setList] = useState<SpeechSynthesisVoice[]>(() => voices())
+  useEffect(() => {
+    if (!canSpeak()) return
+    const on = () => setList(voices())
+    window.speechSynthesis.addEventListener('voiceschanged', on)
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', on)
+  }, [])
+  const save = (patch: Partial<Settings['voice']>) => api.setSettings({ voice: { ...v, ...patch } }).catch((e) => useApp.getState().showToast(e.message))
+  const isWin = navigator.userAgent.includes('Windows')
+  return (
+    <>
+      <h3>Voice</h3>
+      <label className="check">
+        <input type="checkbox" checked={v.speakReplies} onChange={(e) => { if (!e.target.checked) stopSpeaking(); save({ speakReplies: e.target.checked }) }} />
+        Read Claude’s replies aloud when they finish (the waveform button under the message box does the same)
+      </label>
+      <div className="grid2">
+        <div className="field">
+          <label htmlFor="voice-name">Voice</label>
+          <select id="voice-name" className="select" value={v.voiceName} onChange={(e) => save({ voiceName: e.target.value })} disabled={!canSpeak()}>
+            <option value="">System default</option>
+            {list.map((x) => (
+              <option key={x.name} value={x.name}>
+                {x.name}
+                {x.lang ? ` (${x.lang})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="voice-rate">Speed</label>
+          <div className="range-row">
+            <input id="voice-rate" type="range" min={0.5} max={2} step={0.1} value={v.rate} onChange={(e) => save({ rate: Number(e.target.value) })} />
+            <output htmlFor="voice-rate">{v.rate.toFixed(1)}×</output>
+            <button className="btn small" onClick={() => speak('This is how Claude’s replies will sound.', v)} disabled={!canSpeak()}>
+              <Play size={13} /> Test
+            </button>
+          </div>
+        </div>
+      </div>
+      <p className="hint">
+        {isWin
+          ? 'The mic button opens Windows voice typing (the same as Win + H), which types what you say into the message box. Code blocks are skipped when a reply is read aloud.'
+          : 'Use your system’s dictation to talk to Claude. Code blocks are skipped when a reply is read aloud.'}
+      </p>
+    </>
   )
 }
 
@@ -526,9 +581,9 @@ function GeneralTab() {
         <div className="field">
           <label htmlFor="def-effort">Effort</label>
           <select id="def-effort" className="select" value={settings.defaultEffort} onChange={(e) => save({ defaultEffort: e.target.value as Effort })}>
-            {['default', 'low', 'medium', 'high', 'xhigh', 'max'].map((x) => (
+            {(['default', 'low', 'medium', 'high', 'xhigh', 'max'] as Effort[]).map((x) => (
               <option key={x} value={x}>
-                {x}
+                {EFFORT_LABEL[x]}
               </option>
             ))}
           </select>
@@ -541,6 +596,8 @@ function GeneralTab() {
         </button>
         .
       </p>
+
+      <VoiceSection />
 
       <h3>Usage</h3>
       <div className="field narrow">
@@ -588,6 +645,7 @@ export default function SettingsModal() {
           {tab === 'accounts' && <AccountsTab />}
           {tab === 'usage' && <UsageTab />}
           {tab === 'permissions' && <PermissionsTab />}
+          {tab === 'themes' && <ThemesTab />}
           {tab === 'general' && <GeneralTab />}
         </div>
       </div>

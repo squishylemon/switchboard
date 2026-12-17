@@ -19,7 +19,10 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 - **Several accounts at once.** Sign in to as many Claude accounts as you like and spread sessions across them. When one hits its plan limit, the session moves to another and carries on.
 - **Real CLI underneath.** Each turn is a `claude` process. Nothing is reimplemented, and the Command log shows exactly what ran.
 - **Shared sessions.** Every account sees the same session history as your regular Claude Code install, so you can resume any session from any account.
-- **Per-session controls.** Choose the model, effort level and permission mode for each session, or pin it to one account.
+- **Per-session controls.** Choose the model, effort level, fast mode and permission mode for each session from the controls under the message box, or pin it to one account.
+- **Images and files.** Attach images, PDFs and text files with the + button, by pasting, or by dropping them on the window. Claude sees images and PDFs directly; other files are passed by path so Claude can open them with its own tools.
+- **Voice.** On Windows the mic button starts Windows voice typing. Switchboard can also read Claude's replies aloud when they finish.
+- **Themes.** Five built-in themes, light/dark that follows your system, and custom themes: change any colour, the fonts, rounding, spacing and widths, or add your own CSS, with a live preview. See the [theme guide](docs/THEMES.md).
 - **Permission popups.** Claude Code's permission questions, `AskUserQuestion` and plan approval come to you in the app, with desktop notifications when it's in the background.
 - **Usage meters.** 5-hour and weekly plan usage for each account, with reset times, plus token counts for the turns Switchboard runs.
 
@@ -41,6 +44,14 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
   <tr>
     <td align="center"><b>Manage accounts</b> and see each one's plan limits</td>
     <td align="center"><b>Track usage</b> across every account</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/composer.png" alt="A new session with the model menu open above the message box, listing Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5 with number shortcuts, an Effort submenu and More models"></td>
+    <td width="50%"><img src="docs/screenshots/themes.png" alt="Settings, Themes tab, with preview cards for the Dark, Light, Paper, Slate and High contrast themes and buttons for New theme, Import and Open themes folder"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Pick the model and effort</b> right under the message box</td>
+    <td align="center"><b>Choose or make a theme</b> with a live preview</td>
   </tr>
 </table>
 
@@ -128,6 +139,8 @@ scripts/
 
 - Removing an account signs it out and deletes its folder. The delete never follows a junction, so shared sessions are untouched.
 - Don't drive the same session from Switchboard and another Claude Code window at the same time; both would write to one transcript.
+- Fast mode (the switch next to the model) gives quicker replies on models that support it. On Claude plans it's billed as extra usage, so it's off by default.
+- Custom themes are JSON files in the `themes` folder inside the data folder. Edit one in any text editor and the app updates when you save.
 - A work or Team seat may have its own rules about personal use. Check them before adding one, and make sure the way you use several accounts fits Anthropic's terms.
 
 ## License

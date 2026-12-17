@@ -125,10 +125,12 @@ rl.on('line', (line) => {
       respond(m.request_id, {
         account: { email: profile.email, organization: profile.organization, subscriptionType: profile.subscriptionType, tokenSource: 'claude.ai' },
         models: [
-          { value: 'default', displayName: 'Default', description: 'Opus 5.5 for most work' },
-          { value: 'opus', displayName: 'Opus', description: 'Most capable for complex work' },
-          { value: 'sonnet', displayName: 'Sonnet', description: 'Fast and capable' },
-          { value: 'haiku', displayName: 'Haiku', description: 'Fastest, lightest' }
+          { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 for most work', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'], supportsFastMode: true },
+          { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'Most capable for complex work', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'], supportsFastMode: true },
+          { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', description: 'Fast and capable for everyday work', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+          { value: 'claude-fable-5-2', resolvedModel: 'claude-fable-5-2', displayName: 'Fable 5.2', description: 'For the hardest problems', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+          { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', description: 'Fastest for quick answers', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+          { value: 'claude-opus-4-8', resolvedModel: 'claude-opus-4-8', displayName: 'Opus 4.8', description: 'Previous Opus', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] }
         ]
       })
     } else if (sub === 'get_usage') {

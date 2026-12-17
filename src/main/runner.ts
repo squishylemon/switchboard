@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { RULE_RE, type PermissionDecision, type PermissionRequest, type SendRequest, type SessionRuntime, type TranscriptItem } from '../shared/types'
+import { basename } from 'node:path'
+import { RULE_RE, type Attachment, type Block, type PermissionDecision, type PermissionRequest, type SendRequest, type SessionRuntime, type TranscriptItem } from '../shared/types'
 import { AccountManager, parseResetTime } from './accounts'
 import { ClaudeProcess, toolSummary, type SpawnSpec } from './cli'
 import { emit } from './events'
@@ -50,6 +51,39 @@ function estimateCost(model: string, u: any): number {
   const cw1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0
   const cw5m = (u.cache_creation_input_tokens ?? 0) - cw1h
   return ((u.input_tokens ?? 0) * pin + cw5m * pin * 1.25 + cw1h * pin * 2 + (u.cache_read_input_tokens ?? 0) * pin * 0.1 + (u.output_tokens ?? 0) * pout) / 1e6
+}
+
+/**
+ * The user turn as API content blocks, and the blocks the transcript shows for it.
+ * Images go as image blocks, PDFs and text files as document blocks (the CLI passes them
+ * through), and anything else as a path Claude can open with its own tools.
+ */
+export function buildUserContent(text: string, attachments: Attachment[]): { content: string | unknown[]; display: Block[] } {
+  if (!attachments.length) return { content: text, display: [{ kind: 'text', text }] }
+  const content: unknown[] = []
+  const display: Block[] = []
+  const paths: string[] = []
+  for (const a of attachments) {
+    if (a.kind === 'image') {
+      content.push({ type: 'image', source: { type: 'base64', media_type: a.mediaType, data: a.data } })
+      display.push({ kind: 'image', mediaType: a.mediaType, src: `data:${a.mediaType};base64,${a.data}` })
+    } else if (a.kind === 'pdf') {
+      content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: a.data }, title: a.name })
+      display.push({ kind: 'file', name: a.name, mediaType: a.mediaType })
+    } else if (a.kind === 'text') {
+      // The title carries the path when there is one, so Claude knows which file to edit.
+      content.push({ type: 'document', source: { type: 'text', media_type: 'text/plain', data: a.text }, title: a.path ?? a.name })
+      display.push({ kind: 'file', name: a.name, mediaType: a.mediaType })
+    } else {
+      paths.push(a.path)
+      display.push({ kind: 'file', name: a.name || basename(a.path), mediaType: a.mediaType })
+    }
+  }
+  let t = text
+  if (paths.length) t += `${t ? '\n\n' : ''}Attached ${paths.length === 1 ? 'file' : 'files'}:\n${paths.map((p) => `- ${p}`).join('\n')}`
+  if (t) content.push({ type: 'text', text: t })
+  if (text) display.unshift({ kind: 'text', text })
+  return { content, display }
 }
 
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error'])
@@ -121,6 +155,7 @@ export class SessionRunner {
     const claude = this.claudePath()
     if (!claude) throw new Error('Claude Code CLI not found. Set its path in Settings → General.')
     if (!req.cwd || !existsSync(req.cwd)) throw new Error(`Working folder not found: ${req.cwd || '(none)'}`)
+    if (!req.text.trim() && !(req.attachments ?? []).length) throw new Error('Nothing to send.')
     const isNew = !req.sessionId
     const sessionId = req.sessionId ?? randomUUID()
     const l = this.getLive(sessionId, req.cwd)
@@ -156,16 +191,18 @@ export class SessionRunner {
       effort: req.effort,
       permissionMode: req.permissionMode,
       allowRules: cleanRules(store.data.settings.allowRules),
-      denyRules: cleanRules(store.data.settings.denyRules)
+      denyRules: cleanRules(store.data.settings.denyRules),
+      fast: !!req.fast
     }
+    const { content, display } = buildUserContent(req.text, req.attachments ?? [])
     this.ensureProcess(l, spec, claude)
     if (l.idleTimer) clearTimeout(l.idleTimer)
     l.sawOutput = false
     l.apiError = null
     l.failovers = 0
     l.usage.clear()
-    this.emitItem(l, { id: `local-${randomUUID()}`, role: 'user', blocks: [{ kind: 'text', text: req.text }], ts: Date.now(), accountId: acc.id })
-    l.proc!.sendUser(req.text)
+    this.emitItem(l, { id: `local-${randomUUID()}`, role: 'user', blocks: display, ts: Date.now(), accountId: acc.id })
+    l.proc!.sendUser(content)
     l.runtime.status = 'running'
     l.runtime.startedAt = Date.now()
     l.runtime.partial = ''
@@ -177,7 +214,8 @@ export class SessionRunner {
   private sameSpec(a: SpawnSpec, b: SpawnSpec): boolean {
     return a.accountId === b.accountId && a.cwd === b.cwd && a.sessionId === b.sessionId && (a.model ?? '') === (b.model ?? '') &&
       (a.effort ?? '') === (b.effort ?? '') && (a.permissionMode ?? '') === (b.permissionMode ?? '') &&
-      (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n')
+      (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n') &&
+      !!a.fast === !!b.fast
   }
 
   private ensureProcess(l: Live, spec: SpawnSpec, claude: string): void {

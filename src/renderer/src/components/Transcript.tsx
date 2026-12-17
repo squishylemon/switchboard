@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleX, FileText, Globe, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
+import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
 import type { Block, SessionRuntime, TranscriptItem } from '../../../shared/types'
 import { useApp } from '../state'
 import { accountColor, mergeItems, toolSummary } from '../util'
@@ -90,13 +90,56 @@ function Thinking({ text }: { text: string }) {
   )
 }
 
-function AccountChip({ id }: { id: string }) {
+/** Shown above a reply when a different account answered than the turn before. */
+function TurnAccount({ id }: { id: string }) {
   const acc = useApp((s) => s.accounts.find((a) => a.id === id))
   return (
-    <span className="acct-chip" title={acc?.email ?? undefined}>
+    <span className="turn-account" title={acc?.email ? `Answered by ${acc.label} (${acc.email})` : undefined}>
       <span className="dot" style={{ background: accountColor(id) }} />
-      {acc?.label ?? 'removed account'}
+      {acc?.label ?? 'Removed account'}
     </span>
+  )
+}
+
+function UserMessage({ blocks }: { blocks: Block[] }) {
+  const [zoom, setZoom] = useState<string | null>(null)
+  const files = blocks.filter((b) => b.kind === 'image' || b.kind === 'file')
+  const texts = blocks.filter((b) => b.kind === 'text' || b.kind === 'tool_result')
+  return (
+    <div className="msg user">
+      {files.length > 0 && (
+        <div className="msg-attachments">
+          {files.map((b, i) =>
+            b.kind === 'image' && b.src ? (
+              <button key={i} className="msg-image" onClick={() => setZoom(b.src!)} aria-label="View image">
+                <img src={b.src} alt="Attached image" />
+              </button>
+            ) : (
+              <div key={i} className="attach-item" title={b.kind === 'file' ? b.name : 'Image'}>
+                {b.kind === 'image' ? <ImageIcon size={18} className="attach-icon" /> : <FileText size={18} className="attach-icon" />}
+                <div className="attach-meta">
+                  <span className="attach-name">{b.kind === 'file' ? b.name : 'Image'}</span>
+                  <span className="attach-size">{b.kind === 'file' ? (b.mediaType === 'application/pdf' ? 'PDF' : 'File') : 'Not stored in the transcript'}</span>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      )}
+      {texts.length > 0 && (
+        <div className="bubble">
+          {texts.map((b, i) =>
+            b.kind === 'text' ? <div key={i} className="user-text">{b.text}</div> :
+            b.kind === 'tool_result' ? <pre key={i} className="tool-pre">{b.content}</pre> : null
+          )}
+        </div>
+      )}
+      {zoom && (
+        <div className="lightbox" onClick={() => setZoom(null)} role="dialog" aria-label="Image">
+          <img src={zoom} alt="" />
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -140,25 +183,15 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
             )
           }
           if (it.role === 'user') {
-            const visible = it.blocks.filter((b) => b.kind === 'text' || b.kind === 'image' || (b.kind === 'tool_result' && !hasToolUse(merged, b.toolUseId)))
+            const visible = it.blocks.filter((b) => b.kind === 'text' || b.kind === 'image' || b.kind === 'file' || (b.kind === 'tool_result' && !hasToolUse(merged, b.toolUseId)))
             if (!visible.length) return null
-            return (
-              <div key={it.id + idx} className="msg user">
-                <div className="bubble">
-                  {visible.map((b, i) =>
-                    b.kind === 'text' ? <div key={i} className="user-text">{b.text}</div> :
-                    b.kind === 'image' ? <div key={i} className="attach">[image]</div> :
-                    b.kind === 'tool_result' ? <pre key={i} className="tool-pre">{b.content}</pre> : null
-                  )}
-                </div>
-              </div>
-            )
+            return <UserMessage key={it.id + idx} blocks={visible} />
           }
           const showAccount = it.accountId && it.accountId !== lastAccount
           if (it.accountId) lastAccount = it.accountId
           return (
             <div key={it.id + idx} className={`msg assistant ${it.apiError ? 'api-error' : ''}`}>
-              {showAccount && <AccountChip id={it.accountId!} />}
+              {showAccount && <TurnAccount id={it.accountId!} />}
               {it.blocks.map((b, i) => {
                 if (b.kind === 'text') return it.apiError ? <div key={i} className="api-error-box"><TriangleAlert size={14} /> {b.text}</div> : <Markdown key={i} text={b.text} />
                 if (b.kind === 'thinking') return <Thinking key={i} text={b.text} />

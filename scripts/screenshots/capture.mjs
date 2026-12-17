@@ -128,7 +128,7 @@ try {
   // Wait until every account has reported in through the fake CLI.
   await waitFor(`document.querySelector('.usage-widget')?.textContent.includes('3 of 3')`, 'accounts to sign in')
   // The command log starts open; close it for the first shots.
-  if (await evaluate(`!!document.querySelector('.app.with-log')`)) await click('.sidebar-actions button', 'Command log')
+  if (await evaluate(`!!document.querySelector('.workspace.with-log')`)) await click('.topbar button[aria-label="Command log"]')
 
   // 1. A finished session with tool calls and a Markdown answer.
   await click('.session-row', 'Add CSV export')
@@ -138,7 +138,7 @@ try {
   await shot('session')
 
   // 2. Settings: accounts and usage. Taken before the live turn so its popup isn't in the way.
-  await click('.sidebar-actions button', 'Settings')
+  await click('.sidebar-row', 'Settings')
   await click('.modal-nav button', 'Accounts')
   await waitFor(`document.querySelector('.acct-card-head')`, 'the accounts tab')
   await shot('accounts')
@@ -150,14 +150,32 @@ try {
 
   // 3. A live turn waiting on a permission prompt, then the same moment with the command log.
   await click('.session-row', 'Fix proration')
-  await waitFor(`document.querySelector('.session-head-title')?.textContent.includes('proration')`, 'the proration session')
+  await waitFor(`document.querySelector('.topbar-title')?.textContent.includes('proration')`, 'the proration session')
   await type('.composer textarea', 'Go ahead and run them.')
   await click('.send-btn')
   await waitFor(`document.querySelector('.perm-dock-wrap')`, 'the permission prompt')
   await shot('permission')
-  await click('.sidebar-actions button', 'Command log')
-  await waitFor(`document.querySelector('.app.with-log')`, 'the command log')
+  await click('.topbar button[aria-label="Command log"]')
+  await waitFor(`document.querySelector('.workspace.with-log')`, 'the command log')
   await shot('command-log')
+  await click('.topbar button[aria-label="Command log"]')
+  await waitFor(`!document.querySelector('.workspace.with-log')`, 'the command log to close')
+
+  // 4. The model menu, on a new session. Hide the other session's permission popup first.
+  await click('.new-session-btn')
+  await click('.perm-alert button[title^="Hide"]')
+  await waitFor(`document.querySelector('.new-session h1')`, 'the new session view')
+  await type('.composer textarea', 'Add a dark mode toggle to the settings page')
+  await click('.composer-foot .chip-btn', 'Opus 5.5')
+  await waitFor(`document.querySelector('.menu[aria-label="Model"]')`, 'the model menu')
+  await shot('composer')
+  await evaluate(`document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+
+  // 5. Settings: themes.
+  await click('.sidebar-row', 'Settings')
+  await click('.modal-nav button', 'Themes')
+  await waitFor(`document.querySelectorAll('.theme-card').length >= 5`, 'the themes tab')
+  await shot('themes')
 } finally {
   ws.close()
   app.kill()

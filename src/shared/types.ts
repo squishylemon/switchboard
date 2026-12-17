@@ -3,6 +3,15 @@
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
+export const EFFORT_LABEL: Record<Effort, string> = {
+  default: 'Default',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra',
+  max: 'Max'
+}
+
 /**
  * How the app picks an account for a turn.
  * - session-least-used: a new session goes to the least-used account and stays there (keeps the prompt cache warm).
@@ -110,6 +119,21 @@ export interface Settings {
   usagePollMinutes: number
   /** Last working folder used for a new session. */
   lastCwd: string
+  /** Theme id ('builtin:dark', 'file:my-theme.json') or 'system' to follow the OS light/dark setting. */
+  theme: string
+  /** Themes used when `theme` is 'system'. */
+  themeLight: string
+  themeDark: string
+  voice: VoiceSettings
+}
+
+export interface VoiceSettings {
+  /** Read each finished reply aloud. */
+  speakReplies: boolean
+  /** speechSynthesis voice name; empty = system default. */
+  voiceName: string
+  /** 0.5 to 2. */
+  rate: number
 }
 
 export interface SessionSummary {
@@ -126,7 +150,8 @@ export type Block =
   | { kind: 'thinking'; text: string }
   | { kind: 'tool_use'; id: string; name: string; input: unknown }
   | { kind: 'tool_result'; toolUseId: string; content: string; isError: boolean }
-  | { kind: 'image'; mediaType: string }
+  | { kind: 'image'; mediaType: string; /** data: URL, when the transcript holds the image itself */ src?: string }
+  | { kind: 'file'; name: string; mediaType: string }
 
 export interface TranscriptItem {
   /** Message id (assistant blocks with the same id are merged in the UI). */
@@ -193,21 +218,48 @@ export interface LogEntry {
   raw?: string
 }
 
+/** A file or image sent with a message. */
+export type Attachment =
+  | { kind: 'image'; name: string; mediaType: string; /** base64, no data: prefix */ data: string }
+  | { kind: 'pdf'; name: string; mediaType: 'application/pdf'; data: string }
+  | { kind: 'text'; name: string; mediaType: string; text: string; path: string | null }
+  /** Anything Claude can't read inline: passed as a path for Claude to open with its tools. */
+  | { kind: 'path'; name: string; mediaType: string; path: string }
+
 export interface SendRequest {
   sessionId: string | null
   cwd: string
   text: string
+  attachments: Attachment[]
   model: string
   effort: Effort
   permissionMode: PermissionMode
   /** Force a specific account for this session (null = automatic). */
   accountId: string | null
+  /** Fast mode (--settings fastMode), for models that support it. */
+  fast: boolean
 }
 
 export interface ModelOption {
   value: string
   label: string
   description: string
+  /** The model id an alias resolves to, e.g. opus → claude-opus-5-5. */
+  resolved?: string
+  /** Effort levels the model accepts; empty = no effort control. */
+  efforts?: string[]
+  fast?: boolean
+}
+
+/** A theme file in the themes folder. */
+export interface ThemeFileEntry {
+  /** 'file:<file name>' */
+  id: string
+  file: string
+  /** Parsed JSON, or null when the file isn't valid JSON. */
+  data: unknown
+  error: string | null
+  mtime: number
 }
 
 export interface AppInfo {
@@ -240,10 +292,14 @@ export type MainEvent =
   | { type: 'log'; entry: LogEntry }
   | { type: 'settings'; settings: Settings }
   | { type: 'models'; models: ModelOption[] }
+  | { type: 'themes'; themes: ThemeFileEntry[] }
 
+const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
+
+/** Shown until an account reports the CLI's own list. */
 export const DEFAULT_MODELS: ModelOption[] = [
-  { value: 'default', label: 'Default', description: 'The CLI default model' },
-  { value: 'opus', label: 'Opus', description: 'Most capable for everyday complex work' },
-  { value: 'sonnet', label: 'Sonnet', description: 'Fast and capable' },
-  { value: 'haiku', label: 'Haiku', description: 'Fastest, lightest' }
+  { value: 'default', label: 'Default (recommended)', description: 'The CLI default model', efforts: ALL_EFFORTS },
+  { value: 'opus', label: 'Opus', description: 'For complex work and everyday tasks', efforts: ALL_EFFORTS, fast: true },
+  { value: 'sonnet', label: 'Sonnet', description: 'Most efficient for simpler tasks', efforts: ALL_EFFORTS },
+  { value: 'haiku', label: 'Haiku', description: 'Fastest for quick answers', efforts: ALL_EFFORTS }
 ]

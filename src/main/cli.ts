@@ -1,7 +1,9 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { launchCommand } from './paths'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { dataDir, launchCommand } from './paths'
 import { log } from './log'
 
 export interface SpawnSpec {
@@ -16,7 +18,16 @@ export interface SpawnSpec {
   /** Claude Code permission rules (--allowedTools / --disallowedTools). */
   allowRules?: string[]
   denyRules?: string[]
+  /** Fast mode. The CLI only allows it from flag settings (--settings) when driven over stdio. */
+  fast?: boolean
   probe?: boolean
+}
+
+/** A settings file that turns fast mode on, passed with --settings. A file keeps JSON quoting out of cmd.exe. */
+function fastSettingsFile(): string {
+  const file = join(dataDir(), 'fast-mode.json')
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ fastMode: true }) + '\n')
+  return file
 }
 
 export function buildArgs(spec: SpawnSpec): string[] {
@@ -38,6 +49,7 @@ export function buildArgs(spec: SpawnSpec): string[] {
   }
   // Variadic flags: each rule is its own argument, and nothing positional follows (the prompt
   // goes over stdin), so they can't swallow anything else.
+  if (spec.fast) a.push('--settings', fastSettingsFile())
   if (spec.allowRules?.length) a.push('--allowedTools', ...spec.allowRules)
   if (spec.denyRules?.length) a.push('--disallowedTools', ...spec.denyRules)
   return a
@@ -69,7 +81,12 @@ export function summarize(m: any): string {
     case 'user': {
       const c = m.message?.content
       if (typeof c === 'string') return `user  ${clip(c)}`
-      const parts = (c ?? []).map((b: any) => (b.type === 'tool_result' ? `tool_result${b.is_error ? ' (error)' : ''}` : b.type === 'text' ? `text: ${clip(b.text, 80)}` : b.type))
+      const parts = (c ?? []).map((b: any) =>
+        b.type === 'tool_result' ? `tool_result${b.is_error ? ' (error)' : ''}` :
+        b.type === 'text' ? `text: ${clip(b.text, 80)}` :
+        b.type === 'image' ? `image ${b.source?.media_type ?? ''}` :
+        b.type === 'document' ? `document ${b.title ?? b.source?.media_type ?? ''}` : b.type
+      )
       return `user  ${parts.join(' | ')}`
     }
     case 'result':
@@ -262,9 +279,10 @@ export class ClaudeProcess extends EventEmitter {
     })
   }
 
-  sendUser(text: string): void {
+  /** Send a user turn: plain text, or API content blocks (text, image, document). */
+  sendUser(content: string | unknown[]): void {
     this.busy = true
-    this.send({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.spec.sessionId ?? '' })
+    this.send({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.spec.sessionId ?? '' })
   }
 
   respond(requestId: string, response: Record<string, unknown>): void {
