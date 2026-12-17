@@ -13,6 +13,9 @@ import { listSessions, loadTranscript } from './sessions'
 import { store } from './store'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
+// electron-vite copies the file into out/ (which is what gets packaged) and resolves this to its path
+// there. Keep it out of resources/: electron-vite treats that as a public dir and leaves files in place.
+import windowIcon from './assets/icon.png?asset'
 
 // With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev
 // or demo instance never shares UI state with the real one.
@@ -84,6 +87,9 @@ function createWindow(): void {
     process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } }
       : { titleBarStyle: 'hidden' as const, titleBarOverlay: { ...store.data.ui.titleBar, height: TITLEBAR_HEIGHT } }
+  // Installed Windows and macOS builds take the icon from the .exe / .app. Linux windows, and the
+  // dev electron.exe on Windows, would otherwise show the default Electron icon.
+  const icon = process.platform === 'linux' || (process.platform === 'win32' && !app.isPackaged) ? { icon: windowIcon } : {}
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -93,6 +99,7 @@ function createWindow(): void {
     backgroundColor: store.data.ui.background,
     autoHideMenuBar: true,
     ...chrome,
+    ...icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
