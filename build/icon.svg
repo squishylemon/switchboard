@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Switchboard app icon: an S-shaped patch cord with a plug at each end.
+       Tile follows the 1024 px macOS grid (824 px body, 100 px inset) so it also reads at 16–32 px. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#c96442"/>
+  <path d="M 595.44 310.56 A 118 118 0 1 0 512 512 A 118 118 0 1 1 428.56 713.44" fill="none" stroke="#fff7f2" stroke-width="84" stroke-linecap="round"/>
+  <circle cx="595.44" cy="310.56" r="66" fill="#1c1c1c"/>
+  <circle cx="428.56" cy="713.44" r="66" fill="#1c1c1c"/>
+</svg>
