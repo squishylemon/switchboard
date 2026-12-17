@@ -4,12 +4,18 @@
   "version": "0.1.0",
   "description": "Multi-account desktop GUI for the Claude Code CLI. Runs `claude` underneath and shows every command it runs.",
   "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/squishylemon/switchboard.git"
+  },
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "screenshots": "electron-vite build && node scripts/screenshots/capture.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

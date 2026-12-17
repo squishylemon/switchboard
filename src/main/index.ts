@@ -12,6 +12,10 @@ import { SessionRunner } from './runner'
 import { listSessions, loadTranscript } from './sessions'
 import { store } from './store'
 
+// With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev
+// or demo instance never shares UI state with the real one.
+if (process.env.SWITCHBOARD_DATA_DIR) app.setPath('userData', join(dataDir(), 'chromium'))
+
 let claudePath: string | null = null
 let claudeVer: string | null = null
 let models: ModelOption[] = DEFAULT_MODELS

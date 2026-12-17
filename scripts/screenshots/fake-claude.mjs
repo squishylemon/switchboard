@@ -1,0 +1,150 @@
+// A stand-in for the `claude` CLI, used only to take README screenshots with made-up data.
+// It speaks just enough of the stream-json protocol for Switchboard: initialize, get_usage,
+// interrupt, and one scripted turn that asks for permission to run a command.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { createInterface } from 'node:readline'
+
+const args = process.argv.slice(2)
+if (args.includes('--version')) {
+  console.log('2.3.0 (Claude Code)')
+  process.exit(0)
+}
+
+// seed.mjs writes each demo account's identity and plan usage into its config folder.
+let profile = { email: 'demo@example.com', organization: null, subscriptionType: 'max', fiveHour: 20, sevenDay: 30 }
+try {
+  profile = { ...profile, ...JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? '', 'demo-account.json'), 'utf8')) }
+} catch {
+  /* defaults */
+}
+
+const flag = (name) => {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : null
+}
+const sessionId = flag('--resume') ?? flag('--session-id') ?? randomUUID()
+const permissionMode = flag('--permission-mode') ?? 'default'
+const model = 'claude-opus-5-5'
+
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const inHours = (h) => new Date(Date.now() + h * 3600_000).toISOString()
+
+const waiting = new Map()
+let inited = false
+
+function respond(requestId, response) {
+  out({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })
+}
+
+function ask(request) {
+  const request_id = randomUUID()
+  out({ type: 'control_request', request_id, request })
+  return new Promise((resolve) => waiting.set(request_id, resolve))
+}
+
+function init() {
+  if (inited) return
+  inited = true
+  out({ type: 'system', subtype: 'init', model, permissionMode, session_id: sessionId, tools: [], cwd: process.cwd() })
+}
+
+async function streamText(text) {
+  out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } })
+  for (const word of text.split(/(?<= )/)) {
+    out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: word } } })
+    await sleep(15)
+  }
+}
+
+const usage = { input_tokens: 2400, output_tokens: 610, cache_read_input_tokens: 48200, cache_creation_input_tokens: 1900 }
+const assistant = (content) => out({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, message: { id: `msg_${randomUUID()}`, role: 'assistant', model, content, usage } })
+
+async function turn() {
+  init()
+  const started = Date.now()
+  const intro = "I'll run the test suite first to see what's failing."
+  await streamText(intro)
+  const toolId = `toolu_${randomUUID().slice(0, 12)}`
+  const input = { command: 'npm test -- --run src/billing', description: 'Run the billing tests' }
+  assistant([{ type: 'text', text: intro }, { type: 'tool_use', id: toolId, name: 'Bash', input }])
+  const decision = await ask({
+    subtype: 'can_use_tool',
+    tool_name: 'Bash',
+    tool_use_id: toolId,
+    input,
+    description: 'Run the billing tests',
+    permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npm test:*' }], behavior: 'allow', destination: 'localSettings' }]
+  })
+  const allowed = decision?.behavior === 'allow'
+  out({
+    type: 'user',
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: toolId,
+          is_error: !allowed,
+          content: allowed
+            ? ' ✓ src/billing/invoice.test.ts (14 tests)\n ✗ src/billing/proration.test.ts (1 failed)\n\n  Expected 1666, received 1667'
+            : 'The user denied this command.'
+        }
+      ]
+    }
+  })
+  const answer = allowed
+    ? 'One failure: `prorate()` rounds half-cents up, so a mid-cycle upgrade bills one cent too much. Switching it to banker\'s rounding fixes the test.'
+    : "OK, I won't run the tests. Tell me how you'd like to check the change instead."
+  await streamText(answer)
+  assistant([{ type: 'text', text: answer }])
+  out({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, num_turns: 2, result: answer, session_id: sessionId })
+}
+
+const rl = createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  let m
+  try {
+    m = JSON.parse(line)
+  } catch {
+    return
+  }
+  if (m.type === 'control_response') {
+    const r = m.response ?? {}
+    waiting.get(r.request_id)?.(r.response)
+    waiting.delete(r.request_id)
+    return
+  }
+  if (m.type === 'control_request') {
+    const sub = m.request?.subtype
+    if (sub === 'initialize') {
+      respond(m.request_id, {
+        account: { email: profile.email, organization: profile.organization, subscriptionType: profile.subscriptionType, tokenSource: 'claude.ai' },
+        models: [
+          { value: 'default', displayName: 'Default', description: 'Opus 5.5 for most work' },
+          { value: 'opus', displayName: 'Opus', description: 'Most capable for complex work' },
+          { value: 'sonnet', displayName: 'Sonnet', description: 'Fast and capable' },
+          { value: 'haiku', displayName: 'Haiku', description: 'Fastest, lightest' }
+        ]
+      })
+    } else if (sub === 'get_usage') {
+      respond(m.request_id, {
+        subscription_type: profile.subscriptionType,
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: profile.fiveHour, resets_at: inHours(2.4) },
+          seven_day: { utilization: profile.sevenDay, resets_at: inHours(80) }
+        }
+      })
+    } else {
+      respond(m.request_id, {})
+    }
+    return
+  }
+  if (m.type === 'user') turn()
+})
+rl.on('close', () => process.exit(0))

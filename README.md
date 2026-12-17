@@ -1,6 +1,18 @@
+<div align="center">
+
 # Switchboard
 
-A desktop GUI for the Claude Code CLI that can be signed in to several accounts at once. Like P4V over `p4`, it doesn't talk to Claude itself: every turn runs the real `claude` executable, and the **Command log** pane shows each command it starts and every message going in and out.
+**A desktop app for Claude Code that's signed in to several accounts at once.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform: Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)
+![Built with Electron](https://img.shields.io/badge/built%20with-Electron%20%2B%20React-47848f.svg)
+
+![Switchboard showing a finished session with an edit, a passing test run and Claude's summary](docs/screenshots/session.png)
+
+</div>
+
+Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs the real `claude` executable, and the **Command log** shows each command it starts and every message going in and out.
 
 ## Features
 
@@ -11,26 +23,54 @@ A desktop GUI for the Claude Code CLI that can be signed in to several accounts 
 - **Permission popups.** Claude Code's permission questions, `AskUserQuestion` and plan approval come to you in the app, with desktop notifications when it's in the background.
 - **Usage meters.** 5-hour and weekly plan usage for each account, with reset times, plus token counts for the turns Switchboard runs.
 
-## Requirements
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/permission.png" alt="A session waiting for approval to run npm test, with Allow once, Always allow in this project and Deny buttons"></td>
+    <td width="50%"><img src="docs/screenshots/command-log.png" alt="The command log pane listing the claude command Switchboard started and the messages exchanged with it"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Approve tool use</b> without leaving the conversation</td>
+    <td align="center"><b>See every command</b> and message in the Command log</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/accounts.png" alt="Settings, Accounts tab, listing three signed-in accounts with 5-hour and weekly usage bars; one is limited until its reset"></td>
+    <td width="50%"><img src="docs/screenshots/usage.png" alt="Settings, Usage tab, with average plan usage, token totals for today, 7 and 30 days, and a per-account breakdown"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Manage accounts</b> and see each one's plan limits</td>
+    <td align="center"><b>Track usage</b> across every account</td>
+  </tr>
+</table>
+
+## Getting started
+
+You need:
 
 - Windows, macOS or Linux (Windows is the main target)
 - Node.js 20 or later
 - Claude Code. If it isn't installed, Switchboard can install it for you.
 
-## Run it
-
 ```powershell
+git clone https://github.com/squishylemon/switchboard.git
+cd switchboard
 npm install
 node node_modules/electron/install.js   # only if Electron's binary didn't download during install
 npm start                               # builds, then opens the app
 ```
 
-| Script              | What it does                     |
-| ------------------- | -------------------------------- |
-| `npm run dev`       | Runs the app with hot reload     |
-| `npm start`         | Builds, then opens the built app |
-| `npm run build`     | Builds into `out/`               |
-| `npm run typecheck` | Type-checks the whole project    |
+Then open **Settings → Accounts**, give an account a name and choose **Add and sign in**.
+
+| Script                | What it does                                     |
+| --------------------- | ------------------------------------------------ |
+| `npm run dev`         | Runs the app with hot reload                     |
+| `npm start`           | Builds, then opens the built app                 |
+| `npm run build`       | Builds into `out/`                               |
+| `npm run typecheck`   | Type-checks the whole project                    |
+| `npm run screenshots` | Regenerates the README screenshots (see below)   |
+
+### Finding Claude Code
 
 Switchboard looks for `claude` in `~/.local/bin`, a few other common install locations, then on your PATH. You can also set the path under Settings → General.
 
@@ -62,13 +102,13 @@ Settings, accounts, session assignments and usage stats are kept in `state.json`
 - macOS: `~/Library/Application Support/Switchboard`
 - Linux: `~/.config/Switchboard`
 
-Set `SWITCHBOARD_DATA_DIR` to use a different folder. That's handy while developing, so you don't touch your real accounts:
+Set `SWITCHBOARD_DATA_DIR` to use a different folder. Switchboard then keeps everything there, including Chromium's own profile, which is handy while developing so you don't touch your real accounts:
 
 ```powershell
 $env:SWITCHBOARD_DATA_DIR = ".dev-data"; npm run dev
 ```
 
-## Project layout
+## Development
 
 ```
 src/
@@ -76,10 +116,22 @@ src/
   preload/    Bridge exposing invoke/onEvent to the renderer
   renderer/   React UI (sidebar, transcript, permission popups, settings, command log)
   shared/     Types shared by main and renderer
+scripts/
+  screenshots/  Demo data, a fake claude CLI and the capture script for the README images
 ```
+
+### Screenshots
+
+`npm run screenshots` builds the app, fills a throwaway `.demo/` folder with made-up accounts and sessions, and opens the app against a fake `claude` that answers with scripted replies. It then clicks through the UI over the Chrome DevTools Protocol and saves the PNGs in `docs/screenshots/`. Your real accounts, sessions and Claude Code install are never touched. On Windows it briefly maps `.demo/` to a spare drive letter with `subst`, so no local paths show up in the images.
 
 ## Notes
 
 - Removing an account signs it out and deletes its folder. The delete never follows a junction, so shared sessions are untouched.
 - Don't drive the same session from Switchboard and another Claude Code window at the same time; both would write to one transcript.
-- A work or Team seat may have its own rules about personal use. Check them before adding one.
+- A work or Team seat may have its own rules about personal use. Check them before adding one, and make sure the way you use several accounts fits Anthropic's terms.
+
+## License
+
+[MIT](LICENSE)
+
+Switchboard is an independent project. It isn't made, endorsed or supported by Anthropic. Claude and Claude Code are trademarks of Anthropic.
