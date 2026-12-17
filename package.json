@@ -5,6 +5,8 @@
   "description": "Multi-account desktop GUI for the Claude Code CLI. Runs `claude` underneath and shows every command it runs.",
   "private": true,
   "license": "MIT",
+  "author": "squishylemon",
+  "homepage": "https://github.com/squishylemon/switchboard",
   "repository": {
     "type": "git",
     "url": "https://github.com/squishylemon/switchboard.git"
@@ -15,7 +17,8 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "screenshots": "electron-vite build && node scripts/screenshots/capture.mjs"
+    "screenshots": "electron-vite build && node scripts/screenshots/capture.mjs",
+    "dist": "electron-vite build && electron-builder --publish never"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
@@ -23,6 +26,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.8.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
@@ -32,5 +36,69 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
     "zustand": "^5.1.0"
+  },
+  "build": {
+    "appId": "io.github.squishylemon.switchboard",
+    "productName": "Switchboard",
+    "copyright": "Copyright © 2026 squishylemon",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*"
+    ],
+    "publish": null,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-${version}-windows-${arch}-setup.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-macos-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Development",
+      "maintainer": "squishylemon",
+      "synopsis": "Multi-account desktop GUI for the Claude Code CLI",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    }
   }
 }
