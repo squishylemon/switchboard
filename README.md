@@ -55,6 +55,12 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
   </tr>
 </table>
 
+## Download
+
+Installers for Windows, macOS and Linux are on the [Releases](https://github.com/squishylemon/switchboard/releases) page. They aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
+
+To run from source instead, see below.
+
 ## Getting started
 
 You need:
@@ -79,6 +85,7 @@ Then open **Settings → Accounts**, give an account a name and choose **Add and
 | `npm start`           | Builds, then opens the built app                 |
 | `npm run build`       | Builds into `out/`                               |
 | `npm run typecheck`   | Type-checks the whole project                    |
+| `npm run dist`        | Builds an installer for your system into `dist/` |
 | `npm run screenshots` | Regenerates the README screenshots (see below)   |
 
 ### Finding Claude Code
@@ -130,6 +137,10 @@ src/
 scripts/
   screenshots/  Demo data, a fake claude CLI and the capture script for the README images
 ```
+
+### Releases
+
+Every push to `main` builds Windows, macOS and Linux installers with [electron-builder](https://www.electron.build) (see `.github/workflows/release.yml`). If `v<version>` from `package.json` hasn't been released yet, the workflow tags that commit, creates the release and uploads the installers. Otherwise it only runs the builds. To publish a new release, bump `version` in `package.json` and push to `main`.
 
 ### Screenshots
 

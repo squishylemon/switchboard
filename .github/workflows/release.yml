@@ -1,0 +1,168 @@
+# Builds Switchboard for Windows, macOS and Linux on every push to main, then
+# publishes a GitHub release with the installers attached.
+#
+# The release is tagged v<version> from package.json. If that tag already
+# exists, the builds still run (as a check, and their files are kept as
+# workflow artifacts) but no release is made. Bump "version" in package.json
+# to publish a new one.
+#
+# Pull requests into main that change the packaging (package.json, the
+# lockfile or this file) run the same builds as a check, without releasing.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - package.json
+      - package-lock.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+# Runs on main queue one at a time, so two quick pushes can't both try to
+# publish the same tag. A new push to a pull request cancels its older run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Read version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check whether this version is already released
+        id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Build only::Releases are only published from main."
+          elif git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=No new release::$tag already exists. Bump \"version\" in package.json to publish a new release."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "Will publish $tag"
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            platform: --win
+          - name: macOS
+            os: macos-latest
+            platform: --mac
+          - name: Linux
+            os: ubuntu-latest
+            platform: --linux
+    env:
+      # electron-builder downloads the Electron build it packages, so the copy
+      # npm would fetch into node_modules isn't needed.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # The macOS app is ad-hoc signed (identity "-" in package.json), which
+      # Apple silicon needs before it will open the app at all. electron-builder
+      # skips signing in pull request builds unless told otherwise; ad-hoc
+      # signing uses no certificate or secret, so PR checks can do it too.
+      CSC_FOR_PULL_REQUEST: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Package
+        run: npx electron-builder ${{ matrix.platform }} --publish never
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: switchboard-${{ needs.version.outputs.version }}-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish release
+    needs: [version, build]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: switchboard-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release and upload the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l dist
+
+          cat > notes.md <<'EOF'
+          ## Downloads
+
+          | System | File |
+          | --- | --- |
+          | Windows 10/11 (64-bit) | `Switchboard-__VERSION__-windows-x64-setup.exe` |
+          | macOS, Apple silicon | `Switchboard-__VERSION__-macos-arm64.dmg` |
+          | macOS, Intel | `Switchboard-__VERSION__-macos-x64.dmg` |
+          | Linux (64-bit) | `Switchboard-__VERSION__-linux-x86_64.AppImage` or `Switchboard-__VERSION__-linux-amd64.deb` |
+
+          These builds aren't signed with a paid certificate yet, so your system will warn you the first time:
+
+          - **Windows:** if SmartScreen says it protected your PC, choose **More info → Run anyway**.
+          - **macOS:** open the app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/Switchboard.app`.
+          - **Linux:** make the AppImage executable with `chmod +x`, or install the .deb with `sudo apt install ./Switchboard-__VERSION__-linux-amd64.deb`.
+
+          Switchboard needs Claude Code. If it isn't installed, the app offers to install it on first launch.
+          EOF
+          sed -i "s/__VERSION__/$VERSION/g" notes.md
+
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Switchboard $VERSION" \
+            --notes-file notes.md \
+            --generate-notes
