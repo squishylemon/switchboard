@@ -41,6 +41,20 @@ export function cleanUserText(text: string): string | null {
   return t
 }
 
+/** Whether the text holds a complete user line with a prompt. */
+function firstUserPromptIn(text: string): boolean {
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('{') || !line.includes('"type":"user"')) continue
+    try {
+      const o = JSON.parse(line)
+      if (o.type === 'user' && !o.isSidechain && !o.isMeta && firstPrompt(o.message?.content)) return true
+    } catch {
+      /* cut off */
+    }
+  }
+  return false
+}
+
 function firstPrompt(content: unknown): string | null {
   if (typeof content === 'string') return cleanUserText(content)
   if (Array.isArray(content)) {
@@ -55,8 +69,16 @@ function firstPrompt(content: unknown): string | null {
 }
 
 function summarize(file: string, id: string, mtime: number, size: number): SessionSummary | null {
-  const head = readSlice(file, 0, Math.min(size, 256 * 1024))
-  const tail = size > 256 * 1024 ? readSlice(file, Math.max(0, size - 64 * 1024), Math.min(size, 64 * 1024)) : ''
+  // A first message with an image or PDF can be megabytes on one line. Read further until that
+  // line is complete, so the session still gets its title (up to 64 MB).
+  let headLen = Math.min(size, 256 * 1024)
+  let head = readSlice(file, 0, headLen)
+  const cutUserLine = () => headLen < size && /"type":"user"/.test(head.slice(head.lastIndexOf('\n') + 1))
+  while (cutUserLine() && headLen < 64 * 1024 * 1024 && !firstUserPromptIn(head)) {
+    headLen = Math.min(size, headLen * 4)
+    head = readSlice(file, 0, headLen)
+  }
+  const tail = size > headLen ? readSlice(file, Math.max(0, size - 64 * 1024), Math.min(size, 64 * 1024)) : ''
   let cwd = ''
   let prompt: string | null = null
   let title: string | null = null
@@ -68,6 +90,18 @@ function summarize(file: string, id: string, mtime: number, size: number): Sessi
       try {
         o = JSON.parse(line)
       } catch {
+        // A cut-off user line (huge attachment): it still counts as a user turn.
+        if (!isTail && line.includes('"type":"user"') && !line.includes('"isSidechain":true')) {
+          hasUser = true
+          const m = line.match(/"cwd":"((?:[^"\\]|\\.)*)"/)
+          if (!cwd && m) {
+            try {
+              cwd = JSON.parse(`"${m[1]}"`)
+            } catch {
+              /* leave it */
+            }
+          }
+        }
         continue
       }
       if (o.type === 'custom-title' && o.customTitle) title = o.customTitle
@@ -187,9 +221,17 @@ export function normalizeContent(content: unknown, role: 'user' | 'assistant'): 
       case 'tool_result':
         blocks.push({ kind: 'tool_result', toolUseId: b.tool_use_id, content: toolResultText(b.content), isError: !!b.is_error })
         break
-      case 'image':
-        blocks.push({ kind: 'image', mediaType: b.source?.media_type ?? 'image' })
+      case 'image': {
+        const mt = b.source?.media_type ?? 'image/png'
+        const data = b.source?.type === 'base64' && typeof b.source.data === 'string' && b.source.data.length < 12_000_000 ? b.source.data : null
+        blocks.push({ kind: 'image', mediaType: mt, ...(data ? { src: `data:${mt};base64,${data}` } : {}) })
         break
+      }
+      case 'document': {
+        const title = typeof b.title === 'string' && b.title ? b.title : 'Document'
+        blocks.push({ kind: 'file', name: title.split(/[\\/]/).pop() || title, mediaType: b.source?.media_type ?? '' })
+        break
+      }
     }
   }
   return blocks

@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type {
-  AccountView, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, TranscriptItem
+  AccountView, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem
 } from '../../shared/types'
 import { DEFAULT_MODELS } from '../../shared/types'
 import { api } from './api'
+import type { PendingAttachment } from './attachments'
+import type { ThemeData } from './theme'
+import { speak, stopSpeaking } from './voice'
 
 export interface ComposerPrefs {
   model: string
@@ -11,9 +14,20 @@ export interface ComposerPrefs {
   permissionMode: PermissionMode
   /** null = automatic (balanced) */
   accountId: string | null
+  fast: boolean
 }
 
-export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'general'
+export interface Draft {
+  text: string
+  attachments: PendingAttachment[]
+}
+
+export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'themes' | 'general'
+
+/** Whether the model (or the model an alias resolves to) offers fast mode. */
+export function supportsFast(models: ModelOption[], value: string): boolean {
+  return !!models.find((m) => m.value === value)?.fast
+}
 
 interface State {
   ready: boolean
@@ -31,6 +45,10 @@ interface State {
   runtimes: Record<string, SessionRuntime>
   logs: LogEntry[]
   prefs: Record<string, ComposerPrefs>
+  drafts: Record<string, Draft>
+  themes: ThemeFileEntry[]
+  /** A theme being edited, shown live in place of the chosen one. */
+  themePreview: { id: string; data: ThemeData } | null
   settingsOpen: boolean
   settingsTab: SettingsTab
   logOpen: boolean
@@ -41,7 +59,8 @@ interface State {
   setDraftCwd(cwd: string): void
   prefsFor(key: string): ComposerPrefs
   setPrefs(key: string, patch: Partial<ComposerPrefs>): void
-  send(text: string): Promise<void>
+  setDraft(key: string, patch: Partial<Draft>): void
+  send(text: string, attachments: PendingAttachment[]): Promise<void>
   openSettings(tab?: SettingsTab): void
   closeSettings(): void
   toggleLog(): void
@@ -65,6 +84,9 @@ export const useApp = create<State>((set, get) => ({
   runtimes: {},
   logs: [],
   prefs: {},
+  drafts: {},
+  themes: [],
+  themePreview: null,
   settingsOpen: false,
   settingsTab: 'accounts',
   logOpen: true,
@@ -72,12 +94,12 @@ export const useApp = create<State>((set, get) => ({
 
   async init() {
     api.onEvent((ev: MainEvent) => handleEvent(ev))
-    const [info, install, settings, accounts, sessions, models, runtimes, logs] = await Promise.all([
-      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs()
+    const [info, install, settings, accounts, sessions, models, runtimes, logs, themes] = await Promise.all([
+      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs(), api.themes()
     ])
     const rt: Record<string, SessionRuntime> = {}
     for (const r of runtimes) rt[r.sessionId] = r
-    set({ info, install, settings, accounts, sessions, models, runtimes: rt, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    set({ info, install, settings, accounts, sessions, models, themes, runtimes: rt, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
   },
@@ -108,7 +130,8 @@ export const useApp = create<State>((set, get) => ({
       model: st?.defaultModel ?? 'default',
       effort: st?.defaultEffort ?? 'default',
       permissionMode: st?.defaultPermissionMode ?? 'default',
-      accountId: null
+      accountId: null,
+      fast: false
     }
   },
 
@@ -116,14 +139,33 @@ export const useApp = create<State>((set, get) => ({
     set((s) => ({ prefs: { ...s.prefs, [key]: { ...s.prefsFor(key), ...patch } } }))
   },
 
-  async send(text) {
+  setDraft(key, patch) {
+    set((s) => {
+      const cur: Draft = s.drafts[key] ?? { text: '', attachments: [] }
+      return { drafts: { ...s.drafts, [key]: { ...cur, ...patch } } }
+    })
+  },
+
+  async send(text, attachments) {
     const s = get()
     const id = s.activeId
     const key = id ?? '__new'
     const prefs = s.prefsFor(key)
     const cwd = id ? s.sessions.find((x) => x.id === id)?.cwd || s.draftCwd : s.draftCwd
+    stopSpeaking()
     try {
-      const sessionId = await api.send({ sessionId: id, cwd, text, ...prefs })
+      const sessionId = await api.send({
+        sessionId: id,
+        cwd,
+        text,
+        attachments: attachments.map((a) => a.att),
+        model: prefs.model,
+        effort: prefs.effort,
+        permissionMode: prefs.permissionMode,
+        accountId: prefs.accountId,
+        fast: prefs.fast && supportsFast(s.models, prefs.model)
+      })
+      const title = (text.split('\n')[0] || attachments[0]?.name || 'New session').slice(0, 90)
       if (!id) {
         set((st) => ({
           activeId: sessionId,
@@ -131,7 +173,7 @@ export const useApp = create<State>((set, get) => ({
           prefs: { ...st.prefs, [sessionId]: prefs },
           sessions: st.sessions.some((x) => x.id === sessionId)
             ? st.sessions
-            : [{ id: sessionId, cwd, title: text.split('\n')[0].slice(0, 90), updatedAt: Date.now(), file: '', accountId: prefs.accountId }, ...st.sessions]
+            : [{ id: sessionId, cwd, title, updatedAt: Date.now(), file: '', accountId: prefs.accountId }, ...st.sessions]
         }))
       }
     } catch (e) {
@@ -174,9 +216,13 @@ function handleEvent(ev: MainEvent): void {
     case 'item':
       set((s) => ({ transcripts: { ...s.transcripts, [ev.sessionId]: [...(s.transcripts[ev.sessionId] ?? []), ev.item] } }))
       break
-    case 'runtime':
+    case 'runtime': {
+      const before = useApp.getState().runtimes[ev.runtime.sessionId]
       set((s) => ({ runtimes: { ...s.runtimes, [ev.runtime.sessionId]: ev.runtime } }))
+      const wasBusy = !!before && ['starting', 'running', 'waiting'].includes(before.status)
+      if (wasBusy && ev.runtime.status === 'idle') readReplyAloud(ev.runtime.sessionId)
       break
+    }
     case 'log':
       set((s) => {
         const logs = s.logs.length >= MAX_LOGS ? s.logs.slice(-MAX_LOGS + 1) : s.logs.slice()
@@ -189,6 +235,9 @@ function handleEvent(ev: MainEvent): void {
       break
     case 'models':
       set({ models: ev.models })
+      break
+    case 'themes':
+      set({ themes: ev.themes })
       break
     case 'focusSession':
       set({ settingsOpen: false })
@@ -207,4 +256,23 @@ function handleEvent(ev: MainEvent): void {
       break
     }
   }
+}
+
+/** With "Read replies aloud" on, speak the reply that just finished in the session on screen. */
+function readReplyAloud(sessionId: string): void {
+  const s = useApp.getState()
+  if (!s.settings?.voice.speakReplies || s.activeId !== sessionId) return
+  const items = s.transcripts[sessionId] ?? []
+  const parts: string[] = []
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]
+    if (it.role === 'user' && it.blocks.some((b) => b.kind === 'text' || b.kind === 'image' || b.kind === 'file')) break
+    if (it.role !== 'assistant' || it.apiError) continue
+    const text = it.blocks.map((b) => (b.kind === 'text' ? b.text : '')).filter(Boolean).join('\n\n')
+    if (text) {
+      parts.unshift(text)
+      break // the last text block is the answer; earlier ones narrate tool use
+    }
+  }
+  if (parts.length) speak(parts.join('\n\n'), s.settings.voice)
 }

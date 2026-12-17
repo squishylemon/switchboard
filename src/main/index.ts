@@ -11,6 +11,8 @@ import { Installer } from './installer'
 import { SessionRunner } from './runner'
 import { listSessions, loadTranscript } from './sessions'
 import { store } from './store'
+import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
+import { startDictation, stopDictationHelper } from './dictation'
 
 // With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev
 // or demo instance never shares UI state with the real one.
@@ -74,15 +76,23 @@ runner.onPermissionRequest = (pr, cwd) => {
   note.show()
 }
 
+const TITLEBAR_HEIGHT = 40
+
 function createWindow(): void {
+  // No system title bar: the app draws its own top bar and the theme colours the window buttons.
+  const chrome =
+    process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 13 } }
+      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { ...store.data.ui.titleBar, height: TITLEBAR_HEIGHT } }
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 960,
     minHeight: 600,
     title: 'Switchboard',
-    backgroundColor: '#16171a',
+    backgroundColor: store.data.ui.background,
     autoHideMenuBar: true,
+    ...chrome,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -180,6 +190,34 @@ function registerIpc(): void {
     return r.canceled ? null : r.filePaths[0]
   })
   handle('shell:openPath', (p: string) => shell.openPath(p))
+
+  // Window chrome follows the theme: the window buttons' colours and the background shown while loading.
+  handle('win:chrome', (c: { background: string; color: string; symbolColor: string }) => {
+    const hex = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i
+    if (![c.background, c.color, c.symbolColor].every((v) => hex.test(v))) return
+    store.data.ui = { background: c.background, titleBar: { color: c.color, symbolColor: c.symbolColor } }
+    store.save()
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.setBackgroundColor(c.background)
+      if (process.platform !== 'darwin') {
+        try {
+          win.setTitleBarOverlay({ color: c.color, symbolColor: c.symbolColor, height: TITLEBAR_HEIGHT })
+        } catch {
+          /* no overlay on this platform */
+        }
+      }
+    }
+  })
+
+  const focused = () => BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  handle('themes:list', () => listThemes())
+  handle('themes:save', (id: string | null, data: unknown) => saveTheme(id, data))
+  handle('themes:delete', (id: string) => deleteTheme(id))
+  handle('themes:import', () => importTheme(focused()))
+  handle('themes:export', (data: unknown, name: string) => exportTheme(focused(), data, name))
+  handle('themes:folder', () => themesDir())
+
+  handle('dictation:start', () => startDictation())
 }
 
 // Windows only shows notifications for an app with an AppUserModelID.
@@ -198,12 +236,14 @@ app.whenReady().then(() => {
   }
   if (claudePath) accounts.refreshAll()
   accounts.startPolling()
+  watchThemes()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
 app.on('before-quit', () => {
+  stopDictationHelper()
   runner.shutdown()
   store.flush()
 })

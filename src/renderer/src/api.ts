@@ -1,5 +1,5 @@
 import type {
-  AccountView, AppInfo, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, SendRequest, SessionRuntime, SessionSummary, Settings, TranscriptItem
+  AccountView, AppInfo, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, SendRequest, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem
 } from '../../shared/types'
 
 declare global {
@@ -7,6 +7,7 @@ declare global {
     switchboard: {
       invoke(channel: string, ...args: unknown[]): Promise<{ ok: boolean; value?: unknown; error?: string }>
       onEvent(cb: (ev: MainEvent) => void): () => void
+      pathForFile(file: File): string
     }
   }
 }
@@ -46,5 +47,15 @@ export const api = {
   pickFolder: (defaultPath?: string) => call<string | null>('dialog:folder', defaultPath),
   pickFile: () => call<string | null>('dialog:file'),
   openPath: (p: string) => call<string>('shell:openPath', p),
+  pathForFile: (file: File) => window.switchboard.pathForFile(file),
+
+  setWindowChrome: (c: { background: string; color: string; symbolColor: string }) => call<void>('win:chrome', c),
+  themes: () => call<ThemeFileEntry[]>('themes:list'),
+  saveTheme: (id: string | null, data: unknown) => call<string>('themes:save', id, data),
+  deleteTheme: (id: string) => call<void>('themes:delete', id),
+  importTheme: () => call<string | null>('themes:import'),
+  exportTheme: (data: unknown, name: string) => call<boolean>('themes:export', data, name),
+  themesFolder: () => call<string>('themes:folder'),
+  startDictation: () => call<void>('dictation:start'),
   onEvent: (cb: (ev: MainEvent) => void) => window.switchboard.onEvent(cb)
 }

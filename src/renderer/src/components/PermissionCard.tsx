@@ -227,7 +227,7 @@ export function PermissionDock({ pending }: { pending: PermissionRequest[] }) {
         <div className="perm-head">
           {kind === 'question' ? <MessageCircleQuestion size={16} /> : <ShieldQuestion size={16} />}
           <span className="perm-headline">{headline(req)}</span>
-          {pending.length > 1 && <span className="pill muted">1 of {pending.length}</span>}
+          {pending.length > 1 && <span className="pill plain muted">1 of {pending.length}</span>}
         </div>
         {kind === 'question' ? <AskQuestions req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
       </section>

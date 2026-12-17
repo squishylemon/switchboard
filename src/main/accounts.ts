@@ -367,7 +367,14 @@ export class AccountManager {
       this.applyAccountInfo(id, init.account)
       if (Array.isArray(init.models) && this.onModels) {
         this.onModels(
-          init.models.map((m: any) => ({ value: m.value, label: m.displayName ?? m.value, description: m.description ?? '' }))
+          init.models.map((m: any) => ({
+            value: m.value,
+            label: m.displayName ?? m.value,
+            description: m.description ?? '',
+            resolved: m.resolvedModel ?? undefined,
+            efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : m.supportsEffort ? ['low', 'medium', 'high', 'max'] : [],
+            fast: !!m.supportsFastMode
+          }))
         )
       }
       if (acc.loggedIn) {
