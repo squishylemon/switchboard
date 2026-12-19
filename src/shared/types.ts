@@ -274,6 +274,11 @@ export interface SendRequest {
   accountId: string | null
   /** Fast mode (--settings fastMode), for models that support it. */
   fast: boolean
+  /**
+   * Send into the turn that's running instead of refusing: the CLI hands the message to
+   * Claude at its next step, in the same turn.
+   */
+  interject?: boolean
 }
 
 export interface ModelOption {

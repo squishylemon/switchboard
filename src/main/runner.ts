@@ -213,7 +213,18 @@ export class SessionRunner {
     const isNew = !req.sessionId
     const sessionId = req.sessionId ?? randomUUID()
     const l = this.getLive(sessionId, req.cwd)
-    if (l.proc?.busy) throw new Error('Claude is still working on the last message. Wait for it or press Stop.')
+    if (l.proc?.alive && l.proc.busy) {
+      if (!req.interject) throw new Error('Claude is still working on the last message. Wait for it or press Stop.')
+      // Into the running turn, on the process that's running it: switching account or settings
+      // now would restart the CLI and stop the turn. The CLI gives the message to Claude at its
+      // next step, and the turn's single result covers both.
+      const proc = l.proc
+      const { content, display } = buildUserContent(req.text, req.attachments ?? [])
+      this.emitItem(l, { id: `local-${randomUUID()}`, role: 'user', blocks: display, ts: Date.now(), accountId: proc.spec.accountId })
+      proc.sendUser(content)
+      log({ kind: 'info', procId: proc.id, sessionId, summary: 'Sent a queued message into the running turn' })
+      return sessionId
+    }
 
     // Choose the account.
     const strategy = store.data.settings.strategy
