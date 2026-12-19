@@ -1,4 +1,47 @@
-import type { AccountUsage, AccountView, DayStats, TranscriptItem } from '../../shared/types'
+import type { AccountUsage, AccountView, DayStats, TokenUsage, TranscriptItem } from '../../shared/types'
+
+export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
+
+/**
+ * One API message can arrive as several transcript entries (one per content block), each
+ * repeating the message's usage with counts that only grow. Keep the largest of each.
+ */
+export function maxUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+  if (!a) return b
+  if (!b) return a
+  return { input: Math.max(a.input, b.input), output: Math.max(a.output, b.output), cacheRead: Math.max(a.cacheRead, b.cacheRead), cacheWrite: Math.max(a.cacheWrite, b.cacheWrite) }
+}
+
+export function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
+  return { input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite }
+}
+
+export const usageTotal = (u: TokenUsage) => u.input + u.output + u.cacheRead + u.cacheWrite
+/** Tokens the model read for a message: its whole context at that point. */
+export const usageContext = (u: TokenUsage) => u.input + u.cacheRead + u.cacheWrite
+
+/** Usage per API message for a transcript, counting each message id once. */
+export function usageByMessage(items: TranscriptItem[]): Map<string, TokenUsage> {
+  const m = new Map<string, TokenUsage>()
+  for (const it of items) {
+    if (it.role !== 'assistant' || !it.usage) continue
+    m.set(it.id, maxUsage(m.get(it.id), it.usage)!)
+  }
+  return m
+}
+
+/** A token breakdown for a tooltip. */
+export function usageTitle(u: TokenUsage, heading: string): string {
+  const f = (n: number) => n.toLocaleString()
+  return [
+    heading,
+    `Input: ${f(u.input)}`,
+    `Cache read: ${f(u.cacheRead)}`,
+    `Cache write: ${f(u.cacheWrite)}`,
+    `Output: ${f(u.output)}`,
+    `Total: ${f(usageTotal(u))}`
+  ].join('\n')
+}
 
 export function accountColor(id: string | null | undefined): string {
   if (!id) return 'var(--faint)'
@@ -109,7 +152,7 @@ export function mergeItems(items: TranscriptItem[]): TranscriptItem[] {
     const last = out[out.length - 1]
     if (last && it.role === 'assistant' && last.role === 'assistant' && last.id === it.id) {
       const seen = new Set(last.blocks.map((b) => JSON.stringify(b)))
-      out[out.length - 1] = { ...last, blocks: [...last.blocks, ...it.blocks.filter((b) => !seen.has(JSON.stringify(b)))] }
+      out[out.length - 1] = { ...last, blocks: [...last.blocks, ...it.blocks.filter((b) => !seen.has(JSON.stringify(b)))], usage: maxUsage(last.usage, it.usage) }
     } else {
       out.push(it)
     }

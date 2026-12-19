@@ -1,7 +1,14 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Block, SessionSummary, TranscriptItem } from '../shared/types'
+import type { Block, SessionSummary, TokenUsage, TranscriptItem } from '../shared/types'
 import { store } from './store'
+
+/** The API's usage object in the shape the transcript keeps. */
+export function toTokenUsage(u: any): TokenUsage | undefined {
+  if (!u || typeof u !== 'object') return undefined
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  return { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens) }
+}
 
 interface Cached {
   mtime: number
@@ -284,7 +291,8 @@ export function loadTranscript(id: string): TranscriptItem[] {
         role: 'assistant',
         blocks,
         ts,
-        apiError: o.isApiErrorMessage ? (o.error ?? 'api_error') : null
+        apiError: o.isApiErrorMessage ? (o.error ?? 'api_error') : null,
+        usage: o.message?.model === '<synthetic>' ? undefined : toTokenUsage(o.message?.usage)
       })
     }
   }

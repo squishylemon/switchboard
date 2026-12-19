@@ -37,7 +37,8 @@ const defaults = (): Persisted => ({
     theme: 'builtin:dark',
     themeLight: 'builtin:light',
     themeDark: 'builtin:dark',
-    voice: { speakReplies: false, voiceName: '', rate: 1 }
+    voice: { speakReplies: false, voiceName: '', rate: 1 },
+    keepAwake: true
   },
   accounts: [],
   sessionAccounts: {},

@@ -125,6 +125,8 @@ export interface Settings {
   themeLight: string
   themeDark: string
   voice: VoiceSettings
+  /** Stop the computer sleeping while a session is working. */
+  keepAwake: boolean
 }
 
 export interface VoiceSettings {
@@ -153,6 +155,14 @@ export type Block =
   | { kind: 'image'; mediaType: string; /** data: URL, when the transcript holds the image itself */ src?: string }
   | { kind: 'file'; name: string; mediaType: string }
 
+/** Tokens one API message used, as the API reports them. */
+export interface TokenUsage {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+}
+
 export interface TranscriptItem {
   /** Message id (assistant blocks with the same id are merged in the UI). */
   id: string
@@ -163,6 +173,8 @@ export interface TranscriptItem {
   level?: 'info' | 'warn' | 'error'
   /** For a turn that failed at the API (auth, rate limit…). */
   apiError?: string | null
+  /** Assistant messages: the tokens this API message used. */
+  usage?: TokenUsage
 }
 
 export interface PermissionSuggestion {
@@ -205,6 +217,8 @@ export interface SessionRuntime {
   partial: string
   pending: PermissionRequest[]
   startedAt: number | null
+  /** Background tasks (shells, agents) the CLI is still running, which can outlast its turn. */
+  backgroundTasks: number
 }
 
 export interface LogEntry {
@@ -288,6 +302,8 @@ export type MainEvent =
   | { type: 'accounts'; accounts: AccountView[] }
   | { type: 'sessions'; sessions: SessionSummary[] }
   | { type: 'item'; sessionId: string; item: TranscriptItem }
+  /** Final token counts for an assistant message, which arrive after its content. */
+  | { type: 'usage'; sessionId: string; messageId: string; usage: TokenUsage }
   | { type: 'runtime'; runtime: SessionRuntime }
   | { type: 'log'; entry: LogEntry }
   | { type: 'settings'; settings: Settings }

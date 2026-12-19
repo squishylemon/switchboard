@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
-import type { Block, SessionRuntime, TranscriptItem } from '../../../shared/types'
+import type { Block, SessionRuntime, TokenUsage, TranscriptItem } from '../../../shared/types'
 import { useApp } from '../state'
-import { accountColor, mergeItems, toolSummary } from '../util'
+import { accountColor, addUsage, emptyUsage, fmtTokens, mergeItems, toolSummary, usageByMessage, usageTitle, usageTotal } from '../util'
 import { Markdown } from './Markdown'
 
 type ToolResult = Extract<Block, { kind: 'tool_result' }>
@@ -153,6 +153,7 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
     return m
   }, [items])
   const live = !!runtime && runtime.status !== 'idle' && runtime.status !== 'error'
+  const turnUsage = useMemo(() => usagePerTurn(merged), [merged])
 
   useEffect(() => {
     const el = scroller.current
@@ -198,6 +199,7 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
                 if (b.kind === 'tool_use') return <ToolCard key={b.id} block={b} result={results.get(b.id)} live={live} />
                 return null
               })}
+              {turnUsage.has(idx) && <TurnUsage usage={turnUsage.get(idx)!} />}
             </div>
           )
         })}
@@ -215,6 +217,44 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
       </div>
     </div>
   )
+}
+
+/** Token count under a reply: everything the turn's API calls used. */
+function TurnUsage({ usage }: { usage: TokenUsage }) {
+  return (
+    <div className="turn-usage" title={usageTitle(usage, 'Tokens for this reply. Each step re-reads the conversation, mostly from the cache.')}>
+      {fmtTokens(usageTotal(usage))} tokens · {fmtTokens(usage.output)} out
+    </div>
+  )
+}
+
+/** Whether a user item is something the user sent (not just tool results). */
+const isPrompt = (it: TranscriptItem) => it.role === 'user' && it.blocks.some((b) => b.kind === 'text' || b.kind === 'image' || b.kind === 'file')
+
+/** Index of the last assistant item of each turn → the tokens that turn used. */
+function usagePerTurn(items: TranscriptItem[]): Map<number, TokenUsage> {
+  const out = new Map<number, TokenUsage>()
+  const byMsg = usageByMessage(items)
+  const counted = new Set<string>()
+  let sum: TokenUsage | null = null
+  let lastIdx = -1
+  const close = () => {
+    if (sum && lastIdx >= 0 && usageTotal(sum) > 0) out.set(lastIdx, sum)
+    sum = null
+    lastIdx = -1
+  }
+  items.forEach((it, idx) => {
+    if (isPrompt(it)) close()
+    if (it.role !== 'assistant') return
+    lastIdx = idx
+    const u = byMsg.get(it.id)
+    if (u && !counted.has(it.id)) {
+      counted.add(it.id)
+      sum = addUsage(sum ?? emptyUsage(), u)
+    }
+  })
+  close()
+  return out
 }
 
 function hasToolUse(items: TranscriptItem[], id: string): boolean {

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Pause, Play, Trash2, X } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, Pause, Play, Trash2, X } from 'lucide-react'
 import type { LogEntry } from '../../../shared/types'
 import { useApp } from '../state'
 import { accountColor } from '../util'
@@ -34,7 +34,13 @@ export default function CommandLog() {
   const [clearedAt, setClearedAt] = useState(0)
   const [open, setOpen] = useState<number | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+  // Follow new entries until the user scrolls up; the button below turns it back on.
+  const [follow, setFollow] = useState(true)
+  const followRef = useRef(true)
+  const setFollowing = (v: boolean) => {
+    followRef.current = v
+    setFollow(v)
+  }
 
   const source = paused ?? logs
   const shown = useMemo(() => {
@@ -44,10 +50,18 @@ export default function CommandLog() {
     )
   }, [source, onlyThis, activeId, filter, clearedAt])
 
-  useEffect(() => {
+  // Keyed on the list itself, not its length: once the log is full, old entries drop off as
+  // new ones arrive and the length stays the same.
+  useLayoutEffect(() => {
     const el = scroller.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [shown.length])
+    if (el && followRef.current) el.scrollTop = el.scrollHeight
+  }, [shown, open])
+
+  const jumpToLatest = () => {
+    setFollowing(true)
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }
 
   const label = (id: string | null) => (id ? accounts.find((a) => a.id === id)?.label ?? id : '')
 
@@ -72,12 +86,14 @@ export default function CommandLog() {
           <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> This session only
         </label>
       </div>
+      <div className="cmdlog-body">
       <div
         className="cmdlog-list"
         ref={scroller}
         onScroll={(e) => {
           const el = e.currentTarget
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
+          const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+          if (atBottom !== followRef.current) setFollowing(atBottom)
         }}
       >
         {shown.map((e) => (
@@ -97,6 +113,12 @@ export default function CommandLog() {
           </div>
         ))}
         {!shown.length && <div className="empty-hint">Nothing yet. Every claude command and message shows up here.</div>}
+      </div>
+      {!follow && (
+        <button className="cmdlog-jump" onClick={jumpToLatest} title="Jump to the latest entry and keep following" aria-label="Jump to latest and follow new entries">
+          <ArrowDown size={15} />
+        </button>
+      )}
       </div>
     </section>
   )

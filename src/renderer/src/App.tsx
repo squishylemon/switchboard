@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { LoaderCircle, PanelRight, TriangleAlert, X } from 'lucide-react'
 import { useApp } from './state'
 import { api } from './api'
@@ -8,6 +8,7 @@ import SessionView from './components/SessionView'
 import CommandLog from './components/CommandLog'
 import SettingsModal from './components/Settings'
 import { PermissionAlerts } from './components/PermissionCard'
+import { addUsage, emptyUsage, fmtTokens, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
 
 function usePrefersDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -43,6 +44,31 @@ function Elapsed({ since }: { since: number | null }) {
   return <span>{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>
 }
 
+/** Tokens the whole session has used so far, with the current context size in the tooltip. */
+function SessionTokens({ sessionId }: { sessionId: string }) {
+  const items = useApp((s) => s.transcripts[sessionId])
+  const info = useMemo(() => {
+    const byMsg = usageByMessage(items ?? [])
+    if (!byMsg.size) return null
+    let total = emptyUsage()
+    let last = null as ReturnType<typeof emptyUsage> | null
+    for (const u of byMsg.values()) {
+      total = addUsage(total, u)
+      last = u
+    }
+    return { total, context: last ? usageContext(last) + last.output : 0 }
+  }, [items])
+  if (!info) return null
+  return (
+    <span
+      className="topbar-tokens"
+      title={`${usageTitle(info.total, 'Tokens this session has used (what the API reports, cache reads included)')}\n\nContext now: ${info.context.toLocaleString()} tokens`}
+    >
+      {fmtTokens(usageTotal(info.total))} tokens
+    </span>
+  )
+}
+
 function Topbar() {
   const activeId = useApp((s) => s.activeId)
   const title = useApp((s) => s.sessions.find((x) => x.id === s.activeId)?.title)
@@ -65,7 +91,14 @@ function Topbar() {
         </span>
       )}
       {runtime?.status === 'error' && <span className="topbar-status error">Last turn failed</span>}
+      {!busy && !!runtime?.backgroundTasks && (
+        <span className="topbar-status" role="status" title="Claude carries on when these finish">
+          <LoaderCircle size={13} className="spin" />
+          {runtime.backgroundTasks} background {runtime.backgroundTasks === 1 ? 'task' : 'tasks'} running
+        </span>
+      )}
       <div className="spacer" />
+      {activeId && <SessionTokens sessionId={activeId} />}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
         onClick={() => useApp.getState().toggleLog()}

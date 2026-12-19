@@ -8,7 +8,7 @@ import { emit } from './events'
 import { log } from './log'
 import { cliEnv } from './paths'
 import { autoAllowCategory } from './permissions'
-import { listSessions, normalizeContent, sessionFile } from './sessions'
+import { listSessions, normalizeContent, sessionFile, toTokenUsage } from './sessions'
 import { store } from './store'
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000
@@ -31,6 +31,12 @@ interface Live {
   partialTimer: NodeJS.Timeout | null
   idleTimer: NodeJS.Timeout | null
   usageTimer: NodeJS.Timeout | null
+  /** Background tasks the CLI reported (task id → description). */
+  tasks: Map<string, string>
+  /** The API message being streamed, with the usage message_start reported for it. */
+  streaming: { id: string; usage: any } | null
+  /** Final usage per message id, from message_delta (assistant messages only carry partial counts). */
+  finalUsage: Map<string, any>
 }
 
 // $ per million tokens (input, output). An estimate of the API-equivalent cost only.
@@ -92,6 +98,9 @@ export class SessionRunner {
   private live = new Map<string, Live>()
   /** Called when a request needs a person (used for desktop notifications). */
   onPermissionRequest: ((pr: PermissionRequest, cwd: string) => void) | null = null
+  /** Called when the app goes from no session working to some session working, and back. */
+  onWorkingChange: ((working: boolean) => void) | null = null
+  private wasWorking = false
 
   constructor(private accounts: AccountManager, private claudePath: () => string | null) {
     accounts.liveCount = (id) => [...this.live.values()].filter((l) => l.proc?.alive && l.runtime.accountId === id).length
@@ -108,14 +117,17 @@ export class SessionRunner {
         sessionId,
         cwd,
         proc: null,
-        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null },
+        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null, backgroundTasks: 0 },
         sawOutput: false,
         apiError: null,
         failovers: 0,
         usage: new Map(),
         partialTimer: null,
         idleTimer: null,
-        usageTimer: null
+        usageTimer: null,
+        tasks: new Map(),
+        streaming: null,
+        finalUsage: new Map()
       }
       this.live.set(sessionId, l)
     }
@@ -123,7 +135,49 @@ export class SessionRunner {
   }
 
   private emitRuntime(l: Live): void {
+    l.runtime.backgroundTasks = l.proc?.alive ? l.tasks.size : 0
     emit({ type: 'runtime', runtime: { ...l.runtime, pending: [...l.runtime.pending] } })
+    const working = this.anyWorking()
+    if (working !== this.wasWorking) {
+      this.wasWorking = working
+      this.onWorkingChange?.(working)
+    }
+  }
+
+  /** Whether any session has a turn or a background task in flight (waiting for approval doesn't count). */
+  anyWorking(): boolean {
+    return [...this.live.values()].some((l) => l.runtime.status === 'starting' || l.runtime.status === 'running' || l.runtime.backgroundTasks > 0)
+  }
+
+  /**
+   * Close the CLI after 15 idle minutes, to free memory; it resumes on the next message.
+   * Never while a turn or a background task is running: closing kills them, so long builds
+   * and background agents would silently stop.
+   */
+  private scheduleIdleClose(l: Live): void {
+    if (l.idleTimer) clearTimeout(l.idleTimer)
+    l.idleTimer = setTimeout(() => {
+      l.idleTimer = null
+      const p = l.proc
+      if (!p?.alive) return
+      if (p.busy || l.tasks.size || l.runtime.pending.length) {
+        this.scheduleIdleClose(l)
+        return
+      }
+      log({ kind: 'info', procId: p.id, sessionId: l.sessionId, summary: 'Idle for 15 minutes; closing the CLI (it resumes on the next message)' })
+      p.close()
+    }, IDLE_CLOSE_MS)
+  }
+
+  /** The CLI started a turn by itself (a background task finished and it is following up). */
+  private markSelfStartedTurn(l: Live, proc: ClaudeProcess): void {
+    if (proc.busy) return
+    proc.busy = true
+    if (l.idleTimer) clearTimeout(l.idleTimer)
+    l.idleTimer = null
+    if (l.runtime.status !== 'waiting') l.runtime.status = 'running'
+    l.runtime.startedAt = Date.now()
+    log({ kind: 'info', procId: proc.id, sessionId: l.sessionId, summary: 'Claude started a turn on its own (a background task finished)' })
   }
 
   private emitItem(l: Live, item: TranscriptItem): void {
@@ -223,6 +277,10 @@ export class SessionRunner {
     if (cur && cur.alive && this.sameSpec(cur.spec, spec)) return
     if (cur && cur.alive) {
       log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: 'Settings or account changed; restarting the CLI with --resume' })
+      if (l.tasks.size) {
+        const n = l.tasks.size
+        this.notice(l, `Restarting Claude for the new settings stopped ${n} background ${n === 1 ? 'task' : 'tasks'}.`, 'warn')
+      }
       cur.close()
     }
     l.proc = this.spawn(l, spec, claude)
@@ -231,7 +289,10 @@ export class SessionRunner {
   private spawn(l: Live, spec: SpawnSpec, claude: string): ClaudeProcess {
     const acc = this.accounts.get(spec.accountId)!
     this.accounts.prepare(acc)
-    const proc = new ClaudeProcess(claude, spec, cliEnv(acc.dir))
+    // Ask the CLI to report when it starts and stops working (system/session_state_changed),
+    // including turns it starts by itself after a background task.
+    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' })
+    l.tasks.clear()
     l.runtime.accountId = acc.id
     l.runtime.procId = proc.id
     l.runtime.status = 'starting'
@@ -278,12 +339,41 @@ export class SessionRunner {
           this.emitRuntime(l)
         } else if (m.subtype === 'compact_boundary') {
           this.notice(l, 'Conversation compacted', 'info')
+        } else if (m.subtype === 'session_state_changed') {
+          // Sent because of CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: the CLI's own view of
+          // whether it is working, which also covers turns it starts by itself.
+          if (m.state === 'running') this.markSelfStartedTurn(l, proc)
+          else if (m.state === 'idle' && !l.tasks.size) this.scheduleIdleClose(l)
+          this.emitRuntime(l)
+        } else if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
+          l.tasks = new Map(m.tasks.filter((t: any) => t?.task_id).map((t: any) => [String(t.task_id), String(t.description ?? '')]))
+          if (!l.tasks.size && !proc.busy) this.scheduleIdleClose(l)
+          this.emitRuntime(l)
+        } else if (m.subtype === 'task_started' && m.task_id && m.is_backgrounded !== false) {
+          l.tasks.set(String(m.task_id), String(m.description ?? ''))
+          this.emitRuntime(l)
+        } else if (m.subtype === 'task_notification' && m.task_id && m.status !== 'running') {
+          l.tasks.delete(String(m.task_id))
+          if (!l.tasks.size && !proc.busy) this.scheduleIdleClose(l)
+          this.emitRuntime(l)
         }
         break
       case 'stream_event': {
         if (m.parent_tool_use_id) break
+        if (!proc.busy) this.markSelfStartedTurn(l, proc)
         const ev = m.event ?? {}
-        if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
+        if (ev.type === 'message_start' && ev.message?.id) {
+          l.streaming = { id: ev.message.id, usage: ev.message.usage ?? {} }
+        } else if (ev.type === 'message_delta' && ev.usage && l.streaming) {
+          // The final counts: assistant messages the CLI sends earlier carry partial output.
+          const id = l.streaming.id
+          const usage = { ...l.streaming.usage, ...ev.usage }
+          l.finalUsage.set(id, usage)
+          const prev = l.usage.get(id)
+          if (prev) l.usage.set(id, { model: prev.model, usage })
+          const tokens = toTokenUsage(usage)
+          if (tokens) emit({ type: 'usage', sessionId: l.sessionId, messageId: id, usage: tokens })
+        } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
           l.runtime.partial = ''
         } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
           l.runtime.partial += ev.delta.text ?? ''
@@ -294,14 +384,25 @@ export class SessionRunner {
       }
       case 'assistant': {
         if (m.parent_tool_use_id) break
+        if (!proc.busy) this.markSelfStartedTurn(l, proc)
         const msg = m.message ?? {}
-        if (msg.id && msg.usage && msg.model !== '<synthetic>') l.usage.set(msg.id, { model: msg.model ?? '', usage: msg.usage })
+        const real = msg.model !== '<synthetic>'
+        const usage = msg.id && l.finalUsage.has(msg.id) ? l.finalUsage.get(msg.id) : msg.usage
+        if (msg.id && usage && real) l.usage.set(msg.id, { model: msg.model ?? '', usage })
         if (m.error) l.apiError = m.error
         else l.sawOutput = true
         l.runtime.partial = ''
         const blocks = normalizeContent(msg.content, 'assistant')
         if (blocks.length) {
-          this.emitItem(l, { id: msg.id ?? randomUUID(), role: 'assistant', blocks, ts: Date.now(), accountId: proc.spec.accountId, apiError: m.error ?? null })
+          this.emitItem(l, {
+            id: msg.id ?? randomUUID(),
+            role: 'assistant',
+            blocks,
+            ts: Date.now(),
+            accountId: proc.spec.accountId,
+            apiError: m.error ?? null,
+            usage: real ? toTokenUsage(usage) : undefined
+          })
         }
         this.emitRuntime(l)
         break
@@ -340,6 +441,8 @@ export class SessionRunner {
       estCostUsd += estimateCost(model, usage)
     }
     l.usage.clear()
+    l.finalUsage.clear()
+    l.streaming = null
     if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0) {
       store.addStats(accountId, { turns: 1, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estCostUsd })
     }
@@ -372,13 +475,7 @@ export class SessionRunner {
     this.refreshUsageSoon(l, proc)
     this.emitSessions()
     this.accounts.broadcast()
-    if (l.idleTimer) clearTimeout(l.idleTimer)
-    l.idleTimer = setTimeout(() => {
-      if (l.proc && !l.proc.busy) {
-        log({ kind: 'info', procId: l.proc.id, sessionId: l.sessionId, summary: 'Idle for 15 minutes; closing the CLI (it resumes on the next message)' })
-        l.proc.close()
-      }
-    }, IDLE_CLOSE_MS)
+    this.scheduleIdleClose(l)
   }
 
   /** Move a session to another account after a limit or auth failure and ask Claude to carry on. */
@@ -504,10 +601,15 @@ export class SessionRunner {
   private onExit(l: Live, proc: ClaudeProcess, code: number | null, err: string | null): void {
     if (proc !== l.proc) return
     l.proc = null
+    const hadTasks = l.tasks.size > 0
+    l.tasks.clear()
+    if (l.idleTimer) clearTimeout(l.idleTimer)
+    l.idleTimer = null
     l.runtime.procId = null
     l.runtime.pending = []
     l.runtime.partial = ''
-    if (proc.busy && !proc.killedByUs) {
+    l.runtime.startedAt = null
+    if ((proc.busy || hadTasks) && !proc.killedByUs) {
       const tail = proc.stderr.trim().split('\n').slice(-3).join(' ')
       this.notice(l, `The Claude CLI exited unexpectedly (${err ?? code}).${tail ? ' ' + tail : ''}`, 'error')
       l.runtime.status = 'error'

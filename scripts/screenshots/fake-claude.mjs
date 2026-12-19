@@ -60,16 +60,53 @@ async function streamText(text) {
 }
 
 const usage = { input_tokens: 2400, output_tokens: 610, cache_read_input_tokens: 48200, cache_creation_input_tokens: 1900 }
-const assistant = (content) => out({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, message: { id: `msg_${randomUUID()}`, role: 'assistant', model, content, usage } })
+const ev = (event) => out({ type: 'stream_event', session_id: sessionId, parent_tool_use_id: null, event })
+const system = (subtype, extra = {}) => out({ type: 'system', subtype, session_id: sessionId, ...extra })
+
+/**
+ * One API message, in the order the real CLI sends it: message_start, the streamed text,
+ * the assistant message (whose usage only has partial output counts), then message_delta
+ * with the final usage.
+ */
+async function apiMessage(content, text, outputTokens = usage.output_tokens) {
+  const id = `msg_${randomUUID()}`
+  ev({ type: 'message_start', message: { id, role: 'assistant', model, usage: { ...usage, output_tokens: 1 } } })
+  if (text) await streamText(text)
+  out({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, message: { id, role: 'assistant', model, content, usage: { ...usage, output_tokens: 5 } } })
+  ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: outputTokens } })
+}
+
+/** A turn that starts a background shell, ends, then carries on by itself when it finishes. */
+async function backgroundTurn() {
+  init()
+  const started = Date.now()
+  system('session_state_changed', { state: 'running' })
+  const toolId = `toolu_${randomUUID().slice(0, 12)}`
+  await apiMessage([{ type: 'tool_use', id: toolId, name: 'Bash', input: { command: 'npm run build', run_in_background: true } }], '', 120)
+  const taskId = `b${randomUUID().slice(0, 8)}`
+  system('background_tasks_changed', { tasks: [{ task_id: taskId, description: 'npm run build' }] })
+  system('task_started', { task_id: taskId, description: 'npm run build', is_backgrounded: true })
+  out({ type: 'user', session_id: sessionId, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolId, content: `Command running in background with ID: ${taskId}` }] } })
+  await apiMessage([{ type: 'text', text: 'STARTED' }], 'STARTED', 300)
+  out({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, num_turns: 2, result: 'STARTED', session_id: sessionId })
+  system('session_state_changed', { state: 'idle' })
+  await sleep(Number(process.env.FAKE_BG_MS || 3000))
+  system('task_notification', { task_id: taskId, status: 'completed', summary: 'Build finished' })
+  system('background_tasks_changed', { tasks: [] })
+  system('session_state_changed', { state: 'running' })
+  const again = Date.now()
+  await apiMessage([{ type: 'text', text: 'FINISHED' }], 'FINISHED', 200)
+  out({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - again, num_turns: 1, result: 'FINISHED', session_id: sessionId })
+  system('session_state_changed', { state: 'idle' })
+}
 
 async function turn() {
   init()
   const started = Date.now()
   const intro = "I'll run the test suite first to see what's failing."
-  await streamText(intro)
   const toolId = `toolu_${randomUUID().slice(0, 12)}`
   const input = { command: 'npm test -- --run src/billing', description: 'Run the billing tests' }
-  assistant([{ type: 'text', text: intro }, { type: 'tool_use', id: toolId, name: 'Bash', input }])
+  await apiMessage([{ type: 'text', text: intro }, { type: 'tool_use', id: toolId, name: 'Bash', input }], intro, 610)
   const decision = await ask({
     subtype: 'can_use_tool',
     tool_name: 'Bash',
@@ -100,8 +137,7 @@ async function turn() {
   const answer = allowed
     ? 'One failure: `prorate()` rounds half-cents up, so a mid-cycle upgrade bills one cent too much. Switching it to banker\'s rounding fixes the test.'
     : "OK, I won't run the tests. Tell me how you'd like to check the change instead."
-  await streamText(answer)
-  assistant([{ type: 'text', text: answer }])
+  await apiMessage([{ type: 'text', text: answer }], answer, 240)
   out({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, num_turns: 2, result: answer, session_id: sessionId })
 }
 
@@ -147,6 +183,11 @@ rl.on('line', (line) => {
     }
     return
   }
-  if (m.type === 'user') turn()
+  if (m.type === 'user') {
+    const c = m.message?.content
+    const text = typeof c === 'string' ? c : (c ?? []).map((b) => b.text ?? '').join(' ')
+    if (/background/i.test(text)) backgroundTurn()
+    else turn()
+  }
 })
 rl.on('close', () => process.exit(0))
