@@ -1,10 +1,12 @@
-# Builds Switchboard for Windows, macOS and Linux on every push to main, then
-# publishes a GitHub release with the installers attached.
+# Builds Switchboard for Windows, macOS and Linux on every push to main and
+# publishes the installers as a GitHub release. The app's updater reads these.
 #
-# The release is tagged v<version> from package.json. If that tag already
-# exists, the builds still run (as a check, and their files are kept as
-# workflow artifacts) but no release is made. Bump "version" in package.json
-# to publish a new one.
+# - Stable: when v<version> from package.json hasn't been released yet, the
+#   push publishes it as a full release (the "Latest" one).
+# - Nightly: every other push to main publishes a pre-release of the next
+#   patch version, e.g. 0.1.1-nightly.20261219.42 after 0.1.0. That sorts above
+#   the current stable and below the next one. Only the newest 10 nightlies
+#   are kept.
 #
 # Pull requests into main that change the packaging (package.json, the
 # lockfile or this file) run the same builds as a check, without releasing.
@@ -38,28 +40,33 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
-      publish: ${{ steps.version.outputs.publish }}
+      # stable, nightly, or none (pull requests: build only)
+      kind: ${{ steps.version.outputs.kind }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Check whether this version is already released
+      - name: Decide what this run publishes
         id: version
         run: |
-          version=$(node -p "require('./package.json').version")
-          tag="v$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          base=$(node -p "require('./package.json').version")
 
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
+            kind=none
+            version="$base"
             echo "::notice title=Build only::Releases are only published from main."
-          elif git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=No new release::$tag already exists. Bump \"version\" in package.json to publish a new release."
+          elif ! git ls-remote --exit-code --tags origin "refs/tags/v$base" > /dev/null; then
+            kind=stable
+            version="$base"
           else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-            echo "Will publish $tag"
+            kind=nightly
+            next=$(node -p "const [a, b, c] = '$base'.split('-')[0].split('.').map(Number); [a, b, c + 1].join('.')")
+            version="$next-nightly.$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER"
           fi
+
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "This run: $kind $version"
 
   build:
     name: Build (${{ matrix.name }})
@@ -98,6 +105,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Nightly builds carry their own version, so the app knows which build it
+      # is and the updater can compare it with newer ones.
+      - name: Set the nightly version
+        if: needs.version.outputs.kind == 'nightly'
+        shell: bash
+        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
+
       - name: Type-check
         run: npm run typecheck
 
@@ -115,13 +129,15 @@ jobs:
             dist/*.dmg
             dist/*.AppImage
             dist/*.deb
+            dist/*.blockmap
+            dist/latest*.yml
           if-no-files-found: error
           retention-days: 30
 
   release:
     name: Publish release
     needs: [version, build]
-    if: needs.version.outputs.publish == 'true'
+    if: needs.version.outputs.kind != 'none'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -137,10 +153,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
+          KIND: ${{ needs.version.outputs.kind }}
         run: |
           ls -l dist
 
-          cat > notes.md <<'EOF'
+          if [ "$KIND" = nightly ]; then
+            {
+              echo "> Nightly build of main at $GITHUB_SHA. It may be unstable. Switchboard's Nightly update channel installs these; Stable waits for full releases."
+              echo
+            } > notes.md
+            title="Switchboard $VERSION (nightly)"
+            flag="--prerelease"
+          else
+            : > notes.md
+            title="Switchboard $VERSION"
+            flag="--latest"
+          fi
+
+          cat >> notes.md <<'EOF'
           ## Downloads
 
           | System | File |
@@ -163,6 +193,19 @@ jobs:
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Switchboard $VERSION" \
+            --title "$title" \
             --notes-file notes.md \
-            --generate-notes
+            --generate-notes \
+            "$flag"
+
+      - name: Keep only the newest 10 nightlies
+        if: needs.version.outputs.kind == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | contains("-nightly.")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+          while read -r old; do
+            echo "Removing $old"
+            gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+          done

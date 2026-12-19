@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, SquarePen, Search, Settings, Users } from 'lucide-react'
+import { ArrowDownToLine, ChevronDown, ChevronRight, SquarePen, Search, Settings, Users } from 'lucide-react'
 import { useApp } from '../state'
+import { api } from '../api'
 import { accountColor, basename, combinedUsage, fmtRel } from '../util'
 import { UsageBar } from './UsageBar'
 import type { SessionSummary } from '../../../shared/types'
@@ -105,10 +106,28 @@ export default function Sidebar() {
           <UsageBar compact label="5-hour, average" value={combined.fiveHour} />
           <UsageBar compact label="Weekly, average" value={combined.sevenDay} />
         </button>
+        <UpdateRow />
         <button className="sidebar-row" onClick={() => useApp.getState().openSettings()} title="Settings (Ctrl+,)">
           <Settings size={16} /> Settings
         </button>
       </div>
     </aside>
+  )
+}
+
+/** Shown when an update is ready to install, or available to download from its release page. */
+function UpdateRow() {
+  const u = useApp((s) => s.update)
+  const busy = useApp((s) => Object.values(s.runtimes).some((r) => r.status === 'running' || r.status === 'starting' || r.status === 'waiting'))
+  if (!u || (u.status !== 'ready' && !(u.status === 'available' && !u.canInstall))) return null
+  const ready = u.status === 'ready'
+  const go = () => {
+    if (ready && busy && !confirm('A session is still working. Restarting to update stops it. Restart anyway?')) return
+    api.installUpdate()
+  }
+  return (
+    <button className="sidebar-row update-row" onClick={go} title={ready ? `Restart Switchboard to install ${u.latestVersion}` : `Open the release page for ${u.latestVersion}`}>
+      <ArrowDownToLine size={16} /> {ready ? `Restart to update to ${u.latestVersion}` : `Download ${u.latestVersion}`}
+    </button>
   )
 }

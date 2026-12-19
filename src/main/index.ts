@@ -13,6 +13,7 @@ import { listSessions, loadTranscript } from './sessions'
 import { store } from './store'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
+import { Updater } from './updater'
 // electron-vite copies the file into out/ (which is what gets packaged) and resolves this to its path
 // there. Keep it out of resources/: electron-vite treats that as a public dir and leaves files in place.
 import windowIcon from './assets/icon.png?asset'
@@ -47,6 +48,7 @@ const installer = new Installer((ok) => {
 
 const accounts = new AccountManager(() => claudePath)
 const runner = new SessionRunner(accounts, () => claudePath)
+const updater = new Updater()
 accounts.onModels = (m) => {
   if (!m.length) return
   models = m
@@ -166,6 +168,8 @@ function registerIpc(): void {
     if (patch.usagePollMinutes !== undefined) accounts.startPolling()
     if (patch.autoAllow) runner.applyAutoAllowToPending()
     if (patch.keepAwake !== undefined) updateKeepAwake(runner.anyWorking())
+    if (patch.updateChannel !== undefined && patch.updateChannel !== before.updateChannel) updater.setChannel(patch.updateChannel)
+    if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
       runner.emitSessions()
@@ -174,6 +178,9 @@ function registerIpc(): void {
     return store.data.settings
   })
   handle('models:list', () => models)
+  handle('update:state', () => updater.get())
+  handle('update:check', () => updater.check())
+  handle('update:install', () => updater.install())
 
   handle('accounts:list', () => accounts.views())
   handle('accounts:add', (label: string) => {
@@ -261,6 +268,7 @@ app.whenReady().then(() => {
   if (claudePath) accounts.refreshAll()
   accounts.startPolling()
   watchThemes()
+  updater.schedule()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  AccountView, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem
+  AccountView, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 import { DEFAULT_MODELS } from '../../shared/types'
 import { api } from './api'
@@ -48,6 +48,7 @@ interface State {
   prefs: Record<string, ComposerPrefs>
   drafts: Record<string, Draft>
   themes: ThemeFileEntry[]
+  update: UpdateState | null
   /** A theme being edited, shown live in place of the chosen one. */
   themePreview: { id: string; data: ThemeData } | null
   settingsOpen: boolean
@@ -87,6 +88,7 @@ export const useApp = create<State>((set, get) => ({
   prefs: {},
   drafts: {},
   themes: [],
+  update: null,
   themePreview: null,
   settingsOpen: false,
   settingsTab: 'accounts',
@@ -95,12 +97,12 @@ export const useApp = create<State>((set, get) => ({
 
   async init() {
     api.onEvent((ev: MainEvent) => handleEvent(ev))
-    const [info, install, settings, accounts, sessions, models, runtimes, logs, themes] = await Promise.all([
-      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs(), api.themes()
+    const [info, install, settings, accounts, sessions, models, runtimes, logs, themes, update] = await Promise.all([
+      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState()
     ])
     const rt: Record<string, SessionRuntime> = {}
     for (const r of runtimes) rt[r.sessionId] = r
-    set({ info, install, settings, accounts, sessions, models, themes, runtimes: rt, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    set({ info, install, settings, accounts, sessions, models, themes, update, runtimes: rt, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
   },
@@ -252,6 +254,9 @@ function handleEvent(ev: MainEvent): void {
       break
     case 'themes':
       set({ themes: ev.themes })
+      break
+    case 'update':
+      set({ update: ev.state })
       break
     case 'focusSession':
       set({ settingsOpen: false })

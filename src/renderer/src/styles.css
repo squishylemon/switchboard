@@ -226,6 +226,11 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--border-strong);
   border: 0; border-radius: var(--radius); background: none; color: var(--chip-text); cursor: pointer; text-align: left;
 }
 .sidebar-row:hover { background: var(--hover); color: var(--text); }
+.update-row { color: var(--control); }
+.update-row:hover { color: var(--control); }
+.update-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0 4px; font-size: 13px; }
+.update-actions { flex: none; }
+.danger-text { color: var(--danger); }
 
 /* ---------- Usage bars ---------- */
 .ubar { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

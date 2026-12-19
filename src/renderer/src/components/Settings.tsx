@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
-import { EFFORT_LABEL, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy } from '../../../shared/types'
+import { EFFORT_LABEL, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
@@ -460,6 +460,73 @@ function PermissionsTab() {
   )
 }
 
+function updateStatusText(u: UpdateState): string {
+  switch (u.status) {
+    case 'idle':
+      return 'Not checked yet.'
+    case 'checking':
+      return 'Checking…'
+    case 'up-to-date':
+      return `You’re on the newest ${u.channel} version.`
+    case 'available':
+      return u.canInstall ? `Version ${u.latestVersion} is available. Downloading…` : `Version ${u.latestVersion} is available.`
+    case 'downloading':
+      return `Downloading ${u.latestVersion}… ${u.progress ?? 0}%`
+    case 'ready':
+      return `Version ${u.latestVersion} is downloaded. It installs when you restart Switchboard.`
+    case 'error':
+      return u.error ?? 'Couldn’t check for updates.'
+  }
+}
+
+function UpdatesSection() {
+  const settings = useApp((s) => s.settings)!
+  const u = useApp((s) => s.update)
+  const save = (patch: Partial<Settings>) => api.setSettings(patch)
+  return (
+    <>
+      <h3>Updates</h3>
+      <div className="field narrow">
+        <label htmlFor="update-channel">Update channel</label>
+        <select id="update-channel" className="select" value={settings.updateChannel} onChange={(e) => save({ updateChannel: e.target.value as UpdateChannel })}>
+          <option value="stable">Stable: full releases only</option>
+          <option value="nightly">Nightly: the newest build of main</option>
+        </select>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={settings.autoUpdate} onChange={(e) => save({ autoUpdate: e.target.checked })} />
+        Check for updates automatically and download them in the background
+      </label>
+      {u && (
+        <div className="update-status">
+          <span className={u.status === 'error' ? 'danger-text' : ''}>
+            Version {u.currentVersion}. {updateStatusText(u)}
+          </span>
+          <div className="update-actions">
+            {u.status === 'ready' ? (
+              <button className="btn primary" onClick={() => api.installUpdate()}>
+                <RefreshCw size={14} /> Restart and update
+              </button>
+            ) : u.status === 'available' && !u.canInstall ? (
+              <button className="btn primary" onClick={() => api.installUpdate()}>
+                Open the release page
+              </button>
+            ) : (
+              <button className="btn" disabled={u.status === 'checking' || u.status === 'downloading'} onClick={() => api.checkForUpdates()}>
+                Check now
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <p className="hint">
+        Nightly builds come from every change merged into main and can break. Stable only moves when a version is released.
+        {u && !u.canInstall && ' This build can’t replace itself, so updates open their release page for you to download.'}
+      </p>
+    </>
+  )
+}
+
 function VoiceSection() {
   const settings = useApp((s) => s.settings)!
   const v = settings.voice
@@ -598,6 +665,8 @@ function GeneralTab() {
       </p>
 
       <VoiceSection />
+
+      <UpdatesSection />
 
       <h3>Power</h3>
       <label className="check">
