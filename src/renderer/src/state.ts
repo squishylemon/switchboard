@@ -5,6 +5,7 @@ import type {
 import { DEFAULT_MODELS } from '../../shared/types'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
+import { maxUsage } from './util'
 import type { ThemeData } from './theme'
 import { speak, stopSpeaking } from './voice'
 
@@ -215,6 +216,19 @@ function handleEvent(ev: MainEvent): void {
     }
     case 'item':
       set((s) => ({ transcripts: { ...s.transcripts, [ev.sessionId]: [...(s.transcripts[ev.sessionId] ?? []), ev.item] } }))
+      break
+    case 'usage':
+      // Final counts for a message already shown (they arrive after its content).
+      set((s) => {
+        const items = s.transcripts[ev.sessionId]
+        if (!items?.some((it) => it.id === ev.messageId)) return {}
+        return {
+          transcripts: {
+            ...s.transcripts,
+            [ev.sessionId]: items.map((it) => (it.role === 'assistant' && it.id === ev.messageId ? { ...it, usage: maxUsage(it.usage, ev.usage) } : it))
+          }
+        }
+      })
       break
     case 'runtime': {
       const before = useApp.getState().runtimes[ev.runtime.sessionId]

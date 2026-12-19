@@ -56,6 +56,9 @@ const accounts = profiles.map((p, i) => {
 const sessionAccounts = {}
 let clock = 0
 
+/** Plausible token usage for the i-th message: the cached context grows as the session goes on. */
+const demoUsage = (i) => ({ input_tokens: 3 + (i % 4), output_tokens: 180 + ((i * 137) % 520), cache_read_input_tokens: 18400 + i * 2600, cache_creation_input_tokens: 900 + ((i * 53) % 700) })
+
 /** Write one transcript. `turns` is a list of [role, content] in API message format. */
 function session(project, title, accountIdx, agoMin, turns) {
   const cwd = join(code, project)
@@ -74,7 +77,7 @@ function session(project, title, accountIdx, agoMin, turns) {
       sessionId: id,
       cwd,
       timestamp: new Date(end - (turns.length - i) * 40_000).toISOString(),
-      message: role === 'user' ? { role, content } : { id: `msg_${++clock}`, role, model: 'claude-opus-5-5', content }
+      message: role === 'user' ? { role, content } : { id: `msg_${++clock}`, role, model: 'claude-opus-5-5', content, usage: demoUsage(i) }
     }
     parent = uuid
     return JSON.stringify(entry)

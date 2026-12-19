@@ -113,6 +113,7 @@ code, pre, kbd { font-family: var(--font-mono); }
 .topbar-status { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .topbar-status.waiting { color: var(--warn); }
 .topbar-status.error { color: var(--danger); }
+.topbar-tokens { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; margin-right: 6px; cursor: default; }
 
 /* ---------- Buttons and inputs ---------- */
 .btn {
@@ -258,6 +259,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--border-strong);
 .msg-image img { display: block; max-width: 240px; max-height: 180px; border-radius: var(--radius); }
 .msg.assistant { display: flex; flex-direction: column; gap: 10px; }
 .turn-account { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--faint); }
+.turn-usage { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; cursor: default; align-self: flex-start; }
 .caret { display: inline-block; width: 7px; height: 15px; background: var(--muted); border-radius: 1px; animation: breathe 1s steps(2) infinite; }
 .notice { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 12.5px; color: var(--faint); padding: 2px 0; text-align: center; }
 .notice.warn { color: var(--warn); }
@@ -468,6 +470,14 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--border-strong);
 .cmdlog-filters { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; border-bottom: 1px solid var(--border); }
 .cmdlog-filters .input { flex: 1; }
 .cmdlog-list { flex: 1; overflow-y: auto; font-family: var(--font-mono); font-size: 11.5px; padding: 4px 0; }
+.cmdlog-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cmdlog-jump {
+  position: absolute; right: 12px; bottom: 12px; width: 30px; height: 30px; display: grid; place-items: center;
+  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--raised); color: var(--text);
+  box-shadow: 0 6px 18px var(--shadow); cursor: pointer; animation: rise 120ms ease-out;
+}
+.cmdlog-jump:hover { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) { .cmdlog-jump { animation: none; } }
 .log-line { display: flex; align-items: baseline; gap: 7px; width: 100%; padding: 2px 12px; border: 0; background: none; text-align: left; cursor: pointer; color: var(--code-text); font: inherit; }
 .log-line:disabled { cursor: default; }
 .log-line:hover:not(:disabled) { background: var(--hover); }

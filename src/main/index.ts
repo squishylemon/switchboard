@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
 import { basename, join } from 'node:path'
 import { toolSummary } from './cli'
 import { existsSync } from 'node:fs'
@@ -52,6 +52,22 @@ accounts.onModels = (m) => {
   models = m
   emit({ type: 'models', models })
 }
+
+// While Claude is working, stop the computer sleeping: sleep drops the CLI's connection
+// mid-turn and long jobs fail. The screen can still turn off.
+let awakeBlocker: number | null = null
+function updateKeepAwake(working: boolean): void {
+  const want = working && store.data.settings.keepAwake
+  if (want && awakeBlocker === null) {
+    awakeBlocker = powerSaveBlocker.start('prevent-app-suspension')
+    log({ kind: 'info', summary: 'Keeping the computer awake while Claude works' })
+  } else if (!want && awakeBlocker !== null) {
+    powerSaveBlocker.stop(awakeBlocker)
+    awakeBlocker = null
+    log({ kind: 'info', summary: 'Nothing running; the computer can sleep again' })
+  }
+}
+runner.onWorkingChange = updateKeepAwake
 
 // Tell the user when a session needs approval and Switchboard isn't in front.
 const activeNotes = new Set<Notification>()
@@ -149,6 +165,7 @@ function registerIpc(): void {
     if (patch.claudePath !== undefined && patch.claudePath !== before.claudePath) detectClaude()
     if (patch.usagePollMinutes !== undefined) accounts.startPolling()
     if (patch.autoAllow) runner.applyAutoAllowToPending()
+    if (patch.keepAwake !== undefined) updateKeepAwake(runner.anyWorking())
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
       runner.emitSessions()

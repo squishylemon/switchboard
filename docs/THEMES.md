@@ -230,6 +230,9 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.switch` | On/off switches, such as fast mode. |
 | `.perm-dock` | The popup asking you to allow a tool. |
 | `.cmdlog` | The command log panel. |
+| `.cmdlog-jump` | The button that appears when you scroll up in the command log. |
+| `.turn-usage` | The token count under each reply. |
+| `.topbar-tokens` | The session token total in the top bar. |
 | `.modal` | The settings window. |
 | `.btn`, `.btn.primary`, `.btn.danger` | Buttons. |
 | `.input`, `.select` | Text fields and dropdowns. |

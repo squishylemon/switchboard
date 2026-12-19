@@ -599,6 +599,13 @@ function GeneralTab() {
 
       <VoiceSection />
 
+      <h3>Power</h3>
+      <label className="check">
+        <input type="checkbox" checked={settings.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />
+        Keep the computer awake while Claude is working
+      </label>
+      <p className="hint">If the computer sleeps during a long task, the connection drops and the task stops partway. The screen can still turn off.</p>
+
       <h3>Usage</h3>
       <div className="field narrow">
         <label htmlFor="poll">Refresh plan usage every (minutes)</label>
