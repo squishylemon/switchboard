@@ -127,6 +127,28 @@ export interface Settings {
   voice: VoiceSettings
   /** Stop the computer sleeping while a session is working. */
   keepAwake: boolean
+  /** stable: tagged releases only. nightly: the newest build of main, released or not. */
+  updateChannel: UpdateChannel
+  /** Check for updates at startup and every few hours, and download them in the background. */
+  autoUpdate: boolean
+}
+
+export type UpdateChannel = 'stable' | 'nightly'
+
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'error'
+  channel: UpdateChannel
+  currentVersion: string
+  /** Newest version on the channel, once checked. */
+  latestVersion: string | null
+  /** Release page for that version. */
+  releaseUrl: string | null
+  /** 0-100 while downloading. */
+  progress: number | null
+  /** False when this build can't replace itself (unsigned macOS, .deb, running from source): updates open the release page instead. */
+  canInstall: boolean
+  error: string | null
+  checkedAt: number | null
 }
 
 export interface VoiceSettings {
@@ -252,6 +274,11 @@ export interface SendRequest {
   accountId: string | null
   /** Fast mode (--settings fastMode), for models that support it. */
   fast: boolean
+  /**
+   * Send into the turn that's running instead of refusing: the CLI hands the message to
+   * Claude at its next step, in the same turn.
+   */
+  interject?: boolean
 }
 
 export interface ModelOption {
@@ -309,6 +336,7 @@ export type MainEvent =
   | { type: 'settings'; settings: Settings }
   | { type: 'models'; models: ModelOption[] }
   | { type: 'themes'; themes: ThemeFileEntry[] }
+  | { type: 'update'; state: UpdateState }
 
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 

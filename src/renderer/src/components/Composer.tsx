@@ -281,6 +281,46 @@ function AttachmentChip({ a, onRemove, onOpen }: { a: PendingAttachment; onRemov
   )
 }
 
+/** Messages written while Claude was working. Each sends when the turn ends, or now on request. */
+function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolean }) {
+  const queue = useApp((s) => s.queues[sessionKey])
+  if (!queue?.length) return null
+  return (
+    <div className="queue" aria-label="Queued messages">
+      {queue.map((m, i) => {
+        const files = m.attachments.length
+        return (
+          <div key={m.id} className="queued">
+            <div className="queued-body">
+              <div className="queued-text">{m.text || `${files} ${files === 1 ? 'attachment' : 'attachments'}`}</div>
+              <div className="queued-meta">
+                {m.sending ? (
+                  'Sending…'
+                ) : (
+                  <>
+                    {busy ? (i === 0 ? 'Sends when Claude finishes. ' : 'Queued. ') : 'Queued. '}
+                    {m.text && files > 0 && `${files} ${files === 1 ? 'attachment' : 'attachments'}. `}
+                    <button
+                      className="link-btn"
+                      onClick={() => useApp.getState().sendQueued(sessionKey, m.id, true)}
+                      title={busy ? 'Give this to Claude now; it reads it at its next step' : 'Send this now'}
+                    >
+                      You can send now
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            <button className="icon-btn" aria-label="Remove queued message" title="Remove" disabled={m.sending} onClick={() => useApp.getState().removeQueued(sessionKey, m.id)}>
+              <X size={14} />
+            </button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { sessionKey: string; cwd: string; busy: boolean; onStop: () => void; currentAccount: string | null }) {
   const draft = useApp((s) => s.drafts[sessionKey]) ?? EMPTY
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
@@ -366,7 +406,13 @@ export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { se
 
   const hasContent = !!draft.text.trim() || draft.attachments.length > 0
   const submit = async () => {
-    if (!hasContent || busy || sending || reading) return
+    if (!hasContent || sending || reading) return
+    if (busy) {
+      // Claude is mid-turn: hold the message and send it when the turn finishes.
+      useApp.getState().enqueue(sessionKey, draft.text.trim(), draft.attachments)
+      useApp.getState().setDraft(sessionKey, { text: '', attachments: [] })
+      return
+    }
     setSending(true)
     try {
       await useApp.getState().send(draft.text.trim(), draft.attachments)
@@ -387,6 +433,7 @@ export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { se
 
   return (
     <div className="composer-area">
+      <QueuedMessages sessionKey={sessionKey} busy={busy} />
       <div className="composer">
         {(draft.attachments.length > 0 || reading > 0) && (
           <div className="attach-tray">
@@ -449,9 +496,16 @@ export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { se
             </button>
           )}
           {busy ? (
-            <button className="stop-btn" onClick={onStop} aria-label="Stop" title="Stop">
-              <Square size={11} fill="currentColor" />
-            </button>
+            <>
+              {hasContent && (
+                <button className="send-btn" onClick={submit} disabled={reading > 0} aria-label="Queue message" title="Queue (Enter): sends when Claude finishes">
+                  <ArrowUp size={17} strokeWidth={2.3} />
+                </button>
+              )}
+              <button className="stop-btn" onClick={onStop} aria-label="Stop" title="Stop">
+                <Square size={11} fill="currentColor" />
+              </button>
+            </>
           ) : hasContent ? (
             <button className="send-btn" onClick={submit} disabled={sending || reading > 0} aria-label="Send" title="Send (Enter)">
               {sending ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={17} strokeWidth={2.3} />}

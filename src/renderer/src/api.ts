@@ -1,5 +1,5 @@
 import type {
-  AccountView, AppInfo, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, SendRequest, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem
+  AccountView, AppInfo, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, SendRequest, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -56,6 +56,9 @@ export const api = {
   importTheme: () => call<string | null>('themes:import'),
   exportTheme: (data: unknown, name: string) => call<boolean>('themes:export', data, name),
   themesFolder: () => call<string>('themes:folder'),
+  updateState: () => call<UpdateState>('update:state'),
+  checkForUpdates: () => call<void>('update:check'),
+  installUpdate: () => call<void>('update:install'),
   startDictation: () => call<void>('dictation:start'),
   onEvent: (cb: (ev: MainEvent) => void) => window.switchboard.onEvent(cb)
 }

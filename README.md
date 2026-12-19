@@ -59,6 +59,15 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 
 Installers for Windows, macOS and Linux are on the [Releases](https://github.com/squishylemon/switchboard/releases) page. They aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
 
+### Updates
+
+Switchboard checks for updates at startup and every 6 hours, downloads them in the background and installs them when you restart. Choose a channel under **Settings → General → Updates**:
+
+- **Stable** follows full releases only.
+- **Nightly** follows the newest build of `main`, which can break.
+
+The Windows installer and the Linux AppImage update themselves. The macOS app and the `.deb` can't (macOS needs a paid Developer ID signature to replace itself), so they tell you a new version is out and open its release page.
+
 To run from source instead, see below.
 
 ## Getting started
@@ -140,7 +149,12 @@ scripts/
 
 ### Releases
 
-Every push to `main` builds Windows, macOS and Linux installers with [electron-builder](https://www.electron.build) (see `.github/workflows/release.yml`). If `v<version>` from `package.json` hasn't been released yet, the workflow tags that commit, creates the release and uploads the installers. Otherwise it only runs the builds. To publish a new release, bump `version` in `package.json` and push to `main`.
+Every push to `main` builds Windows, macOS and Linux installers with [electron-builder](https://www.electron.build) (see `.github/workflows/release.yml`) and publishes them:
+
+- **Stable:** if `v<version>` from `package.json` hasn't been released yet, the push publishes it as a full release. To ship a stable version, bump `version` and push to `main`.
+- **Nightly:** any other push publishes a pre-release of the next patch version, such as `0.1.1-nightly.20261219.42` after `0.1.0`. Only the newest 10 are kept.
+
+Each release also carries the `latest*.yml` files the app's updater reads.
 
 ### Screenshots
 
