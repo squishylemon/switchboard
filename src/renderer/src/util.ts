@@ -62,6 +62,11 @@ export function fmtTokens(n: number): string {
   return String(n)
 }
 
+/** Like fmtTokens with a digit more for millions, so a running total visibly moves. */
+export function fmtTokensFine(n: number): string {
+  return n >= 1e6 && n < 1e9 ? (n / 1e6).toFixed(2) + 'M' : fmtTokens(n)
+}
+
 export function fmtUsd(n: number): string {
   return n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`
 }
@@ -143,21 +148,6 @@ export function combinedUsage(accounts: AccountView[]): { fiveHour: number | nul
 
 export function isLimited(a: AccountView): boolean {
   return !!a.limitedUntil && a.limitedUntil > Date.now()
-}
-
-/** Merge consecutive assistant items that belong to the same API message. */
-export function mergeItems(items: TranscriptItem[]): TranscriptItem[] {
-  const out: TranscriptItem[] = []
-  for (const it of items) {
-    const last = out[out.length - 1]
-    if (last && it.role === 'assistant' && last.role === 'assistant' && last.id === it.id) {
-      const seen = new Set(last.blocks.map((b) => JSON.stringify(b)))
-      out[out.length - 1] = { ...last, blocks: [...last.blocks, ...it.blocks.filter((b) => !seen.has(JSON.stringify(b)))], usage: maxUsage(last.usage, it.usage) }
-    } else {
-      out.push(it)
-    }
-  }
-  return out
 }
 
 export function toolSummary(name: string, input: any): string {

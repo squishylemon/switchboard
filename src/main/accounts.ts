@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync
+  copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync
 } from 'node:fs'
 import { join } from 'node:path'
-import type { Account, AccountUsage, AccountView, ModelOption } from '../shared/types'
+import type { Account, AccountUsage, AccountView, ModelOption, UsageNotice, UsageReset } from '../shared/types'
 import { ClaudeProcess } from './cli'
 import { emit } from './events'
 import { log } from './log'
@@ -109,6 +109,42 @@ export function safeRemove(p: string): void {
   unlinkSync(p)
 }
 
+/**
+ * Free limit resets ("grants") in a usage reply. The CLI passes the server's reply through, and
+ * only some replies carry them. Reading never uses one up.
+ */
+function readResets(rl: any): UsageReset[] {
+  const block = rl?.cedar_ember
+  if (!block?.eligible || !Array.isArray(block.grants)) return []
+  const now = Date.now()
+  return block.grants
+    .filter((g: any) => g && !g.paused && Number(g.resets_left) > 0 && !(Date.parse(g.starts_at) > now) && !(Date.parse(g.ends_at) <= now))
+    .map((g: any) => ({
+      label: String(g.label ?? ''),
+      left: Number(g.resets_left),
+      total: Number(g.resets_total) || Number(g.resets_left),
+      endsAt: typeof g.ends_at === 'string' ? g.ends_at : null,
+      clears: Array.isArray(g.clears) ? g.clears.map(String) : []
+    }))
+}
+
+/**
+ * Special events ("Up to 2x usage until…"), which the CLI shows in /usage. It keeps them in the
+ * account's own config file; a copy older than two days may describe an event that has ended.
+ */
+function readNotices(accountDir: string): UsageNotice[] {
+  try {
+    const cfg = JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8'))
+    const at = Number(cfg.cachedGrowthBookFeaturesAt)
+    if (at && Date.now() - at > 48 * 60 * 60 * 1000) return []
+    const list = cfg.cachedGrowthBookFeatures?.tengu_rate_limit_promo_notices
+    if (!Array.isArray(list)) return []
+    return list.filter((n) => typeof n?.text === 'string' && n.text.trim()).slice(0, 5).map((n) => ({ bar: String(n.bar ?? ''), text: n.text.trim().slice(0, 200) }))
+  } catch {
+    return []
+  }
+}
+
 function normUsage(r: any): AccountUsage {
   const rl = r?.rate_limits ?? null
   const w = (x: any) => (x ? { utilization: x.utilization ?? null, resetsAt: x.resets_at ?? null } : null)
@@ -129,7 +165,8 @@ function normUsage(r: any): AccountUsage {
           utilization: rl.extra_usage.utilization ?? null,
           currency: rl.extra_usage.currency ?? null
         }
-      : null
+      : null,
+    resets: readResets(rl)
   }
 }
 
@@ -323,6 +360,7 @@ export class AccountManager {
     store.data.usage[id] = u
     const acc = this.get(id)
     if (acc) {
+      if (u.available) u.notices = readNotices(acc.dir)
       if (u.subscriptionType) acc.subscriptionType = u.subscriptionType
       // A fresh reading under 100% clears an old rate-limit flag.
       if (acc.limitedUntil && u.available && usageScore(u) < 100) {

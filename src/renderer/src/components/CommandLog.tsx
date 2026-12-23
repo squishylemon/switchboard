@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, Pause, Play, Trash2, X } from 'lucide-react'
 import type { LogEntry } from '../../../shared/types'
 import { useApp } from '../state'
@@ -23,6 +23,28 @@ function pretty(raw?: string): string {
     return raw
   }
 }
+
+/** Rows drawn at first; older ones are a click away. Drawing thousands on every new entry is slow. */
+const PAGE = 250
+
+const Row = memo(function Row({ e, open, account, onToggle }: { e: LogEntry; open: boolean; account: string; onToggle: (id: number) => void }) {
+  return (
+    <div className={`log-row k-${e.kind} ${open ? 'open' : ''}`}>
+      <button className="log-line" onClick={() => onToggle(e.id)} disabled={!e.raw}>
+        <span className="log-time">{new Date(e.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
+        <span className="log-kind">{KIND_LABEL[e.kind]}</span>
+        {e.accountId && (
+          <span className="log-acct" title={account}>
+            <span className="dot" style={{ background: accountColor(e.accountId) }} />
+          </span>
+        )}
+        {e.procId && <span className="log-proc">{e.procId}</span>}
+        <span className="log-summary">{e.summary}</span>
+      </button>
+      {open && e.raw && <pre className="log-raw">{pretty(e.raw)}</pre>}
+    </div>
+  )
+})
 
 export default function CommandLog() {
   const logs = useApp((s) => s.logs)
@@ -63,6 +85,10 @@ export default function CommandLog() {
     if (el) el.scrollTop = el.scrollHeight
   }
 
+  const [limit, setLimit] = useState(PAGE)
+  const toggle = useCallback((id: number) => setOpen((cur) => (cur === id ? null : id)), [])
+  const rows = shown.length > limit ? shown.slice(-limit) : shown
+
   const label = (id: string | null) => (id ? accounts.find((a) => a.id === id)?.label ?? id : '')
 
   return (
@@ -96,22 +122,12 @@ export default function CommandLog() {
           if (atBottom !== followRef.current) setFollowing(atBottom)
         }}
       >
-        {shown.map((e) => (
-          <div key={e.id} className={`log-row k-${e.kind} ${open === e.id ? 'open' : ''}`}>
-            <button className="log-line" onClick={() => setOpen(open === e.id ? null : e.id)} disabled={!e.raw}>
-              <span className="log-time">{new Date(e.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
-              <span className="log-kind">{KIND_LABEL[e.kind]}</span>
-              {e.accountId && (
-                <span className="log-acct" title={label(e.accountId)}>
-                  <span className="dot" style={{ background: accountColor(e.accountId) }} />
-                </span>
-              )}
-              {e.procId && <span className="log-proc">{e.procId}</span>}
-              <span className="log-summary">{e.summary}</span>
-            </button>
-            {open === e.id && e.raw && <pre className="log-raw">{pretty(e.raw)}</pre>}
-          </div>
-        ))}
+        {rows.length < shown.length && (
+          <button className="show-earlier" onClick={() => { setFollowing(false); setLimit(limit + 1000) }}>
+            Show {Math.min(1000, shown.length - rows.length)} earlier entries
+          </button>
+        )}
+        {rows.map((e) => <Row key={e.id} e={e} open={open === e.id} account={label(e.accountId)} onToggle={toggle} />)}
         {!shown.length && <div className="empty-hint">Nothing yet. Every claude command and message shows up here.</div>}
       </div>
       {!follow && (

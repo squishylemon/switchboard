@@ -19,12 +19,16 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 - **Several accounts at once.** Sign in to as many Claude accounts as you like and spread sessions across them. When one hits its plan limit, the session moves to another and carries on.
 - **Real CLI underneath.** Each turn is a `claude` process. Nothing is reimplemented, and the Command log shows exactly what ran.
 - **Shared sessions.** Every account sees the same session history as your regular Claude Code install, so you can resume any session from any account.
+- **Tidy conversations.** A finished turn folds down to what was done and Claude's answer. Click the arrow to see every step. Very long sessions stay quick to open, scroll and type in.
+- **Agents.** When Claude starts agents for a bigger job, each one gets its own card with what it's doing, its steps and tokens, and a Stop button. Permission popups say which agent is asking.
+- **Screenshots and videos.** Pictures and recordings Claude makes along the way show up in the conversation.
+- **Room view.** The gamepad button swaps the conversation for a pixel-art room where a little man acts out the work. Files he edits come out under the desk, and every agent sends in a helper.
 - **Per-session controls.** Choose the model, effort level, fast mode and permission mode for each session from the controls under the message box, or pin it to one account.
 - **Images and files.** Attach images, PDFs and text files with the + button, by pasting, or by dropping them on the window. Claude sees images and PDFs directly; other files are passed by path so Claude can open them with its own tools.
 - **Voice.** On Windows the mic button starts Windows voice typing. Switchboard can also read Claude's replies aloud when they finish.
 - **Themes.** Five built-in themes, light/dark that follows your system, and custom themes: change any colour, the fonts, rounding, spacing and widths, or add your own CSS, with a live preview. See the [theme guide](docs/THEMES.md).
 - **Permission popups.** Claude Code's permission questions, `AskUserQuestion` and plan approval come to you in the app, with desktop notifications when it's in the background.
-- **Usage meters.** 5-hour and weekly plan usage for each account, with reset times, plus token counts for the turns Switchboard runs.
+- **Usage meters.** 5-hour and weekly plan usage for each account, with reset times, plus token counts for the turns Switchboard runs. Special usage events, such as double limits, show while they're on, and so do free limit resets when Claude Code reports them.
 
 ## Screenshots
 

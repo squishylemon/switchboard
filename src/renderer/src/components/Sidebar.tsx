@@ -4,6 +4,7 @@ import { useApp } from '../state'
 import { api } from '../api'
 import { accountColor, basename, combinedUsage, fmtRel } from '../util'
 import { UsageBar } from './UsageBar'
+import { UsageEventsSummary } from './UsageEvents'
 import type { SessionSummary } from '../../../shared/types'
 
 const PER_GROUP = 6
@@ -105,6 +106,7 @@ export default function Sidebar() {
           </div>
           <UsageBar compact label="5-hour, average" value={combined.fiveHour} />
           <UsageBar compact label="Weekly, average" value={combined.sevenDay} />
+          <UsageEventsSummary accounts={accounts} />
         </button>
         <UpdateRow />
         <button className="sidebar-row" onClick={() => useApp.getState().openSettings()} title="Settings (Ctrl+,)">

@@ -221,6 +221,10 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.msg.assistant` | Claude's replies. |
 | `.md` | Formatted text in replies (headings, lists, tables, code). |
 | `.tool-card` | A tool call such as Edit or Bash. Has `.done`, `.error` or `.running`. |
+| `.turn-summary` | The folded summary of a finished turn, with the arrow. |
+| `.agent-card` | An agent Claude started. Also a `.tool-card`. |
+| `.usage-event`, `.usage-event.reset` | A special usage event, and free limit resets. |
+| `.room` | The area around the pixel-art room. |
 | `.diff-add`, `.diff-del` | Added and removed lines in diffs. |
 | `.composer` | The message box. |
 | `.composer-foot` | The row under it: folder, account, mode, model, fast mode. |

@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
-import { RULE_RE, type Attachment, type Block, type PermissionDecision, type PermissionRequest, type SendRequest, type SessionRuntime, type TranscriptItem } from '../shared/types'
+import { RULE_RE, type AgentRun, type Attachment, type Block, type PermissionDecision, type PermissionRequest, type SendRequest, type SessionRuntime, type TranscriptItem } from '../shared/types'
 import { AccountManager, parseResetTime } from './accounts'
 import { ClaudeProcess, toolSummary, type SpawnSpec } from './cli'
 import { emit } from './events'
 import { log } from './log'
 import { cliEnv } from './paths'
 import { autoAllowCategory } from './permissions'
-import { listSessions, normalizeContent, sessionFile, toTokenUsage } from './sessions'
+import { imageUrl } from './media'
+import { attachProducedMedia, listSessions, normalizeContent, sessionFile, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000
@@ -37,6 +38,8 @@ interface Live {
   streaming: { id: string; usage: any } | null
   /** Final usage per message id, from message_delta (assistant messages only carry partial counts). */
   finalUsage: Map<string, any>
+  /** Tool calls of the turn in progress, to find the screenshots they save. */
+  calls: Map<string, ToolCallInfo>
 }
 
 // $ per million tokens (input, output). An estimate of the API-equivalent cost only.
@@ -72,7 +75,7 @@ export function buildUserContent(text: string, attachments: Attachment[]): { con
   for (const a of attachments) {
     if (a.kind === 'image') {
       content.push({ type: 'image', source: { type: 'base64', media_type: a.mediaType, data: a.data } })
-      display.push({ kind: 'image', mediaType: a.mediaType, src: `data:${a.mediaType};base64,${a.data}` })
+      display.push({ kind: 'image', mediaType: a.mediaType, src: imageUrl(a.mediaType, a.data) })
     } else if (a.kind === 'pdf') {
       content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: a.data }, title: a.name })
       display.push({ kind: 'file', name: a.name, mediaType: a.mediaType })
@@ -92,6 +95,7 @@ export function buildUserContent(text: string, attachments: Attachment[]): { con
   return { content, display }
 }
 
+const AGENT_TOOLS = new Set(['Agent', 'Task'])
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error'])
 
 export class SessionRunner {
@@ -117,7 +121,7 @@ export class SessionRunner {
         sessionId,
         cwd,
         proc: null,
-        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null, backgroundTasks: 0 },
+        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null, agents: [], backgroundTasks: 0 },
         sawOutput: false,
         apiError: null,
         failovers: 0,
@@ -127,7 +131,8 @@ export class SessionRunner {
         usageTimer: null,
         tasks: new Map(),
         streaming: null,
-        finalUsage: new Map()
+        finalUsage: new Map(),
+        calls: new Map()
       }
       this.live.set(sessionId, l)
     }
@@ -136,7 +141,7 @@ export class SessionRunner {
 
   private emitRuntime(l: Live): void {
     l.runtime.backgroundTasks = l.proc?.alive ? l.tasks.size : 0
-    emit({ type: 'runtime', runtime: { ...l.runtime, pending: [...l.runtime.pending] } })
+    emit({ type: 'runtime', runtime: { ...l.runtime, pending: [...l.runtime.pending], agents: l.runtime.agents.map((a) => ({ ...a })) } })
     const working = this.anyWorking()
     if (working !== this.wasWorking) {
       this.wasWorking = working
@@ -180,8 +185,116 @@ export class SessionRunner {
     log({ kind: 'info', procId: proc.id, sessionId: l.sessionId, summary: 'Claude started a turn on its own (a background task finished)' })
   }
 
-  private emitItem(l: Live, item: TranscriptItem): void {
-    emit({ type: 'item', sessionId: l.sessionId, item })
+  private emitItem(l: Live, item: TranscriptItem, agent?: string): void {
+    emit({ type: 'item', sessionId: l.sessionId, item, ...(agent ? { agent } : {}) })
+  }
+
+  /* ---------- Agents ---------- */
+
+  private agent(l: Live, toolUseId: unknown, taskId?: unknown): AgentRun | undefined {
+    return l.runtime.agents.find((a) => (toolUseId && a.toolUseId === toolUseId) || (taskId && a.taskId === taskId))
+  }
+
+  private startAgent(l: Live, toolUseId: string, input: any): void {
+    if (this.agent(l, toolUseId)) return
+    l.runtime.agents.push({
+      toolUseId,
+      taskId: null,
+      description: String(input?.description ?? 'Agent'),
+      type: String(input?.subagent_type ?? 'general-purpose'),
+      status: 'running',
+      background: !!input?.run_in_background,
+      tokens: 0,
+      toolUses: 0,
+      startedAt: Date.now(),
+      endedAt: null
+    })
+    // Keep recent ones for their cards; never drop one that's working.
+    while (l.runtime.agents.length > 60) {
+      const i = l.runtime.agents.findIndex((a) => a.status !== 'running')
+      if (i < 0) break
+      l.runtime.agents.splice(i, 1)
+    }
+  }
+
+  private endAgent(l: Live, a: AgentRun | undefined, status: AgentRun['status']): void {
+    if (!a || a.status !== 'running') return
+    a.status = status
+    a.endedAt = Date.now()
+    // It can't be waiting for an answer any more.
+    if (a.taskId) l.runtime.pending = l.runtime.pending.filter((p) => p.agent !== a.taskId)
+    if (l.runtime.status === 'waiting' && !l.runtime.pending.length) l.runtime.status = 'running'
+  }
+
+  /** The CLI's reports on a task that is one of Claude's agents. */
+  private onAgentTask(l: Live, m: any): void {
+    const a = this.agent(l, m.tool_use_id, m.task_id)
+    if (!a) return
+    if (m.task_id) a.taskId = String(m.task_id)
+    if (m.subagent_type) a.type = String(m.subagent_type)
+    if (typeof m.is_backgrounded === 'boolean') a.background = m.is_backgrounded
+    if (typeof m.patch?.is_backgrounded === 'boolean') a.background = m.patch.is_backgrounded
+    if (m.usage) {
+      a.tokens = Math.max(a.tokens, Number(m.usage.total_tokens) || 0)
+      a.toolUses = Math.max(a.toolUses, Number(m.usage.tool_uses) || 0)
+    }
+    const status = m.subtype === 'task_notification' ? m.status : m.patch?.status
+    if (status === 'completed' || status === 'failed' || status === 'stopped') this.endAgent(l, a, status)
+    else if (status === 'killed') this.endAgent(l, a, 'stopped')
+    else if (m.subtype === 'task_started' && a.status !== 'running') {
+      a.status = 'running' // Claude sent it another message
+      a.endedAt = null
+    }
+  }
+
+  /** A message from inside an agent: file it under the agent instead of the conversation. */
+  private onAgentMessage(l: Live, proc: ClaudeProcess, m: any): void {
+    const id = String(m.parent_tool_use_id)
+    const msg = m.message ?? {}
+    const run = this.agent(l, id)
+    if (m.type === 'assistant') {
+      const real = msg.model !== '<synthetic>'
+      // Agents' tokens count towards the account's usage too.
+      if (msg.id && msg.usage && real) l.usage.set(msg.id, { model: msg.model ?? '', usage: msg.usage })
+      const blocks = normalizeContent(msg.content, 'assistant')
+      for (const b of blocks) {
+        if (b.kind !== 'tool_use') continue
+        l.calls.set(b.id, { name: b.name, input: b.input, ts: Date.now() })
+        if (run) run.toolUses++
+        if (AGENT_TOOLS.has(b.name)) this.startAgent(l, b.id, b.input) // agents can start agents
+      }
+      if (blocks.length) {
+        this.emitItem(l, { id: msg.id ?? randomUUID(), role: 'assistant', blocks, ts: Date.now(), accountId: proc.spec.accountId, apiError: m.error ?? null, usage: real ? toTokenUsage(msg.usage) : undefined }, id)
+      }
+    } else {
+      this.onToolResults(l, m, id)
+    }
+    this.flushPartialSoon(l)
+  }
+
+  private onToolResults(l: Live, m: any, agent?: string): void {
+    const blocks = normalizeContent(m.message?.content, 'user').filter((b) => b.kind === 'tool_result')
+    if (!blocks.length) return
+    attachProducedMedia(blocks, l.calls, Date.now(), l.cwd)
+    for (const b of blocks) {
+      if (b.kind !== 'tool_result') continue
+      const run = this.agent(l, b.toolUseId)
+      if (!run) continue
+      const r = m.tool_use_result
+      if (r?.status === 'async_launched') run.background = true
+      if (r?.totalTokens) run.tokens = Number(r.totalTokens) || run.tokens
+      // A background agent answers straight away and carries on working.
+      if (!run.background) this.endAgent(l, run, b.isError ? 'failed' : 'completed')
+    }
+    this.emitItem(l, { id: m.uuid ?? randomUUID(), role: 'user', blocks, ts: Date.now() }, agent)
+  }
+
+  async stopAgent(sessionId: string, toolUseId: string): Promise<void> {
+    const l = this.live.get(sessionId)
+    const a = l && this.agent(l, toolUseId)
+    if (!l?.proc?.alive || !a || a.status !== 'running') return
+    if (!a.taskId) throw new Error('This agent can’t be stopped on its own yet. Press Stop to end the whole turn.')
+    await l.proc.request('stop_task', { task_id: a.taskId })
   }
 
   private notice(l: Live, text: string, level: 'info' | 'warn' | 'error' = 'info'): void {
@@ -301,8 +414,9 @@ export class SessionRunner {
     const acc = this.accounts.get(spec.accountId)!
     this.accounts.prepare(acc)
     // Ask the CLI to report when it starts and stops working (system/session_state_changed),
-    // including turns it starts by itself after a background task.
-    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' })
+    // including turns it starts by itself after a background task, and to pass on what its
+    // agents say as well as the tools they use.
+    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1' })
     l.tasks.clear()
     l.runtime.accountId = acc.id
     l.runtime.procId = proc.id
@@ -342,6 +456,11 @@ export class SessionRunner {
 
   private onMessage(l: Live, proc: ClaudeProcess, m: any): void {
     if (proc !== l.proc) return
+    if (m.type === 'system' && typeof m.subtype === 'string' && m.subtype.startsWith('task_')) this.onAgentTask(l, m)
+    if ((m.type === 'assistant' || m.type === 'user') && m.parent_tool_use_id) {
+      this.onAgentMessage(l, proc, m)
+      return
+    }
     switch (m.type) {
       case 'system':
         if (m.subtype === 'init') {
@@ -363,6 +482,8 @@ export class SessionRunner {
         } else if (m.subtype === 'task_started' && m.task_id && m.is_backgrounded !== false) {
           l.tasks.set(String(m.task_id), String(m.description ?? ''))
           this.emitRuntime(l)
+        } else if (m.subtype === 'task_started' || m.subtype === 'task_progress' || m.subtype === 'task_updated') {
+          this.flushPartialSoon(l)
         } else if (m.subtype === 'task_notification' && m.task_id && m.status !== 'running') {
           l.tasks.delete(String(m.task_id))
           if (!l.tasks.size && !proc.busy) this.scheduleIdleClose(l)
@@ -394,7 +515,6 @@ export class SessionRunner {
         break
       }
       case 'assistant': {
-        if (m.parent_tool_use_id) break
         if (!proc.busy) this.markSelfStartedTurn(l, proc)
         const msg = m.message ?? {}
         const real = msg.model !== '<synthetic>'
@@ -404,6 +524,11 @@ export class SessionRunner {
         else l.sawOutput = true
         l.runtime.partial = ''
         const blocks = normalizeContent(msg.content, 'assistant')
+        for (const b of blocks) {
+          if (b.kind !== 'tool_use') continue
+          l.calls.set(b.id, { name: b.name, input: b.input, ts: Date.now() })
+          if (AGENT_TOOLS.has(b.name)) this.startAgent(l, b.id, b.input)
+        }
         if (blocks.length) {
           this.emitItem(l, {
             id: msg.id ?? randomUUID(),
@@ -418,12 +543,10 @@ export class SessionRunner {
         this.emitRuntime(l)
         break
       }
-      case 'user': {
-        if (m.parent_tool_use_id) break
-        const blocks = normalizeContent(m.message?.content, 'user').filter((b) => b.kind === 'tool_result')
-        if (blocks.length) this.emitItem(l, { id: m.uuid ?? randomUUID(), role: 'user', blocks, ts: Date.now() })
+      case 'user':
+        this.onToolResults(l, m)
+        if (l.runtime.agents.length) this.emitRuntime(l)
         break
-      }
       case 'rate_limit_event': {
         const info = m.rate_limit_info ?? {}
         if (info.status === 'rejected') {
@@ -453,12 +576,15 @@ export class SessionRunner {
     }
     l.usage.clear()
     l.finalUsage.clear()
+    if (!l.runtime.agents.some((a) => a.status === 'running' && a.background)) l.calls.clear()
+    for (const a of l.runtime.agents) if (!a.background) this.endAgent(l, a, 'stopped')
     l.streaming = null
     if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0) {
       store.addStats(accountId, { turns: 1, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estCostUsd })
     }
     l.runtime.partial = ''
-    l.runtime.pending = []
+    // Background agents outlast the turn, and so do the questions they ask.
+    l.runtime.pending = l.runtime.pending.filter((p) => p.agent && l.runtime.agents.some((a) => a.taskId === p.agent && a.status === 'running'))
     l.runtime.startedAt = null
 
     const text = String(m.result ?? '')
@@ -540,6 +666,7 @@ export class SessionRunner {
         description: str(req.description),
         decisionType: str(req.decision_reason_type),
         mcpServer: str(req.mcp_server),
+        agent: str(req.agent_id),
         createdAt: Date.now()
       }
       const category = autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, !!req.requires_user_interaction)
@@ -555,7 +682,8 @@ export class SessionRunner {
         return
       }
       l.runtime.pending.push(pr)
-      l.runtime.status = 'waiting'
+      // A background agent can ask while Claude itself is idle: the session isn't mid-turn then.
+      if (proc.busy) l.runtime.status = 'waiting'
       this.emitRuntime(l)
       this.onPermissionRequest?.(pr, l.cwd)
       return
@@ -617,6 +745,7 @@ export class SessionRunner {
     if (l.idleTimer) clearTimeout(l.idleTimer)
     l.idleTimer = null
     l.runtime.procId = null
+    for (const a of l.runtime.agents) this.endAgent(l, a, 'stopped')
     l.runtime.pending = []
     l.runtime.partial = ''
     l.runtime.startedAt = null

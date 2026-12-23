@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  AccountView, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AgentRun, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 import { DEFAULT_MODELS } from '../../shared/types'
 import { api } from './api'
@@ -51,6 +51,10 @@ interface State {
   draftCwd: string
   transcripts: Record<string, TranscriptItem[]>
   loading: Record<string, boolean>
+  /** What sub-agents did: session → the Agent tool call that started one → its messages. */
+  agentItems: Record<string, Record<string, TranscriptItem[]>>
+  /** Agents by session and tool call. An unchanged run keeps its identity between updates. */
+  agentRuns: Record<string, Record<string, AgentRun>>
   runtimes: Record<string, SessionRuntime>
   logs: LogEntry[]
   prefs: Record<string, ComposerPrefs>
@@ -64,10 +68,14 @@ interface State {
   settingsOpen: boolean
   settingsTab: SettingsTab
   logOpen: boolean
+  /** Watch the session as a pixel-art room instead of a transcript. */
+  roomOpen: boolean
   toast: { text: string; level: 'error' | 'info' } | null
 
   init(): Promise<void>
   openSession(id: string | null): Promise<void>
+  /** Read a finished agent's messages from disk. */
+  loadAgent(sessionId: string, toolUseId: string): Promise<void>
   setDraftCwd(cwd: string): void
   prefsFor(key: string): ComposerPrefs
   setPrefs(key: string, patch: Partial<ComposerPrefs>): void
@@ -82,6 +90,7 @@ interface State {
   openSettings(tab?: SettingsTab): void
   closeSettings(): void
   toggleLog(): void
+  toggleRoom(): void
   showToast(text: string, level?: 'error' | 'info'): void
 }
 
@@ -99,6 +108,8 @@ export const useApp = create<State>((set, get) => ({
   draftCwd: '',
   transcripts: {},
   loading: {},
+  agentItems: {},
+  agentRuns: {},
   runtimes: {},
   logs: [],
   prefs: {},
@@ -110,6 +121,7 @@ export const useApp = create<State>((set, get) => ({
   settingsOpen: false,
   settingsTab: 'accounts',
   logOpen: true,
+  roomOpen: false,
   toast: null,
 
   async init() {
@@ -118,8 +130,12 @@ export const useApp = create<State>((set, get) => ({
       api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState()
     ])
     const rt: Record<string, SessionRuntime> = {}
-    for (const r of runtimes) rt[r.sessionId] = r
-    set({ info, install, settings, accounts, sessions, models, themes, update, runtimes: rt, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    const agentRuns: State['agentRuns'] = {}
+    for (const r of runtimes) {
+      rt[r.sessionId] = r
+      agentRuns[r.sessionId] = mergeRuns(undefined, r.agents)
+    }
+    set({ info, install, settings, accounts, sessions, models, themes, update, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
   },
@@ -136,6 +152,12 @@ export const useApp = create<State>((set, get) => ({
     } finally {
       set((s) => ({ loading: { ...s.loading, [id]: false } }))
     }
+  },
+
+  async loadAgent(sessionId, toolUseId) {
+    if (get().agentItems[sessionId]?.[toolUseId]) return
+    const items = await api.loadAgent(sessionId, toolUseId).catch(() => [])
+    if (items.length) set((s) => ({ agentItems: { ...s.agentItems, [sessionId]: { ...s.agentItems[sessionId], [toolUseId]: items } } }))
   },
 
   setDraftCwd(cwd) {
@@ -237,6 +259,9 @@ export const useApp = create<State>((set, get) => ({
   toggleLog() {
     set((s) => ({ logOpen: !s.logOpen }))
   },
+  toggleRoom() {
+    set((s) => ({ roomOpen: !s.roomOpen }))
+  },
   showToast(text, level = 'error') {
     set({ toast: { text, level } })
     setTimeout(() => {
@@ -244,6 +269,22 @@ export const useApp = create<State>((set, get) => ({
     }, 6000)
   }
 }))
+
+/** Index agents by tool call, reusing objects that didn't change (and the whole index if none did). */
+function mergeRuns(prev: Record<string, AgentRun> | undefined, agents: AgentRun[]): Record<string, AgentRun> {
+  let changed = !prev || Object.keys(prev).length !== agents.length
+  const out: Record<string, AgentRun> = {}
+  for (const a of agents) {
+    const old = prev?.[a.toolUseId]
+    const same = !!old && (Object.keys(a) as (keyof AgentRun)[]).every((k) => a[k] === old[k])
+    out[a.toolUseId] = same ? old : a
+    if (!same) changed = true
+  }
+  return changed ? out : prev!
+}
+
+const newLogs: LogEntry[] = []
+let logTimer: ReturnType<typeof setTimeout> | null = null
 
 function handleEvent(ev: MainEvent): void {
   const set = useApp.setState
@@ -260,6 +301,14 @@ function handleEvent(ev: MainEvent): void {
       break
     }
     case 'item':
+      if (ev.agent) {
+        const id = ev.agent
+        set((s) => {
+          const mine = s.agentItems[ev.sessionId] ?? {}
+          return { agentItems: { ...s.agentItems, [ev.sessionId]: { ...mine, [id]: [...(mine[id] ?? []), ev.item] } } }
+        })
+        break
+      }
       set((s) => ({ transcripts: { ...s.transcripts, [ev.sessionId]: [...(s.transcripts[ev.sessionId] ?? []), ev.item] } }))
       break
     case 'usage':
@@ -277,7 +326,13 @@ function handleEvent(ev: MainEvent): void {
       break
     case 'runtime': {
       const before = useApp.getState().runtimes[ev.runtime.sessionId]
-      set((s) => ({ runtimes: { ...s.runtimes, [ev.runtime.sessionId]: ev.runtime } }))
+      set((s) => {
+        const runs = mergeRuns(s.agentRuns[ev.runtime.sessionId], ev.runtime.agents)
+        return {
+          runtimes: { ...s.runtimes, [ev.runtime.sessionId]: ev.runtime },
+          ...(runs === s.agentRuns[ev.runtime.sessionId] ? {} : { agentRuns: { ...s.agentRuns, [ev.runtime.sessionId]: runs } })
+        }
+      })
       const wasBusy = !!before && ['starting', 'running', 'waiting'].includes(before.status)
       if (wasBusy && ev.runtime.status === 'idle') {
         readReplyAloud(ev.runtime.sessionId)
@@ -288,11 +343,13 @@ function handleEvent(ev: MainEvent): void {
       break
     }
     case 'log':
-      set((s) => {
-        const logs = s.logs.length >= MAX_LOGS ? s.logs.slice(-MAX_LOGS + 1) : s.logs.slice()
-        logs.push(ev.entry)
-        return { logs }
-      })
+      // Many can arrive at once while Claude works: add them in batches.
+      newLogs.push(ev.entry)
+      logTimer ??= setTimeout(() => {
+        logTimer = null
+        const add = newLogs.splice(0)
+        set((s) => ({ logs: [...s.logs, ...add].slice(-MAX_LOGS) }))
+      }, 150)
       break
     case 'settings':
       set({ settings: ev.settings })

@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Block, SessionSummary, TokenUsage, TranscriptItem } from '../shared/types'
+import type { Block, MediaRef, SessionSummary, TokenUsage, TranscriptItem } from '../shared/types'
+import { imageUrl, producedMedia } from './media'
 import { store } from './store'
 
 /** The API's usage object in the shape the transcript keeps. */
@@ -190,12 +191,45 @@ export function sessionFile(id: string): string | null {
   return again && existsSync(again) ? again : null
 }
 
+/** The base64 data of an image block, unless it's missing or absurdly large. */
+function imageData(b: any): string | null {
+  return b?.source?.type === 'base64' && typeof b.source.data === 'string' && b.source.data.length < 12_000_000 ? b.source.data : null
+}
+
+function resultImages(content: unknown): MediaRef[] {
+  if (!Array.isArray(content)) return []
+  const out: MediaRef[] = []
+  for (const b of content) {
+    const data = b?.type === 'image' ? imageData(b) : null
+    if (data) out.push({ kind: 'image', src: imageUrl(b.source.media_type ?? 'image/png', data), name: 'Screenshot' })
+  }
+  return out
+}
+
+export interface ToolCallInfo {
+  name: string
+  input: unknown
+  ts: number
+}
+
+/** Add screenshots and recordings that tool calls wrote to disk to their results. */
+export function attachProducedMedia(blocks: Block[], calls: Map<string, ToolCallInfo>, endTs: number, cwd: string): void {
+  for (const b of blocks) {
+    if (b.kind !== 'tool_result') continue
+    const call = calls.get(b.toolUseId)
+    if (!call) continue
+    // An image in the result is usually the same screenshot the call saved: only add videos then.
+    const found = producedMedia(call, b.content, endTs, cwd, !!b.media?.length)
+    if (found.length) b.media = [...(b.media ?? []), ...found]
+  }
+}
+
 function toolResultText(content: unknown): string {
   let text = ''
   if (typeof content === 'string') text = content
   else if (Array.isArray(content)) {
     text = content
-      .map((b: any) => (b?.type === 'text' ? b.text : b?.type === 'image' ? '[image]' : ''))
+      .map((b: any) => (b?.type === 'text' ? b.text : b?.type === 'image' && !imageData(b) ? '[image]' : ''))
       .filter(Boolean)
       .join('\n')
   }
@@ -225,13 +259,15 @@ export function normalizeContent(content: unknown, role: 'user' | 'assistant'): 
       case 'server_tool_use':
         blocks.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input })
         break
-      case 'tool_result':
-        blocks.push({ kind: 'tool_result', toolUseId: b.tool_use_id, content: toolResultText(b.content), isError: !!b.is_error })
+      case 'tool_result': {
+        const media = resultImages(b.content)
+        blocks.push({ kind: 'tool_result', toolUseId: b.tool_use_id, content: toolResultText(b.content), isError: !!b.is_error, ...(media.length ? { media } : {}) })
         break
+      }
       case 'image': {
         const mt = b.source?.media_type ?? 'image/png'
-        const data = b.source?.type === 'base64' && typeof b.source.data === 'string' && b.source.data.length < 12_000_000 ? b.source.data : null
-        blocks.push({ kind: 'image', mediaType: mt, ...(data ? { src: `data:${mt};base64,${data}` } : {}) })
+        const data = imageData(b)
+        blocks.push({ kind: 'image', mediaType: mt, ...(data ? { src: imageUrl(mt, data) } : {}) })
         break
       }
       case 'document': {
@@ -250,7 +286,28 @@ export function normalizeContent(content: unknown, role: 'user' | 'assistant'): 
  */
 export function loadTranscript(id: string): TranscriptItem[] {
   const file = sessionFile(id)
+  return file ? parseTranscript(file, false) : []
+}
+
+/** What a sub-agent did, by the id of the Agent tool call that started it. Empty if it wasn't kept. */
+export function loadAgentTranscript(sessionId: string, toolUseId: string): TranscriptItem[] {
+  const file = sessionFile(sessionId)
   if (!file) return []
+  const dir = join(file.slice(0, -'.jsonl'.length), 'subagents')
+  if (!existsSync(dir)) return []
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.meta.json')) continue
+    try {
+      if (JSON.parse(readFileSync(join(dir, f), 'utf8')).toolUseId !== toolUseId) continue
+      return parseTranscript(join(dir, f.slice(0, -'.meta.json'.length) + '.jsonl'), true)
+    } catch {
+      /* unreadable: treat as not kept */
+    }
+  }
+  return []
+}
+
+function parseTranscript(file: string, sidechain: boolean): TranscriptItem[] {
   const entries: any[] = []
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (!line.startsWith('{')) continue
@@ -260,7 +317,7 @@ export function loadTranscript(id: string): TranscriptItem[] {
       /* partial line */
     }
   }
-  const msgs = entries.filter((o) => (o.type === 'user' || o.type === 'assistant' || (o.type === 'system' && o.subtype === 'compact_boundary')) && !o.isSidechain)
+  const msgs = entries.filter((o) => (o.type === 'user' || o.type === 'assistant' || (o.type === 'system' && o.subtype === 'compact_boundary')) && !!o.isSidechain === sidechain)
   // Index every entry: the parent chain also runs through attachments, system entries, etc.
   const byUuid = new Map<string, any>()
   for (const o of entries) if (o.uuid) byUuid.set(o.uuid, o)
@@ -273,6 +330,7 @@ export function loadTranscript(id: string): TranscriptItem[] {
     cur = parent ? byUuid.get(parent) : undefined
   }
   const items: TranscriptItem[] = []
+  const calls = new Map<string, ToolCallInfo>()
   for (const o of msgs) {
     if (o.uuid && keep.size && !keep.has(o.uuid)) continue
     const ts = Date.parse(o.timestamp) || 0
@@ -283,7 +341,9 @@ export function loadTranscript(id: string): TranscriptItem[] {
     if (o.isMeta) continue
     const blocks = normalizeContent(o.message?.content, o.type)
     if (!blocks.length) continue
+    for (const b of blocks) if (b.kind === 'tool_use') calls.set(b.id, { name: b.name, input: b.input, ts })
     if (o.type === 'user') {
+      attachProducedMedia(blocks, calls, ts, o.cwd ?? '')
       items.push({ id: o.uuid, role: 'user', blocks, ts })
     } else {
       items.push({

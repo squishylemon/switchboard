@@ -38,11 +38,14 @@ export const api = {
 
   sessions: () => call<SessionSummary[]>('sessions:list'),
   load: (id: string) => call<TranscriptItem[]>('sessions:load', id),
+  loadAgent: (id: string, toolUseId: string) => call<TranscriptItem[]>('sessions:loadAgent', id, toolUseId),
+  stopAgent: (id: string, toolUseId: string) => call<void>('sessions:stopAgent', id, toolUseId),
   send: (req: SendRequest) => call<string>('sessions:send', req),
   interrupt: (id: string) => call<void>('sessions:interrupt', id),
   permission: (sessionId: string, requestId: string, decision: PermissionDecision) => call<void>('sessions:permission', sessionId, requestId, decision),
   runtimes: () => call<SessionRuntime[]>('sessions:runtimes'),
 
+  lineCounts: (paths: string[]) => call<(number | null)[]>('files:lineCounts', paths),
   logs: () => call<LogEntry[]>('log:list'),
   pickFolder: (defaultPath?: string) => call<string | null>('dialog:folder', defaultPath),
   pickFile: () => call<string | null>('dialog:file'),

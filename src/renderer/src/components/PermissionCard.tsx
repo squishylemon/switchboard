@@ -15,6 +15,13 @@ const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion'
 const isPlan = (r: PermissionRequest) => r.toolName === 'ExitPlanMode'
 
 /** "Allow Claude to …?" in plain words for the common tools. */
+/** Which agent is asking, when it isn't Claude itself. */
+function AskedBy({ req }: { req: PermissionRequest }) {
+  const agent = useApp((s) => s.runtimes[req.sessionId]?.agents.find((a) => a.taskId === req.agent))
+  if (!req.agent) return null
+  return <div className="perm-desc">Asked by an agent{agent ? `: ${agent.description}` : ''}</div>
+}
+
 export function headline(r: PermissionRequest): string {
   if (isQuestion(r)) return 'Claude has a question for you'
   if (isPlan(r)) return 'Claude is ready to start on this plan'
@@ -229,6 +236,7 @@ export function PermissionDock({ pending }: { pending: PermissionRequest[] }) {
           <span className="perm-headline">{headline(req)}</span>
           {pending.length > 1 && <span className="pill plain muted">1 of {pending.length}</span>}
         </div>
+        <AskedBy req={req} />
         {kind === 'question' ? <AskQuestions req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
       </section>
     </div>

@@ -7,6 +7,7 @@ import {
   accountColor, addStats, combinedUsage, emptyStats, fmtReset, fmtTokens, fmtUsd, isLimited, planName, sumStats, totalTokens, usageScore
 } from '../util'
 import { UsageBar } from './UsageBar'
+import { UsageEvents } from './UsageEvents'
 import { MODES } from './Composer'
 import { SetupCard } from './SetupCard'
 import ThemesTab from './ThemesTab'
@@ -86,6 +87,7 @@ function AccountCard({ a, index, count }: { a: AccountView; index: number; count
           <UsageBar label="Weekly" value={a.usage.sevenDay?.utilization ?? null} resetsAt={a.usage.sevenDay?.resetsAt} />
         </div>
       )}
+      {a.loggedIn && a.usage?.available && <UsageEvents usage={a.usage} />}
       {a.lastError && <div className="acct-error">{a.lastError}</div>}
 
       <div className="acct-actions">
@@ -288,6 +290,7 @@ function UsageTab() {
                     {u.modelScoped.map((m) => (
                       <UsageBar key={m.name} label={`Weekly · ${m.name}`} value={m.utilization} resetsAt={m.resetsAt} />
                     ))}
+                    <UsageEvents usage={u} />
                     {u.extra?.enabled && (
                       <div className="stat-sub">
                         Extra usage: {u.extra.usedCredits ?? 0}

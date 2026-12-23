@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { LoaderCircle, PanelRight, TriangleAlert, X } from 'lucide-react'
+import { Bot, Gamepad2, LoaderCircle, PanelRight, TriangleAlert, X } from 'lucide-react'
 import { useApp } from './state'
 import { api } from './api'
 import { activeThemeId, applyTheme, findTheme, resolveTheme } from './theme'
@@ -8,7 +8,8 @@ import SessionView from './components/SessionView'
 import CommandLog from './components/CommandLog'
 import SettingsModal from './components/Settings'
 import { PermissionAlerts } from './components/PermissionCard'
-import { addUsage, emptyUsage, fmtTokens, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
+import { AnimatedNumber } from './components/AnimatedNumber'
+import { addUsage, emptyUsage, fmtTokensFine, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
 
 function usePrefersDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -64,7 +65,7 @@ function SessionTokens({ sessionId }: { sessionId: string }) {
       className="topbar-tokens"
       title={`${usageTitle(info.total, 'Tokens this session has used (what the API reports, cache reads included)')}\n\nContext now: ${info.context.toLocaleString()} tokens`}
     >
-      {fmtTokens(usageTotal(info.total))} tokens
+      <AnimatedNumber value={usageTotal(info.total)} format={fmtTokensFine} /> tokens
     </span>
   )
 }
@@ -74,7 +75,11 @@ function Topbar() {
   const title = useApp((s) => s.sessions.find((x) => x.id === s.activeId)?.title)
   const runtime = useApp((s) => (s.activeId ? s.runtimes[s.activeId] : undefined))
   const logOpen = useApp((s) => s.logOpen)
+  const roomOpen = useApp((s) => s.roomOpen)
   const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
+  const working = runtime?.agents.filter((a) => a.status === 'running') ?? []
+  // Background agents are counted as agents, not again as tasks.
+  const tasks = Math.max(0, (runtime?.backgroundTasks ?? 0) - working.filter((a) => a.background).length)
   return (
     <header className="topbar">
       <div className="topbar-title">{activeId ? title ?? 'Session' : 'New session'}</div>
@@ -91,14 +96,31 @@ function Topbar() {
         </span>
       )}
       {runtime?.status === 'error' && <span className="topbar-status error">Last turn failed</span>}
-      {!busy && !!runtime?.backgroundTasks && (
+      {working.length > 0 && (
+        <span className="topbar-status" role="status" title={working.map((a) => a.description).join('\n')}>
+          <Bot size={14} />
+          {working.length} {working.length === 1 ? 'agent' : 'agents'}
+        </span>
+      )}
+      {!busy && tasks > 0 && (
         <span className="topbar-status" role="status" title="Claude carries on when these finish">
           <LoaderCircle size={13} className="spin" />
-          {runtime.backgroundTasks} background {runtime.backgroundTasks === 1 ? 'task' : 'tasks'} running
+          {tasks} background {tasks === 1 ? 'task' : 'tasks'} running
         </span>
       )}
       <div className="spacer" />
-      {activeId && <SessionTokens sessionId={activeId} />}
+      {activeId && <SessionTokens key={activeId} sessionId={activeId} />}
+      {activeId && (
+        <button
+          className={`icon-btn ${roomOpen ? 'on' : ''}`}
+          onClick={() => useApp.getState().toggleRoom()}
+          aria-pressed={roomOpen}
+          aria-label="Room view"
+          title={roomOpen ? 'Back to the conversation' : 'Watch Claude work in a pixel-art room'}
+        >
+          <Gamepad2 size={16} />
+        </button>
+      )}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
         onClick={() => useApp.getState().toggleLog()}

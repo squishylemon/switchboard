@@ -132,6 +132,8 @@ try {
 
   // 1. A finished session with tool calls and a Markdown answer.
   await click('.session-row', 'Add CSV export')
+  // Finished turns are folded to a summary; open this one to show its steps.
+  await click('.turn-summary')
   await waitFor(`document.querySelectorAll('.msg.assistant').length > 2`, 'the transcript')
   await click('.tool-head', 'Edit')
   await evaluate(`document.querySelector('.transcript').scrollTop = 1e6`)

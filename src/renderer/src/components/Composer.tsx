@@ -1,7 +1,7 @@
 // The message box and the controls under it, laid out like Claude's own: + for files on the
 // left; dictation, voice replies and send on the right; folder, account and permission mode
 // below on the left; model, effort and fast mode below on the right.
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { ArrowUp, AudioLines, CircleUserRound, Copy, FileText, Folder, FolderOpen, LoaderCircle, Mic, Plus, Settings2, ShieldCheck, Square, X } from 'lucide-react'
 import { EFFORT_LABEL, type Effort, type ModelOption, type PermissionMode } from '../../../shared/types'
 import { api } from '../api'
@@ -321,7 +321,7 @@ function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolea
   )
 }
 
-export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { sessionKey: string; cwd: string; busy: boolean; onStop: () => void; currentAccount: string | null }) {
+export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { sessionKey: string; cwd: string; busy: boolean; onStop: () => void; currentAccount: string | null }) {
   const draft = useApp((s) => s.drafts[sessionKey]) ?? EMPTY
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
   const voice = useApp((s) => s.settings?.voice)
@@ -533,4 +533,4 @@ export function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { se
       )}
     </div>
   )
-}
+})

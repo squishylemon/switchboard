@@ -44,7 +44,27 @@ export interface AccountUsage {
     utilization: number | null
     currency: string | null
   } | null
+  /** Free limit resets the account can use, when the CLI reports them. */
+  resets?: UsageReset[]
+  /** Special events such as temporarily higher limits, in Anthropic's words. */
+  notices?: UsageNotice[]
   error?: string
+}
+
+export interface UsageReset {
+  label: string
+  left: number
+  total: number
+  /** ISO timestamp after which it can't be used. */
+  endsAt: string | null
+  /** Limits it clears: five_hour, seven_day… */
+  clears: string[]
+}
+
+export interface UsageNotice {
+  /** The limit it's about: five_hour, seven_day… */
+  bar: string
+  text: string
 }
 
 export interface DayStats {
@@ -173,9 +193,17 @@ export type Block =
   | { kind: 'text'; text: string }
   | { kind: 'thinking'; text: string }
   | { kind: 'tool_use'; id: string; name: string; input: unknown }
-  | { kind: 'tool_result'; toolUseId: string; content: string; isError: boolean }
-  | { kind: 'image'; mediaType: string; /** data: URL, when the transcript holds the image itself */ src?: string }
+  | { kind: 'tool_result'; toolUseId: string; content: string; isError: boolean; /** Screenshots and recordings the call returned or wrote to disk */ media?: MediaRef[] }
+  | { kind: 'image'; mediaType: string; /** sb-media: or data: URL, when the transcript holds the image itself */ src?: string }
   | { kind: 'file'; name: string; mediaType: string }
+
+/** An image or video the UI can load. */
+export interface MediaRef {
+  kind: 'image' | 'video'
+  /** sb-media: URL (see main/media.ts), or data: if it couldn't be cached */
+  src: string
+  name: string
+}
 
 /** Tokens one API message used, as the API reports them. */
 export interface TokenUsage {
@@ -220,6 +248,8 @@ export interface PermissionRequest {
   /** Why the CLI is asking: mode, rule, safetyCheck, workingDir, hook, classifier, other… */
   decisionType: string | null
   mcpServer: string | null
+  /** The agent that asks, when it isn't Claude itself. */
+  agent: string | null
   createdAt: number
 }
 
@@ -228,6 +258,23 @@ export type PermissionDecision =
   | { behavior: 'deny'; message?: string }
 
 export type RuntimeStatus = 'idle' | 'starting' | 'running' | 'waiting' | 'error'
+
+/** A sub-agent Claude started with its Agent tool. */
+export interface AgentRun {
+  /** Id of the Agent tool call that started it; the agent's own messages are filed under it. */
+  toolUseId: string
+  /** The CLI's id for it, once known. Needed to stop it. */
+  taskId: string | null
+  description: string
+  type: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  /** Keeps working after Claude's own turn ends. */
+  background: boolean
+  tokens: number
+  toolUses: number
+  startedAt: number
+  endedAt: number | null
+}
 
 export interface SessionRuntime {
   sessionId: string
@@ -239,6 +286,8 @@ export interface SessionRuntime {
   partial: string
   pending: PermissionRequest[]
   startedAt: number | null
+  /** Agents Claude started in this session, oldest first: the ones working now and recent ones. */
+  agents: AgentRun[]
   /** Background tasks (shells, agents) the CLI is still running, which can outlast its turn. */
   backgroundTasks: number
 }
@@ -328,7 +377,8 @@ export type MainEvent =
   | { type: 'info'; info: AppInfo }
   | { type: 'accounts'; accounts: AccountView[] }
   | { type: 'sessions'; sessions: SessionSummary[] }
-  | { type: 'item'; sessionId: string; item: TranscriptItem }
+  /** `agent`: the message belongs to that sub-agent (its Agent tool call's id), not the main conversation. */
+  | { type: 'item'; sessionId: string; item: TranscriptItem; agent?: string }
   /** Final token counts for an assistant message, which arrive after its content. */
   | { type: 'usage'; sessionId: string; messageId: string; usage: TokenUsage }
   | { type: 'runtime'; runtime: SessionRuntime }

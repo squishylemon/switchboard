@@ -8,8 +8,9 @@ import { emit } from './events'
 import { allLogs, log } from './log'
 import { claudeVersion, dataDir, findClaude } from './paths'
 import { Installer } from './installer'
+import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
 import { SessionRunner } from './runner'
-import { listSessions, loadTranscript } from './sessions'
+import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { store } from './store'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
@@ -21,6 +22,8 @@ import windowIcon from './assets/icon.png?asset'
 // With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev
 // or demo instance never shares UI state with the real one.
 if (process.env.SWITCHBOARD_DATA_DIR) app.setPath('userData', join(dataDir(), 'chromium'))
+
+registerMediaScheme()
 
 let claudePath: string | null = null
 let claudeVer: string | null = null
@@ -197,6 +200,8 @@ function registerIpc(): void {
 
   handle('sessions:list', () => listSessions())
   handle('sessions:load', (id: string) => loadTranscript(id))
+  handle('sessions:loadAgent', (id: string, toolUseId: string) => loadAgentTranscript(id, toolUseId))
+  handle('sessions:stopAgent', (id: string, toolUseId: string) => runner.stopAgent(id, toolUseId))
   handle('sessions:send', (req: SendRequest) => {
     store.data.settings.lastCwd = req.cwd
     store.save()
@@ -206,6 +211,7 @@ function registerIpc(): void {
   handle('sessions:permission', (sid: string, rid: string, decision: PermissionDecision) => runner.respondPermission(sid, rid, decision))
   handle('sessions:runtimes', () => runner.runtimes())
 
+  handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
   handle('dialog:folder', async (defaultPath?: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
@@ -256,6 +262,8 @@ if (process.platform === 'win32') app.setAppUserModelId('Switchboard')
 
 app.whenReady().then(() => {
   detectClaude()
+  pruneMediaCache()
+  serveMedia()
   registerIpc()
   createWindow()
   for (const a of accounts.accounts) {

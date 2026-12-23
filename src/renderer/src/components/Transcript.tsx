@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Brain, ChevronDown, ChevronRight, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { Brain, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
 import type { Block, SessionRuntime, TokenUsage, TranscriptItem } from '../../../shared/types'
 import { useApp } from '../state'
-import { accountColor, addUsage, emptyUsage, fmtTokens, mergeItems, toolSummary, usageByMessage, usageTitle, usageTotal } from '../util'
+import { AGENT_TOOLS, buildTurns, fmtDuration, summarizeTurn, type ToolResult, type ToolUse, type Turn, type TurnList } from '../turns'
+import { accountColor, fmtTokens, toolSummary, usageTitle, usageTotal } from '../util'
+import { AgentCard } from './AgentCard'
+import { AnimatedNumber } from './AnimatedNumber'
 import { Markdown } from './Markdown'
-
-type ToolResult = Extract<Block, { kind: 'tool_result' }>
+import { Lightbox, MediaStrip } from './Media'
 
 function toolIcon(name: string) {
   if (name === 'Bash' || name === 'PowerShell') return <SquareTerminal size={14} />
@@ -45,7 +47,7 @@ export function ToolInput({ name, input }: { name: string; input: any }) {
   return <pre className="tool-pre">{JSON.stringify(input, null, 2)}</pre>
 }
 
-function ToolCard({ block, result, live }: { block: Extract<Block, { kind: 'tool_use' }>; result?: ToolResult; live: boolean }) {
+const ToolCard = memo(function ToolCard({ block, result, live }: { block: ToolUse; result?: ToolResult; live: boolean }) {
   const [open, setOpen] = useState(false)
   const summary = toolSummary(block.name, block.input)
   const state = result ? (result.isError ? 'error' : 'done') : live ? 'running' : 'unknown'
@@ -69,14 +71,15 @@ function ToolCard({ block, result, live }: { block: Extract<Block, { kind: 'tool
           {result && (
             <>
               <div className="tool-section-label">{result.isError ? 'Error' : 'Output'}</div>
-              <pre className={`tool-pre ${result.isError ? 'err' : ''}`}>{result.content || '(no output)'}</pre>
+              <pre className={`tool-pre ${result.isError ? 'err' : ''}`}>{result.content || (result.media ? '(image)' : '(no output)')}</pre>
             </>
           )}
         </div>
       )}
+      {result?.media && <MediaStrip media={result.media} />}
     </div>
   )
-}
+})
 
 function Thinking({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
@@ -134,36 +137,193 @@ function UserMessage({ blocks }: { blocks: Block[] }) {
           )}
         </div>
       )}
-      {zoom && (
-        <div className="lightbox" onClick={() => setZoom(null)} role="dialog" aria-label="Image">
-          <img src={zoom} alt="" />
-        </div>
-      )}
+      {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
     </div>
   )
 }
 
-export function Transcript({ sessionId, items, runtime }: { sessionId: string; items: TranscriptItem[]; runtime?: SessionRuntime }) {
+function Notice({ item }: { item: TranscriptItem }) {
+  return (
+    <div className={`notice ${item.level ?? 'info'}`}>
+      {item.level === 'info' ? <Info size={13} /> : <TriangleAlert size={13} />}
+      <span>{item.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join(' ')}</span>
+    </div>
+  )
+}
+
+export function Step({ item, turn, live }: { item: TranscriptItem; turn: Turn; live: boolean }) {
+  if (item.role === 'notice') return <Notice item={item} />
+  if (item.role === 'user') return <UserMessage blocks={item.blocks} />
+  return (
+    <div className={`msg assistant ${item.apiError ? 'api-error' : ''}`}>
+      {turn.accountSteps.has(item) && <TurnAccount id={item.accountId!} />}
+      {item.blocks.map((b, i) => {
+        if (b.kind === 'text') return item.apiError ? <div key={i} className="api-error-box"><TriangleAlert size={14} /> {b.text}</div> : <Markdown key={i} text={b.text} />
+        if (b.kind === 'thinking') return <Thinking key={i} text={b.text} />
+        if (b.kind === 'tool_use' && AGENT_TOOLS.has(b.name)) return <AgentCard key={b.id} block={b} result={turn.results.get(b.id)} live={live} />
+        if (b.kind === 'tool_use') return <ToolCard key={b.id} block={b} result={turn.results.get(b.id)} live={live} />
+        return null
+      })}
+    </div>
+  )
+}
+
+/**
+ * Render only the end of a long list. Returns the first index to show and a way to show more.
+ * While the view follows the newest content the window moves along; once the user scrolls up it
+ * only grows, so nothing disappears from under them.
+ */
+function useTail(length: number, size: number, stick: RefObject<boolean>): [number, (more: number) => void] {
+  const [from, setFrom] = useState(() => Math.max(0, length - size))
+  if (stick.current && length - from > size * 2) setFrom(length - size)
+  return [Math.min(from, length), useCallback((more: number) => setFrom((f) => Math.max(0, f - more)), [])]
+}
+
+const TURN_WINDOW = 25
+const STEP_WINDOW = 60
+
+const TurnView = memo(function TurnView({ turn, live, stick }: { turn: Turn; live: boolean; stick: RefObject<boolean> }) {
+  const [open, setOpen] = useState(live)
+  const [wasLive, setWasLive] = useState(live)
+  // Collapse when the turn finishes, unless the user has scrolled up to read it.
+  if (wasLive !== live) {
+    setWasLive(live)
+    setOpen(live || !stick.current)
+  }
+  const [from, showMore] = useTail(turn.steps.length, STEP_WINDOW, stick)
+  const summary = useMemo(() => (live ? null : summarizeTurn(turn)), [turn, live])
+  const expanded = live || open || !summary?.collapsible
+
+  const toggle = () => {
+    stick.current = false // keep the row under the pointer in place
+    setOpen(!open)
+  }
+
+  return (
+    <div className="turn">
+      {turn.prompt && <UserMessage blocks={turn.prompt.blocks} />}
+      {summary?.collapsible && (
+        <button className="turn-summary" onClick={toggle} aria-expanded={open} title={open ? 'Hide the steps' : 'Show everything Claude did'}>
+          <CircleCheck size={14} className="turn-summary-icon" />
+          <span className="turn-summary-text">
+            {summary.text}
+            {(summary.added > 0 || summary.removed > 0) && (
+              <span className="turn-summary-lines">
+                <span className="lines-add">+{summary.added}</span> <span className="lines-del">−{summary.removed}</span>
+              </span>
+            )}
+          </span>
+          {turn.startTs > 0 && turn.endTs > turn.startTs && <span className="turn-summary-time">{fmtDuration(turn.endTs - turn.startTs)}</span>}
+          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+      )}
+      {expanded ? (
+        <>
+          {from > 0 && (
+            <button className="show-earlier" onClick={() => { stick.current = false; showMore(200) }}>
+              Show {Math.min(200, from)} of {from} earlier steps
+            </button>
+          )}
+          {turn.steps.slice(from).map((s, i) => <Step key={from + i} item={s} turn={turn} live={live} />)}
+        </>
+      ) : (
+        <>
+          {summary.alerts.map((s, i) => <Step key={'a' + i} item={s} turn={turn} live={false} />)}
+          {summary.media.length > 0 && <MediaStrip media={summary.media} />}
+          {summary.answer.length > 0 && (
+            <div className="msg assistant">
+              {turn.accountSteps.size > 0 && <TurnAccount id={turn.lastAccount!} />}
+              {summary.answer.map((t, i) => <Markdown key={i} text={t} />)}
+            </div>
+          )}
+        </>
+      )}
+      {turn.usage && <TurnUsage usage={turn.usage} />}
+    </div>
+  )
+})
+
+/** Where the finished part of streaming Markdown ends, so only the rest is parsed again. */
+function stableLength(text: string): number {
+  let stable = 0
+  let fenced = false
+  let pos = 0
+  let afterBlank = false
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      if (!fenced && afterBlank && pos - stable > 1500) stable = pos
+      fenced = !fenced
+    } else if (!fenced && afterBlank && pos - stable > 1500 && /^[^\s\-*+\d>|]/.test(line)) {
+      stable = pos // a new paragraph or heading: nothing before it can change any more
+    }
+    afterBlank = !line.trim()
+    pos += line.length + 1
+  }
+  return stable
+}
+
+function Streaming({ text }: { text: string }) {
+  const shown = useDeferredValue(text)
+  const cut = useMemo(() => stableLength(shown), [shown])
+  return (
+    <div className="msg assistant streaming">
+      {cut > 0 && <Markdown text={shown.slice(0, cut)} />}
+      <Markdown text={shown.slice(cut)} />
+      <span className="caret" />
+    </div>
+  )
+}
+
+/** Give this a `key` per session: scroll position and what's expanded belong to one session. */
+export function Transcript({ items, runtime }: { items: TranscriptItem[]; runtime?: SessionRuntime }) {
   const scroller = useRef<HTMLDivElement>(null)
+  const inner = useRef<HTMLDivElement>(null)
+  const top = useRef<HTMLButtonElement>(null)
   const stick = useRef(true)
-  const merged = useMemo(() => mergeItems(items), [items])
-  const results = useMemo(() => {
-    const m = new Map<string, ToolResult>()
-    for (const it of items) for (const b of it.blocks) if (b.kind === 'tool_result') m.set(b.toolUseId, b)
-    return m
-  }, [items])
+  const built = useRef<TurnList | null>(null)
+  const turns = useMemo(() => (built.current = buildTurns(items, built.current)).turns, [items])
   const live = !!runtime && runtime.status !== 'idle' && runtime.status !== 'error'
-  const turnUsage = useMemo(() => usagePerTurn(merged), [merged])
+  const [from, showMore] = useTail(turns.length, TURN_WINDOW, stick)
 
-  useEffect(() => {
-    const el = scroller.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  })
-  useEffect(() => {
-    stick.current = true
-  }, [sessionId])
+  // A message the user just sent always brings the view back to the end.
+  const count = useRef(turns.length)
+  if (turns.length > count.current) stick.current = true
+  count.current = turns.length
 
-  let lastAccount: string | null = null
+  // Follow the end as content grows (new messages, images loading, the composer resizing).
+  useLayoutEffect(() => {
+    const el = scroller.current!
+    const follow = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight
+    }
+    follow()
+    const ro = new ResizeObserver(follow)
+    ro.observe(inner.current!)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // Load earlier turns on scrolling near the top, keeping what's on screen where it is.
+  const anchor = useRef<number | null>(null)
+  const loadEarlier = useCallback(() => {
+    const el = scroller.current!
+    stick.current = false
+    anchor.current = el.scrollHeight - el.scrollTop
+    showMore(TURN_WINDOW)
+  }, [showMore])
+  useLayoutEffect(() => {
+    if (anchor.current === null) return
+    const el = scroller.current!
+    el.scrollTop = el.scrollHeight - anchor.current
+    anchor.current = null
+  }, [from])
+  useEffect(() => {
+    if (!top.current) return
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && !stick.current && loadEarlier(), { root: scroller.current, rootMargin: '600px 0px 0px' })
+    io.observe(top.current)
+    return () => io.disconnect()
+  }, [from, loadEarlier])
+
   return (
     <div
       className="transcript"
@@ -173,42 +333,16 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
       }}
     >
-      <div className="transcript-inner">
-        {merged.map((it, idx) => {
-          if (it.role === 'notice') {
-            return (
-              <div key={it.id + idx} className={`notice ${it.level ?? 'info'}`}>
-                {it.level === 'info' ? <Info size={13} /> : <TriangleAlert size={13} />}
-                <span>{it.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join(' ')}</span>
-              </div>
-            )
-          }
-          if (it.role === 'user') {
-            const visible = it.blocks.filter((b) => b.kind === 'text' || b.kind === 'image' || b.kind === 'file' || (b.kind === 'tool_result' && !hasToolUse(merged, b.toolUseId)))
-            if (!visible.length) return null
-            return <UserMessage key={it.id + idx} blocks={visible} />
-          }
-          const showAccount = it.accountId && it.accountId !== lastAccount
-          if (it.accountId) lastAccount = it.accountId
-          return (
-            <div key={it.id + idx} className={`msg assistant ${it.apiError ? 'api-error' : ''}`}>
-              {showAccount && <TurnAccount id={it.accountId!} />}
-              {it.blocks.map((b, i) => {
-                if (b.kind === 'text') return it.apiError ? <div key={i} className="api-error-box"><TriangleAlert size={14} /> {b.text}</div> : <Markdown key={i} text={b.text} />
-                if (b.kind === 'thinking') return <Thinking key={i} text={b.text} />
-                if (b.kind === 'tool_use') return <ToolCard key={b.id} block={b} result={results.get(b.id)} live={live} />
-                return null
-              })}
-              {turnUsage.has(idx) && <TurnUsage usage={turnUsage.get(idx)!} />}
-            </div>
-          )
-        })}
-        {runtime?.partial ? (
-          <div className="msg assistant streaming">
-            <Markdown text={runtime.partial} />
-            <span className="caret" />
-          </div>
-        ) : null}
+      <div className="transcript-inner" ref={inner}>
+        {from > 0 && (
+          <button className="show-earlier" ref={top} onClick={loadEarlier}>
+            Show earlier messages
+          </button>
+        )}
+        {turns.slice(from).map((t, i) => (
+          <TurnView key={t.start} turn={t} live={live && from + i === turns.length - 1} stick={stick} />
+        ))}
+        {runtime?.partial ? <Streaming text={runtime.partial} /> : null}
         {runtime?.pending.length ? (
           <div className="notice waiting-note">
             <ShieldQuestion size={14} /> Waiting for your approval below
@@ -223,40 +357,7 @@ export function Transcript({ sessionId, items, runtime }: { sessionId: string; i
 function TurnUsage({ usage }: { usage: TokenUsage }) {
   return (
     <div className="turn-usage" title={usageTitle(usage, 'Tokens for this reply. Each step re-reads the conversation, mostly from the cache.')}>
-      {fmtTokens(usageTotal(usage))} tokens · {fmtTokens(usage.output)} out
+      <AnimatedNumber value={usageTotal(usage)} format={fmtTokens} /> tokens · <AnimatedNumber value={usage.output} format={fmtTokens} /> out
     </div>
   )
-}
-
-/** Whether a user item is something the user sent (not just tool results). */
-const isPrompt = (it: TranscriptItem) => it.role === 'user' && it.blocks.some((b) => b.kind === 'text' || b.kind === 'image' || b.kind === 'file')
-
-/** Index of the last assistant item of each turn → the tokens that turn used. */
-function usagePerTurn(items: TranscriptItem[]): Map<number, TokenUsage> {
-  const out = new Map<number, TokenUsage>()
-  const byMsg = usageByMessage(items)
-  const counted = new Set<string>()
-  let sum: TokenUsage | null = null
-  let lastIdx = -1
-  const close = () => {
-    if (sum && lastIdx >= 0 && usageTotal(sum) > 0) out.set(lastIdx, sum)
-    sum = null
-    lastIdx = -1
-  }
-  items.forEach((it, idx) => {
-    if (isPrompt(it)) close()
-    if (it.role !== 'assistant') return
-    lastIdx = idx
-    const u = byMsg.get(it.id)
-    if (u && !counted.has(it.id)) {
-      counted.add(it.id)
-      sum = addUsage(sum ?? emptyUsage(), u)
-    }
-  })
-  close()
-  return out
-}
-
-function hasToolUse(items: TranscriptItem[], id: string): boolean {
-  return items.some((it) => it.role === 'assistant' && it.blocks.some((b) => b.kind === 'tool_use' && b.id === id))
 }
