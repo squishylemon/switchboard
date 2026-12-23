@@ -31,6 +31,8 @@ interface Live {
   usage: Map<string, { model: string; usage: any }>
   partialTimer: NodeJS.Timeout | null
   idleTimer: NodeJS.Timeout | null
+  /** The Claude Code version `proc` runs. */
+  cliVersion: string | null
   usageTimer: NodeJS.Timeout | null
   /** Background tasks the CLI reported (task id → description). */
   tasks: Map<string, string>
@@ -42,11 +44,13 @@ interface Live {
   calls: Map<string, ToolCallInfo>
 }
 
-// $ per million tokens (input, output). An estimate of the API-equivalent cost only.
-const PRICES: [RegExp, number, number][] = [
-  [/fable|mythos/, 8, 40],
-  [/opus-5-5/, 4, 20],
+// $ per million tokens (input, output, and cache reads where they aren't a tenth of input). An estimate of the API-equivalent cost only.
+const PRICES: [RegExp, number, number, number?][] = [
+  [/(fable|mythos)-5-2/, 8, 40, 0.2],
+  [/fable|mythos/, 10, 50],
+  [/opus-5-[56]/, 4, 20, 0.2],
   [/opus/, 5, 25],
+  [/sonnet-5-6/, 2, 10, 0.1],
   [/sonnet-5/, 2, 10],
   [/sonnet/, 3, 15],
   [/haiku-5/, 0.1, 0.5],
@@ -56,10 +60,10 @@ const PRICES: [RegExp, number, number][] = [
 function estimateCost(model: string, u: any): number {
   const p = PRICES.find(([re]) => re.test(model))
   if (!p) return 0
-  const [, pin, pout] = p
+  const [, pin, pout, pread = pin * 0.1] = p
   const cw1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0
   const cw5m = (u.cache_creation_input_tokens ?? 0) - cw1h
-  return ((u.input_tokens ?? 0) * pin + cw5m * pin * 1.25 + cw1h * pin * 2 + (u.cache_read_input_tokens ?? 0) * pin * 0.1 + (u.output_tokens ?? 0) * pout) / 1e6
+  return ((u.input_tokens ?? 0) * pin + cw5m * pin * 1.25 + cw1h * pin * 2 + (u.cache_read_input_tokens ?? 0) * pread + (u.output_tokens ?? 0) * pout) / 1e6
 }
 
 /**
@@ -106,7 +110,7 @@ export class SessionRunner {
   onWorkingChange: ((working: boolean) => void) | null = null
   private wasWorking = false
 
-  constructor(private accounts: AccountManager, private claudePath: () => string | null) {
+  constructor(private accounts: AccountManager, private claudePath: () => string | null, private cliVersion: () => string | null) {
     accounts.liveCount = (id) => [...this.live.values()].filter((l) => l.proc?.alive && l.runtime.accountId === id).length
   }
 
@@ -128,6 +132,7 @@ export class SessionRunner {
         usage: new Map(),
         partialTimer: null,
         idleTimer: null,
+        cliVersion: null,
         usageTimer: null,
         tasks: new Map(),
         streaming: null,
@@ -398,9 +403,11 @@ export class SessionRunner {
 
   private ensureProcess(l: Live, spec: SpawnSpec, claude: string): void {
     const cur = l.proc
-    if (cur && cur.alive && this.sameSpec(cur.spec, spec)) return
+    // After an update, move on to the new version, unless that would stop background work.
+    const updated = !!cur && l.cliVersion !== this.cliVersion() && !l.tasks.size
+    if (cur && cur.alive && !updated && this.sameSpec(cur.spec, spec)) return
     if (cur && cur.alive) {
-      log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: 'Settings or account changed; restarting the CLI with --resume' })
+      log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: `${updated ? 'Claude Code was updated' : 'Settings or account changed'}; restarting the CLI with --resume` })
       if (l.tasks.size) {
         const n = l.tasks.size
         this.notice(l, `Restarting Claude for the new settings stopped ${n} background ${n === 1 ? 'task' : 'tasks'}.`, 'warn')
@@ -417,6 +424,7 @@ export class SessionRunner {
     // including turns it starts by itself after a background task, and to pass on what its
     // agents say as well as the tools they use.
     const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1' })
+    l.cliVersion = this.cliVersion()
     l.tasks.clear()
     l.runtime.accountId = acc.id
     l.runtime.procId = proc.id

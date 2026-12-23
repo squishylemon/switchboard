@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type {
   AccountView, AgentRun, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
-import { DEFAULT_MODELS } from '../../shared/types'
+import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
 import { maxUsage } from './util'
@@ -42,6 +42,8 @@ interface State {
   ready: boolean
   info: AppInfo | null
   install: InstallState | null
+  /** `claude update` is running. */
+  claudeUpdating: boolean
   settings: Settings | null
   accounts: AccountView[]
   sessions: SessionSummary[]
@@ -74,6 +76,8 @@ interface State {
 
   init(): Promise<void>
   openSession(id: string | null): Promise<void>
+  /** Update the Claude Code CLI, which brings new models. */
+  updateClaude(): Promise<void>
   /** Read a finished agent's messages from disk. */
   loadAgent(sessionId: string, toolUseId: string): Promise<void>
   setDraftCwd(cwd: string): void
@@ -100,6 +104,7 @@ export const useApp = create<State>((set, get) => ({
   ready: false,
   info: null,
   install: null,
+  claudeUpdating: false,
   settings: null,
   accounts: [],
   sessions: [],
@@ -151,6 +156,26 @@ export const useApp = create<State>((set, get) => ({
       get().showToast((e as Error).message)
     } finally {
       set((s) => ({ loading: { ...s.loading, [id]: false } }))
+    }
+  },
+
+  async updateClaude() {
+    if (get().claudeUpdating) return
+    set({ claudeUpdating: true })
+    try {
+      const version = await api.updateClaude()
+      const info = await api.info()
+      set({ info })
+      get().showToast(
+        info.claudeOutdated
+          ? `Claude Code is on ${version}, the newest its update channel offers. ${NEWEST_MODELS.names} need ${NEWEST_MODELS.since} or later.`
+          : `Claude Code is on ${version}.`,
+        'info'
+      )
+    } catch (e) {
+      get().showToast((e as Error).message)
+    } finally {
+      set({ claudeUpdating: false })
     }
   },
 

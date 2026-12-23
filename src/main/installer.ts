@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import type { InstallState } from '../shared/types'
 import { emit } from './events'
 import { log } from './log'
-import { cleanEnv } from './paths'
+import { cleanEnv, launchCommand } from './paths'
 
 const isWin = process.platform === 'win32'
 
@@ -34,6 +34,32 @@ export function installSpec(): { cmd: string; args: string[]; display: string; s
 }
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '')
+
+/** Run `claude update`. The CLI only updates itself in its own terminal, never in the turns Switchboard runs. */
+export function updateClaude(claudePath: string): Promise<void> {
+  const { cmd, args } = launchCommand(claudePath, ['update'])
+  log({ kind: 'spawn', procId: 'update', summary: 'claude update' })
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { cwd: homedir(), env: cleanEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000 })
+    let last = ''
+    const read = (kind: 'recv' | 'stderr') => (d: string) => {
+      for (const raw of stripAnsi(d).split('\n')) {
+        const line = raw.trim()
+        if (!line) continue
+        last = line
+        log({ kind, procId: 'update', summary: line.slice(0, 300) })
+      }
+    }
+    child.stdout.setEncoding('utf8').on('data', read('recv'))
+    child.stderr.setEncoding('utf8').on('data', read('stderr'))
+    child.on('error', (e) => reject(new Error(`Couldn’t start the update: ${e.message}`)))
+    child.on('close', (code) => {
+      log({ kind: code === 0 ? 'exit' : 'error', procId: 'update', summary: `claude update exited ${code ?? ''}` })
+      if (code === 0) resolve()
+      else reject(new Error(`Claude Code couldn’t update. ${last}`.trim()))
+    })
+  })
+}
 
 export class Installer {
   state: InstallState

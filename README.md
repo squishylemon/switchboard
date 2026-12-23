@@ -70,6 +70,8 @@ Switchboard checks for updates at startup and every 6 hours, downloads them in t
 - **Stable** follows full releases only.
 - **Nightly** follows the newest build of `main`, which can break.
 
+Switchboard keeps Claude Code up to date too, by running `claude update` at startup and every 6 hours when no session is working. New models, such as Opus 5.6, come with these updates. To turn it off, or to update right away, go to **Settings → General → Claude Code CLI**.
+
 The Windows installer and the Linux AppImage update themselves. The macOS app and the `.deb` can't (macOS needs a paid Developer ID signature to replace itself), so they tell you a new version is out and open its release page.
 
 To run from source instead, see below.

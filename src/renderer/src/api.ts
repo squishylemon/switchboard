@@ -22,6 +22,7 @@ export const api = {
   info: () => call<AppInfo>('app:info'),
   detectClaude: () => call<AppInfo>('cli:detect'),
   installState: () => call<InstallState>('cli:installState'),
+  updateClaude: () => call<string>('cli:update'),
   installClaude: () => call<void>('cli:install'),
   settings: () => call<Settings>('settings:get'),
   setSettings: (patch: Partial<Settings>) => call<Settings>('settings:set', patch),

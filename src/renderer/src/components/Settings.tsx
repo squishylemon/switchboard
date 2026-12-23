@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
-import { EFFORT_LABEL, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
+import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
@@ -500,7 +500,7 @@ function UpdatesSection() {
       </div>
       <label className="check">
         <input type="checkbox" checked={settings.autoUpdate} onChange={(e) => save({ autoUpdate: e.target.checked })} />
-        Check for updates automatically and download them in the background
+        Check for Switchboard updates automatically and download them in the background
       </label>
       {u && (
         <div className="update-status">
@@ -585,6 +585,7 @@ function VoiceSection() {
 }
 
 function GeneralTab() {
+  const updating = useApp((s) => s.claudeUpdating)
   const settings = useApp((s) => s.settings)!
   const info = useApp((s) => s.info)
   const models = useApp((s) => s.models)
@@ -608,6 +609,18 @@ function GeneralTab() {
           </button>
         </div>
         <div className="hint">{info?.claudePath ? `Using ${info.claudePath} · ${info.claudeVersion ?? 'version unknown'}` : 'Not found.'}</div>
+        {info?.claudePath && (
+          <div className="row claude-update">
+            <button className={`btn ${info.claudeOutdated ? 'primary' : ''}`} disabled={updating} onClick={() => useApp.getState().updateClaude()}>
+              <RefreshCw size={14} className={updating ? 'spin' : ''} /> {updating ? 'Updating Claude Code…' : 'Update Claude Code'}
+            </button>
+            {info.claudeOutdated && <span className="hint">Update to get {NEWEST_MODELS.names}.</span>}
+          </div>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={settings.autoUpdateClaude} onChange={(e) => save({ autoUpdateClaude: e.target.checked })} />
+          Keep Claude Code up to date automatically, when no session is working
+        </label>
         {!info?.claudePath && <SetupCard compact />}
       </div>
       <div className="field">

@@ -183,6 +183,13 @@ export function parseResetTime(v: unknown): number | null {
   return Number.isFinite(t) ? t : null
 }
 
+/** The CLI calls an alias just "Opus"; add the version it resolves to: "Opus 5.6". */
+function modelLabel(m: any): string {
+  const name = String(m.displayName ?? m.value)
+  const v = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(m.resolvedModel ?? '')
+  return v && name.toLowerCase() === v[1] ? `${name} ${v[2]}${v[3] ? '.' + v[3] : ''}` : name
+}
+
 type ModelsListener = (models: ModelOption[]) => void
 
 export class AccountManager {
@@ -407,7 +414,7 @@ export class AccountManager {
         this.onModels(
           init.models.map((m: any) => ({
             value: m.value,
-            label: m.displayName ?? m.value,
+            label: modelLabel(m),
             description: m.description ?? '',
             resolved: m.resolvedModel ?? undefined,
             efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : m.supportsEffort ? ['low', 'medium', 'high', 'max'] : [],

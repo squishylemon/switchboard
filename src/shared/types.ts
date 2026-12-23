@@ -151,6 +151,8 @@ export interface Settings {
   updateChannel: UpdateChannel
   /** Check for updates at startup and every few hours, and download them in the background. */
   autoUpdate: boolean
+  /** Keep the Claude Code CLI up to date too. */
+  autoUpdateClaude: boolean
 }
 
 export type UpdateChannel = 'stable' | 'nightly'
@@ -334,7 +336,7 @@ export interface ModelOption {
   value: string
   label: string
   description: string
-  /** The model id an alias resolves to, e.g. opus → claude-opus-5-5. */
+  /** The model id an alias resolves to, e.g. opus → claude-opus-5-6. */
   resolved?: string
   /** Effort levels the model accepts; empty = no effort control. */
   efforts?: string[]
@@ -355,6 +357,8 @@ export interface ThemeFileEntry {
 export interface AppInfo {
   claudePath: string | null
   claudeVersion: string | null
+  /** The CLI is too old to offer NEWEST_MODELS. */
+  claudeOutdated: boolean
   dataDir: string
   platform: string
 }
@@ -388,12 +392,16 @@ export type MainEvent =
   | { type: 'themes'; themes: ThemeFileEntry[] }
   | { type: 'update'; state: UpdateState }
 
+/** The newest models, and the first Claude Code version that has them. Older versions can't list or run them. */
+export const NEWEST_MODELS = { names: 'Opus 5.6 and Sonnet 5.6', since: '2.1.354' }
+
 const ALL_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 
 /** Shown until an account reports the CLI's own list. */
 export const DEFAULT_MODELS: ModelOption[] = [
   { value: 'default', label: 'Default (recommended)', description: 'The CLI default model', efforts: ALL_EFFORTS },
   { value: 'opus', label: 'Opus', description: 'For complex work and everyday tasks', efforts: ALL_EFFORTS, fast: true },
+  { value: 'fable', label: 'Fable', description: 'Most capable, for the hardest tasks', efforts: ALL_EFFORTS },
   { value: 'sonnet', label: 'Sonnet', description: 'Most efficient for simpler tasks', efforts: ALL_EFFORTS },
   { value: 'haiku', label: 'Haiku', description: 'Fastest for quick answers', efforts: ALL_EFFORTS }
 ]

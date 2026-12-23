@@ -2,12 +2,13 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, sh
 import { basename, join } from 'node:path'
 import { toolSummary } from './cli'
 import { existsSync } from 'node:fs'
-import { DEFAULT_MODELS, type ModelOption, type PermissionDecision, type SendRequest, type Settings } from '../shared/types'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ModelOption, type PermissionDecision, type SendRequest, type Settings } from '../shared/types'
 import { AccountManager } from './accounts'
 import { emit } from './events'
 import { allLogs, log } from './log'
 import { claudeVersion, dataDir, findClaude } from './paths'
-import { Installer } from './installer'
+import semver from 'semver'
+import { Installer, updateClaude } from './installer'
 import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
@@ -29,7 +30,11 @@ let claudePath: string | null = null
 let claudeVer: string | null = null
 let models: ModelOption[] = DEFAULT_MODELS
 
-const appInfo = () => ({ claudePath, claudeVersion: claudeVer, dataDir: dataDir(), platform: process.platform })
+const outdated = () => {
+  const v = semver.coerce(claudeVer)
+  return !!v && semver.lt(v, NEWEST_MODELS.since)
+}
+const appInfo = () => ({ claudePath, claudeVersion: claudeVer, claudeOutdated: outdated(), dataDir: dataDir(), platform: process.platform })
 
 function detectClaude(): void {
   claudePath = findClaude(store.data.settings.claudePath)
@@ -49,8 +54,39 @@ const installer = new Installer((ok) => {
   return null
 })
 
+let updatingClaude: Promise<string> | null = null
+/** Update the CLI, then ask each account again which models it offers. Returns the version now installed. */
+function runClaudeUpdate(): Promise<string> {
+  if (!claudePath) return Promise.reject(new Error('Claude Code isn’t installed.'))
+  const before = claudeVer
+  updatingClaude ??= updateClaude(claudePath)
+    .then(() => {
+      detectClaude()
+      if (claudeVer !== before) accounts.refreshAll()
+      return claudeVer ?? 'version unknown'
+    })
+    .finally(() => (updatingClaude = null))
+  return updatingClaude
+}
+
+const CLAUDE_UPDATE_EVERY_MS = 6 * 60 * 60 * 1000
+const CLAUDE_UPDATE_BUSY_MS = 10 * 60 * 1000
+let claudeUpdateTimer: NodeJS.Timeout | null = null
+/** Check for a newer Claude Code soon after startup and every 6 hours, but never while a session is working. */
+function scheduleClaudeUpdates(delay = 20 * 1000): void {
+  if (claudeUpdateTimer) clearTimeout(claudeUpdateTimer)
+  claudeUpdateTimer = null
+  // Respect Claude Code's own switch for turning updates off.
+  if (!store.data.settings.autoUpdateClaude || process.env.DISABLE_AUTOUPDATER || process.env.DISABLE_UPDATES) return
+  claudeUpdateTimer = setTimeout(() => {
+    if (runner.anyWorking()) return scheduleClaudeUpdates(CLAUDE_UPDATE_BUSY_MS)
+    // A failure is in the command log; there's nothing for the user to do about it now.
+    void (claudePath ? runClaudeUpdate().catch(() => {}) : Promise.resolve()).finally(() => scheduleClaudeUpdates(CLAUDE_UPDATE_EVERY_MS))
+  }, delay)
+}
+
 const accounts = new AccountManager(() => claudePath)
-const runner = new SessionRunner(accounts, () => claudePath)
+const runner = new SessionRunner(accounts, () => claudePath, () => claudeVer)
 const updater = new Updater()
 accounts.onModels = (m) => {
   if (!m.length) return
@@ -162,6 +198,7 @@ function registerIpc(): void {
   })
   handle('cli:installState', () => installer.state)
   handle('cli:install', () => installer.run())
+  handle('cli:update', () => runClaudeUpdate())
   handle('settings:get', () => store.data.settings)
   handle('settings:set', (patch: Partial<Settings>) => {
     const before = store.data.settings
@@ -173,6 +210,7 @@ function registerIpc(): void {
     if (patch.keepAwake !== undefined) updateKeepAwake(runner.anyWorking())
     if (patch.updateChannel !== undefined && patch.updateChannel !== before.updateChannel) updater.setChannel(patch.updateChannel)
     if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
+    if (patch.autoUpdateClaude !== undefined && patch.autoUpdateClaude !== before.autoUpdateClaude) scheduleClaudeUpdates()
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
       runner.emitSessions()
@@ -277,12 +315,14 @@ app.whenReady().then(() => {
   accounts.startPolling()
   watchThemes()
   updater.schedule()
+  scheduleClaudeUpdates()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
 app.on('before-quit', () => {
+  if (claudeUpdateTimer) clearTimeout(claudeUpdateTimer)
   stopDictationHelper()
   runner.shutdown()
   store.flush()

@@ -40,7 +40,8 @@ const defaults = (): Persisted => ({
     voice: { speakReplies: false, voiceName: '', rate: 1 },
     keepAwake: true,
     updateChannel: 'stable',
-    autoUpdate: true
+    autoUpdate: true,
+    autoUpdateClaude: true
   },
   accounts: [],
   sessionAccounts: {},

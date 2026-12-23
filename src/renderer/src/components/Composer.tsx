@@ -3,7 +3,7 @@
 // below on the left; model, effort and fast mode below on the right.
 import { memo, useEffect, useRef, useState } from 'react'
 import { ArrowUp, AudioLines, CircleUserRound, Copy, FileText, Folder, FolderOpen, LoaderCircle, Mic, Plus, Settings2, ShieldCheck, Square, X } from 'lucide-react'
-import { EFFORT_LABEL, type Effort, type ModelOption, type PermissionMode } from '../../../shared/types'
+import { EFFORT_LABEL, NEWEST_MODELS, type Effort, type ModelOption, type PermissionMode } from '../../../shared/types'
 import { api } from '../api'
 import { MAX_ATTACHMENTS, fmtBytes, toAttachment, type PendingAttachment } from '../attachments'
 import { supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
@@ -40,6 +40,8 @@ export function displayModel(models: ModelOption[], value: string): ModelOption 
 
 function ModelMenu({ prefs, set }: { prefs: ComposerPrefs; set: (p: Partial<ComposerPrefs>) => void }) {
   const models = useApp((s) => s.models)
+  const outdated = useApp((s) => !!s.info?.claudeOutdated)
+  const updating = useApp((s) => s.claudeUpdating)
   const primary = models.filter((m) => m.value !== 'default').slice(0, 4)
   const more = models.filter((m) => !primary.includes(m))
   const shown = displayModel(models, prefs.model)
@@ -80,6 +82,11 @@ function ModelMenu({ prefs, set }: { prefs: ComposerPrefs; set: (p: Partial<Comp
               {m.label}
             </MenuItem>
           ))}
+          {outdated && (
+            <MenuItem disabled={updating} description={`Update Claude Code to get ${NEWEST_MODELS.names}`} onSelect={() => { useApp.getState().updateClaude(); close() }}>
+              {updating ? 'Updating Claude Code…' : 'Get the newest models'}
+            </MenuItem>
+          )}
           <MenuSeparator />
           <SubMenu label="Effort" value={EFFORT_LABEL[prefs.effort]}>
             {(['default', ...efforts] as Effort[]).map((e) => (

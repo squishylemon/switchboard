@@ -230,6 +230,7 @@ kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--border-strong);
 .update-row:hover { color: var(--control); }
 .update-status { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0 4px; font-size: 13px; }
 .update-actions { flex: none; }
+.claude-update { align-items: center; margin-top: 4px; }
 .danger-text { color: var(--danger); }
 
 /* ---------- Usage bars ---------- */
