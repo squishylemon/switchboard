@@ -156,7 +156,7 @@ export interface Settings {
 export type UpdateChannel = 'stable' | 'nightly'
 
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'ready' | 'error'
+  status: 'idle' | 'checking' | 'up-to-date' | 'not-ready' | 'available' | 'downloading' | 'ready' | 'error'
   channel: UpdateChannel
   currentVersion: string
   /** Newest version on the channel, once checked. */

@@ -471,6 +471,8 @@ function updateStatusText(u: UpdateState): string {
       return 'Checking…'
     case 'up-to-date':
       return `You’re on the newest ${u.channel} version.`
+    case 'not-ready':
+      return `Version ${u.latestVersion} is out, but the download for this system isn’t ready yet. Try again in a while.`
     case 'available':
       return u.canInstall ? `Version ${u.latestVersion} is available. Downloading…` : `Version ${u.latestVersion} is available.`
     case 'downloading':

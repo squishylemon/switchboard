@@ -1,6 +1,11 @@
 # Builds Switchboard for Windows, macOS and Linux on every push to main and
 # publishes the installers as a GitHub release. The app's updater reads these.
 #
+# The release goes out as soon as the Windows build is done. Linux and macOS
+# add their files to it when they finish, so a slow or missing runner doesn't
+# hold up everyone else. If one of them fails, use "Re-run failed jobs" and it
+# joins the same release.
+#
 # - Stable: when v<version> from package.json hasn't been released yet, the
 #   push publishes it as a full release (the "Latest" one).
 # - Nightly: every other push to main publishes a pre-release of the next
@@ -9,7 +14,7 @@
 #   are kept.
 #
 # Pull requests into main that change the packaging (package.json, the
-# lockfile or this file) run the same builds as a check, without releasing.
+# lockfile or these workflow files) run the same builds as a check, without releasing.
 
 name: Release
 
@@ -22,12 +27,14 @@ on:
       - package.json
       - package-lock.json
       - .github/workflows/release.yml
+      - .github/workflows/build.yml
+      - .github/workflows/add-to-release.yml
   workflow_dispatch:
 
-# Runs on main queue one at a time, so two quick pushes can't both try to
-# publish the same tag. A new push to a pull request cancels its older run.
+# A new push to a pull request cancels its older run. Runs on main go side by
+# side: waiting for a macOS runner can take a while and mustn't block the next.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -68,75 +75,42 @@ jobs:
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "This run: $kind $version"
 
-  build:
-    name: Build (${{ matrix.name }})
+  windows:
+    name: Windows
     needs: version
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-            platform: --win
-          - name: macOS
-            os: macos-latest
-            platform: --mac
-          - name: Linux
-            os: ubuntu-latest
-            platform: --linux
-    env:
-      # electron-builder downloads the Electron build it packages, so the copy
-      # npm would fetch into node_modules isn't needed.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      # The macOS app is ad-hoc signed (identity "-" in package.json), which
-      # Apple silicon needs before it will open the app at all. electron-builder
-      # skips signing in pull request builds unless told otherwise; ad-hoc
-      # signing uses no certificate or secret, so PR checks can do it too.
-      CSC_FOR_PULL_REQUEST: "true"
-    steps:
-      - uses: actions/checkout@v7
+    uses: ./.github/workflows/build.yml
+    with:
+      name: Windows
+      os: windows-latest
+      platform: --win
+      version: ${{ needs.version.outputs.version }}
+      kind: ${{ needs.version.outputs.kind }}
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
+  linux:
+    name: Linux
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      name: Linux
+      os: ubuntu-latest
+      platform: --linux
+      version: ${{ needs.version.outputs.version }}
+      kind: ${{ needs.version.outputs.kind }}
 
-      - name: Install dependencies
-        run: npm ci
-
-      # Nightly builds carry their own version, so the app knows which build it
-      # is and the updater can compare it with newer ones.
-      - name: Set the nightly version
-        if: needs.version.outputs.kind == 'nightly'
-        shell: bash
-        run: npm version "${{ needs.version.outputs.version }}" --no-git-tag-version --allow-same-version
-
-      - name: Type-check
-        run: npm run typecheck
-
-      - name: Build
-        run: npm run build
-
-      - name: Package
-        run: npx electron-builder ${{ matrix.platform }} --publish never
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: switchboard-${{ needs.version.outputs.version }}-${{ matrix.name }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.blockmap
-            dist/latest*.yml
-          if-no-files-found: error
-          retention-days: 30
+  macos:
+    name: macOS
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      name: macOS
+      os: macos-latest
+      platform: --mac
+      version: ${{ needs.version.outputs.version }}
+      kind: ${{ needs.version.outputs.kind }}
 
   release:
     name: Publish release
-    needs: [version, build]
+    needs: [version, windows]
     if: needs.version.outputs.kind != 'none'
     runs-on: ubuntu-latest
     permissions:
@@ -144,11 +118,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: switchboard-*
+          name: switchboard-${{ needs.version.outputs.version }}-Windows
           path: dist
-          merge-multiple: true
 
-      - name: Create the release and upload the installers
+      - name: Create the release with the Windows installer
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -156,6 +129,12 @@ jobs:
           KIND: ${{ needs.version.outputs.kind }}
         run: |
           ls -l dist
+
+          # Two quick pushes can both decide to release the same stable version.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error title=Already released::Another run published $TAG first. Use Re-run all jobs to publish this commit as a nightly."
+            exit 1
+          fi
 
           if [ "$KIND" = nightly ]; then
             {
@@ -176,9 +155,9 @@ jobs:
           | System | File |
           | --- | --- |
           | Windows 10/11 (64-bit) | `Switchboard-__VERSION__-windows-x64-setup.exe` |
-          | macOS, Apple silicon | `Switchboard-__VERSION__-macos-arm64.dmg` |
-          | macOS, Intel | `Switchboard-__VERSION__-macos-x64.dmg` |
-          | Linux (64-bit) | `Switchboard-__VERSION__-linux-x86_64.AppImage` or `Switchboard-__VERSION__-linux-amd64.deb` |
+          | macOS, Apple silicon | Not ready yet. It's added here when its build finishes. |
+          | macOS, Intel | Not ready yet. It's added here when its build finishes. |
+          | Linux (64-bit) | Not ready yet. It's added here when its build finishes. |
 
           These builds aren't signed with a paid certificate yet, so your system will warn you the first time:
 
@@ -209,3 +188,25 @@ jobs:
             echo "Removing $old"
             gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
           done
+
+  add-linux:
+    name: Add Linux to the release
+    needs: [version, release, linux]
+    uses: ./.github/workflows/add-to-release.yml
+    permissions:
+      contents: write
+    with:
+      name: Linux
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+
+  add-macos:
+    name: Add macOS to the release
+    needs: [version, release, macos]
+    uses: ./.github/workflows/add-to-release.yml
+    permissions:
+      contents: write
+    with:
+      name: macOS
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}

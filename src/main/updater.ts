@@ -20,6 +20,8 @@ const REPO = 'squishylemon/switchboard'
 const API = process.env.SWITCHBOARD_UPDATE_API || 'https://api.github.com'
 const DOWNLOADS = process.env.SWITCHBOARD_UPDATE_DOWNLOADS || 'https://github.com'
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
+/** Sooner, while a release is out but this system's files are still being built. */
+const NOT_READY_MS = 30 * 60 * 1000
 const FIRST_CHECK_MS = 15 * 1000
 
 interface Release {
@@ -84,7 +86,7 @@ export class Updater {
     if (!store.data.settings.autoUpdate) return
     const run = (delay: number) => {
       this.timer = setTimeout(() => {
-        this.check().finally(() => run(CHECK_EVERY_MS))
+        this.check().finally(() => run(this.state.status === 'not-ready' ? NOT_READY_MS : CHECK_EVERY_MS))
       }, delay)
       this.timer.unref()
     }
@@ -119,16 +121,29 @@ export class Updater {
         this.set({ status: 'up-to-date', latestVersion: latest, releaseUrl: release?.html_url ?? null, checkedAt: Date.now() })
         return
       }
+      const files = `${DOWNLOADS}/${REPO}/releases/download/${encodeURIComponent(release.tag_name)}`
+      if (!(await this.hasFiles(files))) {
+        log({ kind: 'info', summary: `${latest} is out on the ${channel} channel, but its files for this system aren't up yet` })
+        this.set({ status: 'not-ready', latestVersion: latest, releaseUrl: release.html_url, checkedAt: Date.now() })
+        return
+      }
       log({ kind: 'info', summary: `Update available on the ${channel} channel: ${current} → ${latest}` })
       this.set({ status: 'available', latestVersion: latest, releaseUrl: release.html_url, checkedAt: Date.now() })
       if (!this.state.canInstall) return
-      autoUpdater.setFeedURL({ provider: 'generic', url: `${DOWNLOADS}/${REPO}/releases/download/${encodeURIComponent(release.tag_name)}` })
+      autoUpdater.setFeedURL({ provider: 'generic', url: files })
       autoUpdater.allowPrerelease = true
       autoUpdater.allowDowngrade = false
       await autoUpdater.checkForUpdates()
     } catch (e) {
       this.set({ status: 'error', error: (e as Error).message, checkedAt: Date.now() })
     }
+  }
+
+  /** Releases start with the Windows files; Linux and macOS are added when their builds finish. */
+  private async hasFiles(files: string): Promise<boolean> {
+    const name = process.platform === 'darwin' ? 'latest-mac.yml' : process.platform === 'linux' ? 'latest-linux.yml' : 'latest.yml'
+    const res = await fetch(`${files}/${name}`, { method: 'HEAD' })
+    return res.status !== 404
   }
 
   private async latestRelease(channel: UpdateChannel): Promise<Release | null> {

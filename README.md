@@ -158,6 +158,8 @@ Every push to `main` builds Windows, macOS and Linux installers with [electron-b
 - **Stable:** if `v<version>` from `package.json` hasn't been released yet, the push publishes it as a full release. To ship a stable version, bump `version` and push to `main`.
 - **Nightly:** any other push publishes a pre-release of the next patch version, such as `0.1.1-nightly.20261219.42` after `0.1.0`. Only the newest 10 are kept.
 
+The release goes out as soon as the Windows build is done, and Linux and macOS add their files when they finish. If one of those fails or never gets a runner, choose **Re-run failed jobs** on the run and it joins the same release.
+
 Each release also carries the `latest*.yml` files the app's updater reads.
 
 ### Screenshots
