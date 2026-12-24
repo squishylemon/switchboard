@@ -32,11 +32,14 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 
 Not sure? Take Switchboard: the games stay out of the way until you open them. Both editions use the same accounts, sessions and settings, and you can install them next to each other, so it's easy to change your mind. Only one of them can be open at a time.
 
-<div align="center">
-<img src="docs/screenshots/lite.webp" width="75%" alt="Switchboard Lite with the Light theme. It looks the same, but the top bar has no buttons for the room and the office.">
-<br>
-<sub>Switchboard Lite, here with the Light theme</sub>
-</div>
+<table align="center">
+  <tr>
+    <td><img src="docs/screenshots/lite.webp" width="700" alt="Switchboard Lite with the Light theme. It looks the same, but the top bar has no buttons for the room and the office."></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Switchboard Lite</b>, here with the Light theme</td>
+  </tr>
+</table>
 
 ## What it does
 
