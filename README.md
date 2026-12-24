@@ -28,7 +28,7 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 | Permission popups, themes, the command log and updates | Yes | Yes |
 | [The room](#watch-the-work-in-a-room), where Claude's work is acted out in pixel art | Yes | No |
 | [The office](#run-a-studio), a pixel-art studio your agents work in | Yes | No |
-| **Download** | [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) | [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases?q=tag%3Alite-v+prerelease%3Afalse&expanded=true) |
+| **Download** | [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) | [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.3.0) |
 
 Not sure? Take Switchboard: the games stay out of the way until you open them. Both editions use the same accounts, sessions and settings, and you can install them next to each other, so it's easy to change your mind. Only one of them can be open at a time.
 
@@ -212,7 +212,7 @@ When a new version is ready, a button says **Restart and update**. Switchboard i
 
 ## Download
 
-Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases?q=tag%3Alite-v+prerelease%3Afalse&expanded=true) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
+Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.3.0) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
 
 Switchboard needs Claude Code. If it isn't on your computer, the app offers to install it. Then open **Settings → Accounts**, give an account a name and choose **Add and sign in**.
 
@@ -375,7 +375,7 @@ What only the full edition has sits behind `LITE` from `src/shared/edition.ts`, 
 
 Every push to `main` builds both editions for Windows, macOS and Linux with [electron-builder](https://www.electron.build) and publishes a release for each: Switchboard as `v<version>` and Switchboard Lite as `lite-v<version>` (see `.github/workflows/release.yml`).
 
-- **Stable:** if the `version` in `package.json` hasn't been released yet, the push publishes it as a full release. To ship a stable version, bump `version` and push to `main`.
+- **Stable:** if the `version` in `package.json` hasn't been released yet, the push publishes it as a full release. To ship a stable version, bump `version`, put the new version in the two links to Switchboard Lite in this README, and push to `main`.
 - **Nightly:** any other push publishes a pre-release of the next patch version, such as `0.1.1-nightly.20261219.42` after `0.1.0`. Only the newest 10 of each edition are kept.
 
 [CHANGELOG.md](CHANGELOG.md) is where the release notes and the window after an update get their text, so add a section for the new version before you push it. End a heading with "(not in Lite)" to leave that part out of Lite's.
