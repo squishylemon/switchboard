@@ -34,6 +34,13 @@ function focusInitial(menu: HTMLElement | null) {
   ;(checked ?? items[0])?.focus()
 }
 
+/** Menus open upwards. In a low window, move one down so its first items aren't under the top bar. */
+function keepBelowTopBar(menu: HTMLElement) {
+  const top = (menu.offsetParent?.getBoundingClientRect().top ?? 0) + menu.offsetTop
+  const min = (document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0) + 4
+  if (top < min) menu.style.marginBottom = `${top - min}px`
+}
+
 interface DropdownProps {
   /** The trigger's contents. */
   button: ReactNode
@@ -59,7 +66,9 @@ export function Dropdown({ button, buttonClass = 'chip-btn', buttonTitle, label,
   }
 
   useLayoutEffect(() => {
-    if (open) focusInitial(menu.current)
+    if (!open || !menu.current) return
+    keepBelowTopBar(menu.current)
+    focusInitial(menu.current)
   }, [open])
 
   useEffect(() => {
@@ -173,6 +182,7 @@ export function SubMenu({ label, value, children }: { label: ReactNode; value?: 
     const r = wrap.current?.getBoundingClientRect()
     const w = sub.current?.offsetWidth ?? 240
     setFlip(!!r && r.right + w + 12 > window.innerWidth)
+    if (sub.current) keepBelowTopBar(sub.current)
     if (viaKeyboard.current) focusInitial(sub.current)
   }, [open])
 

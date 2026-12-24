@@ -1,7 +1,7 @@
 {
   "name": "switchboard",
   "productName": "Switchboard",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Multi-account desktop GUI for the Claude Code CLI. Runs `claude` underneath and shows every command it runs.",
   "private": true,
   "license": "MIT",
@@ -15,10 +15,12 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "build:lite": "electron-vite build --mode lite",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "screenshots": "electron-vite build && node scripts/screenshots/capture.mjs",
-    "dist": "electron-vite build && electron-builder --publish never"
+    "dist": "electron-vite build && electron-builder --publish never",
+    "dist:lite": "electron-vite build --mode lite && electron-builder --publish never --config electron-builder.lite.cjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

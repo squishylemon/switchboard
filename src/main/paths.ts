@@ -3,8 +3,15 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { LITE } from '../shared/edition'
 
 const isWin = process.platform === 'win32'
+
+// With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev or demo
+// instance never shares UI state with the real one. Otherwise both editions use the same folder:
+// accounts, sessions and settings are there whichever one you open.
+if (process.env.SWITCHBOARD_DATA_DIR) app.setPath('userData', join(process.env.SWITCHBOARD_DATA_DIR, 'chromium'))
+else if (LITE) app.setPath('userData', join(app.getPath('appData'), 'Switchboard'))
 
 /** Where Switchboard keeps its own state and the per-account login folders. */
 export function dataDir(): string {
@@ -58,7 +65,9 @@ export function claudeVersion(claudePath: string | null): string | null {
 /** npm installs ship a .cmd shim on Windows, which can't be spawned without a shell. */
 export function launchCommand(claudePath: string, args: string[]): { cmd: string; args: string[] } {
   if (isWin && /\.(cmd|bat)$/i.test(claudePath)) {
-    return { cmd: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', claudePath, ...args] }
+    // A path with a space gets quoted, and cmd.exe drops a quote that comes first.
+    const first = /\s/.test(claudePath) ? ['call', claudePath] : [claudePath]
+    return { cmd: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', ...first, ...args] }
   }
   return { cmd: claudePath, args }
 }

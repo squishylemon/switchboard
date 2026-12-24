@@ -1,10 +1,13 @@
 import { create } from 'zustand'
 import type {
-  AccountView, AgentRun, AppInfo, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AgentRun, AppInfo, Effort, ExtensionsState, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, Project, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
+import { APP_NAME, LITE } from '../../shared/edition'
+import type { Live, OfficeState } from '../../shared/office'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
+import { newChanges } from './changelog'
 import { maxUsage } from './util'
 import type { ThemeData } from './theme'
 import { speak, stopSpeaking } from './voice'
@@ -29,9 +32,18 @@ export interface QueuedMessage {
   attachments: PendingAttachment[]
   /** Being sent right now (so it isn't sent twice). */
   sending: boolean
+  /** Written in the office, so it's for the team. */
+  office: boolean
 }
 
-export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'themes' | 'general'
+/** Message box keys for sessions that haven't started: on the New session page, and on a project's page. */
+export const NEW_SESSION = '__new'
+export const newInProject = (projectId: string) => `${NEW_SESSION}:${projectId}`
+
+/** How sessions are shown: the conversation, one session as a room, or everything as the studio's office. Lite only has the first. */
+export type View = 'chat' | 'room' | 'office'
+
+export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 'themes' | 'general'
 
 /** Whether the model (or the model an alias resolves to) offers fast mode. */
 export function supportsFast(models: ModelOption[], value: string): boolean {
@@ -47,9 +59,20 @@ interface State {
   settings: Settings | null
   accounts: AccountView[]
   sessions: SessionSummary[]
+  projects: Project[]
+  /** Sessions put in a project by hand: session → project ('' = kept out of every project). */
+  sessionProjects: Record<string, string>
   models: ModelOption[]
-  /** null = composing a new session */
+  /** null = composing a new session, or looking at a project */
   activeId: string | null
+  /** The project whose page is open. */
+  projectPage: string | null
+  /** The folder picked for new sessions on a project's page. */
+  projectFolders: Record<string, string>
+  /** The project picked on the New session page ('' = none). Undefined: its folder decides. */
+  draftProject: string | undefined
+  /** Open to edit the project `id`, or to make one: for the message box `for`, starting with `folder`. */
+  projectDialog: { id: string | null; for?: string; folder?: string } | null
   draftCwd: string
   transcripts: Record<string, TranscriptItem[]>
   loading: Record<string, boolean>
@@ -64,20 +87,29 @@ interface State {
   /** Messages written while Claude was working, per session, sent in order when it finishes. */
   queues: Record<string, QueuedMessage[]>
   themes: ThemeFileEntry[]
+  /** Plugins and connectors of the folder and account looked at last. */
+  extensions: ExtensionsState | null
   update: UpdateState | null
+  /** The list of what changed is open: since the version `from` ('' when that isn't known), or all of it. */
+  whatsNew: { from: string | null } | null
   /** A theme being edited, shown live in place of the chosen one. */
   themePreview: { id: string; data: ThemeData } | null
   settingsOpen: boolean
   settingsTab: SettingsTab
   logOpen: boolean
-  /** Watch the session as a pixel-art room instead of a transcript. */
-  roomOpen: boolean
+  view: View
+  office: OfficeState | null
+  /** What everybody in the office is doing: worker → now. */
+  officeLive: Record<string, Live>
   toast: { text: string; level: 'error' | 'info' } | null
 
   init(): Promise<void>
   openSession(id: string | null): Promise<void>
+  openProject(id: string): void
   /** Update the Claude Code CLI, which brings new models. */
   updateClaude(): Promise<void>
+  /** Restart into the downloaded update, or open its release page when this build can't install it. */
+  installUpdate(): Promise<void>
   /** Read a finished agent's messages from disk. */
   loadAgent(sessionId: string, toolUseId: string): Promise<void>
   setDraftCwd(cwd: string): void
@@ -85,7 +117,7 @@ interface State {
   setPrefs(key: string, patch: Partial<ComposerPrefs>): void
   setDraft(key: string, patch: Partial<Draft>): void
   /** Send to the open session, or to `target.sessionId` (used for queued messages). */
-  send(text: string, attachments: PendingAttachment[], target?: { sessionId: string; interject?: boolean }): Promise<void>
+  send(text: string, attachments: PendingAttachment[], target?: { sessionId: string; interject?: boolean; office?: boolean }): Promise<void>
   /** Hold a message until the session's turn finishes. */
   enqueue(sessionId: string, text: string, attachments: PendingAttachment[]): void
   removeQueued(sessionId: string, id: string): void
@@ -94,7 +126,7 @@ interface State {
   openSettings(tab?: SettingsTab): void
   closeSettings(): void
   toggleLog(): void
-  toggleRoom(): void
+  setView(view: View): void
   showToast(text: string, level?: 'error' | 'info'): void
 }
 
@@ -108,8 +140,14 @@ export const useApp = create<State>((set, get) => ({
   settings: null,
   accounts: [],
   sessions: [],
+  projects: [],
+  sessionProjects: {},
   models: DEFAULT_MODELS,
   activeId: null,
+  projectPage: null,
+  projectFolders: {},
+  draftProject: undefined,
+  projectDialog: null,
   draftCwd: '',
   transcripts: {},
   loading: {},
@@ -121,18 +159,22 @@ export const useApp = create<State>((set, get) => ({
   drafts: {},
   queues: {},
   themes: [],
+  extensions: null,
   update: null,
+  whatsNew: null,
   themePreview: null,
   settingsOpen: false,
   settingsTab: 'accounts',
   logOpen: true,
-  roomOpen: false,
+  view: 'chat',
+  office: null,
+  officeLive: {},
   toast: null,
 
   async init() {
     api.onEvent((ev: MainEvent) => handleEvent(ev))
-    const [info, install, settings, accounts, sessions, models, runtimes, logs, themes, update] = await Promise.all([
-      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState()
+    const [info, install, settings, accounts, sessions, projects, models, runtimes, logs, themes, update, office, officeLive] = await Promise.all([
+      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.projects(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState(), LITE ? null : api.office.state(), LITE ? {} : api.office.live()
     ])
     const rt: Record<string, SessionRuntime> = {}
     const agentRuns: State['agentRuns'] = {}
@@ -140,13 +182,17 @@ export const useApp = create<State>((set, get) => ({
       rt[r.sessionId] = r
       agentRuns[r.sessionId] = mergeRuns(undefined, r.agents)
     }
-    set({ info, install, settings, accounts, sessions, models, themes, update, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    set({ info, install, settings, accounts, sessions, projects: projects.projects, sessionProjects: projects.assigned, models, themes, update, office, officeLive, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
+    const from = await api.updatedFrom()
+    if (from === null) return
+    if (newChanges(from, update.currentVersion).length) set({ whatsNew: { from } })
+    else get().showToast(`${APP_NAME} was updated to ${update.currentVersion}.`, 'info') // a nightly build
   },
 
   async openSession(id) {
-    set({ activeId: id })
+    set({ activeId: id, projectPage: null })
     if (!id || get().transcripts[id] || get().loading[id]) return
     set((s) => ({ loading: { ...s.loading, [id]: true } }))
     try {
@@ -157,6 +203,10 @@ export const useApp = create<State>((set, get) => ({
     } finally {
       set((s) => ({ loading: { ...s.loading, [id]: false } }))
     }
+  },
+
+  openProject(id) {
+    set({ activeId: null, projectPage: id })
   },
 
   async updateClaude() {
@@ -177,6 +227,13 @@ export const useApp = create<State>((set, get) => ({
     } finally {
       set({ claudeUpdating: false })
     }
+  },
+
+  async installUpdate() {
+    const { update, runtimes } = get()
+    const busy = Object.values(runtimes).some((r) => ['starting', 'running', 'waiting'].includes(r.status))
+    if (update?.status === 'ready' && busy && !confirm('A session is still working. Restarting to update stops it. Restart anyway?')) return
+    await api.installUpdate().catch((e) => get().showToast(e.message))
   },
 
   async loadAgent(sessionId, toolUseId) {
@@ -214,7 +271,7 @@ export const useApp = create<State>((set, get) => ({
   },
 
   enqueue(sessionId, text, attachments) {
-    const msg: QueuedMessage = { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, attachments, sending: false }
+    const msg: QueuedMessage = { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, attachments, sending: false, office: get().view === 'office' }
     set((s) => ({ queues: { ...s.queues, [sessionId]: [...(s.queues[sessionId] ?? []), msg] } }))
   },
 
@@ -231,7 +288,7 @@ export const useApp = create<State>((set, get) => ({
     try {
       const rt = get().runtimes[sessionId]
       const running = !!rt && ['starting', 'running', 'waiting'].includes(rt.status)
-      await get().send(msg.text, msg.attachments, { sessionId, interject: now && running })
+      await get().send(msg.text, msg.attachments, { sessionId, interject: now && running, office: msg.office })
       get().removeQueued(sessionId, id)
     } catch {
       mark(false) // the toast says why; it stays queued
@@ -241,9 +298,9 @@ export const useApp = create<State>((set, get) => ({
   async send(text, attachments, target) {
     const s = get()
     const id = target ? target.sessionId : s.activeId
-    const key = id ?? '__new'
-    const prefs = s.prefsFor(key)
-    const cwd = id ? s.sessions.find((x) => x.id === id)?.cwd || s.draftCwd : s.draftCwd
+    const page = id ? null : s.projectPage
+    const prefs = s.prefsFor(id ?? (page ? newInProject(page) : NEW_SESSION))
+    const cwd = id ? s.sessions.find((x) => x.id === id)?.cwd || s.draftCwd : page ? projectFolder(s, page) : s.draftCwd
     stopSpeaking()
     try {
       const sessionId = await api.send({
@@ -256,12 +313,17 @@ export const useApp = create<State>((set, get) => ({
         permissionMode: prefs.permissionMode,
         accountId: prefs.accountId,
         fast: prefs.fast && supportsFast(s.models, prefs.model),
-        interject: !!target?.interject
+        projectId: id ? undefined : page ?? s.draftProject,
+        interject: !!target?.interject,
+        // What's asked in the office goes to its team.
+        office: target?.office ?? s.view === 'office'
       })
       const title = (text.split('\n')[0] || attachments[0]?.name || 'New session').slice(0, 90)
       if (!id) {
         set((st) => ({
           activeId: sessionId,
+          projectPage: null,
+          draftProject: undefined,
           transcripts: { ...st.transcripts, [sessionId]: st.transcripts[sessionId] ?? [] },
           prefs: { ...st.prefs, [sessionId]: prefs },
           sessions: st.sessions.some((x) => x.id === sessionId)
@@ -284,8 +346,8 @@ export const useApp = create<State>((set, get) => ({
   toggleLog() {
     set((s) => ({ logOpen: !s.logOpen }))
   },
-  toggleRoom() {
-    set((s) => ({ roomOpen: !s.roomOpen }))
+  setView(view) {
+    set({ view })
   },
   showToast(text, level = 'error') {
     set({ toast: { text, level } })
@@ -294,6 +356,11 @@ export const useApp = create<State>((set, get) => ({
     }, 6000)
   }
 }))
+
+/** Where a project's new sessions start: the folder picked on its page, else its first one. */
+export function projectFolder(s: State, id: string): string {
+  return s.projectFolders[id] ?? s.projects.find((p) => p.id === id)?.folders[0] ?? s.draftCwd
+}
 
 /** Index agents by tool call, reusing objects that didn't change (and the whole index if none did). */
 function mergeRuns(prev: Record<string, AgentRun> | undefined, agents: AgentRun[]): Record<string, AgentRun> {
@@ -323,6 +390,16 @@ function handleEvent(ev: MainEvent): void {
       const known = new Set(ev.sessions.map((s) => s.id))
       const pending = cur.filter((s) => !s.file && !known.has(s.id))
       set({ sessions: [...pending, ...ev.sessions] })
+      break
+    }
+    case 'projects': {
+      const exists = (id: string | null | undefined) => ev.projects.some((p) => p.id === id)
+      set((s) => ({
+        projects: ev.projects,
+        sessionProjects: ev.assigned,
+        projectPage: exists(s.projectPage) ? s.projectPage : null,
+        draftProject: s.draftProject === '' || exists(s.draftProject) ? s.draftProject : undefined
+      }))
       break
     }
     case 'item':
@@ -387,6 +464,18 @@ function handleEvent(ev: MainEvent): void {
       break
     case 'update':
       set({ update: ev.state })
+      break
+    case 'extensions':
+      set({ extensions: ev.state })
+      break
+    case 'office':
+      set({ office: ev.state })
+      break
+    case 'officeLive':
+      set({ officeLive: ev.live })
+      break
+    case 'notice':
+      useApp.getState().showToast(ev.text, 'info')
       break
     case 'focusSession':
       set({ settingsOpen: false })

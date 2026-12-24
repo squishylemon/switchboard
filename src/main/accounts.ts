@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
-  copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, statSync, symlinkSync, unlinkSync
+  copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync
 } from 'node:fs'
 import { join } from 'node:path'
 import type { Account, AccountUsage, AccountView, ModelOption, UsageNotice, UsageReset } from '../shared/types'
@@ -19,7 +19,7 @@ const isWin = process.platform === 'win32'
  * resume any session.
  */
 const SHARED_DIRS = ['projects', 'file-history', 'todos', 'plans', 'skills', 'agents', 'commands', 'plugins', 'output-styles']
-const CREATE_IF_MISSING = new Set(['projects', 'file-history'])
+const CREATE_IF_MISSING = new Set(['projects', 'file-history', 'plugins'])
 /** Files copied into each account folder when the shared copy is newer. */
 const SHARED_FILES = ['settings.json', 'CLAUDE.md']
 
@@ -58,6 +58,11 @@ export function linkShared(dir: string, sharedDir: string): string[] {
           removeLink(link)
           symlinkSync(target, link, isWin ? 'junction' : 'dir')
         }
+      } else if (name === 'plugins' && !holdsPlugins(link)) {
+        // Claude Code makes this folder when it starts without one. Nothing is installed in it, so
+        // the shared one takes its place; it stays beside it rather than being deleted.
+        renameSync(link, `${link}.unused-${Date.now()}`)
+        symlinkSync(target, link, isWin ? 'junction' : 'dir')
       } else {
         warnings.push(`${link} is a real folder, not a link to ${target}; it is not shared.`)
       }
@@ -76,6 +81,16 @@ export function linkShared(dir: string, sharedDir: string): string[] {
     }
   }
   return warnings
+}
+
+/** Whether a plugins folder has anything in it that was installed or synced. */
+function holdsPlugins(dir: string): boolean {
+  if (['cache', 'synced', 'marketplaces', 'repos'].some((n) => existsSync(join(dir, n)))) return true
+  try {
+    return Object.keys(JSON.parse(readFileSync(join(dir, 'installed_plugins.json'), 'utf8')).plugins ?? {}).length > 0
+  } catch {
+    return false
+  }
 }
 
 function removeLink(p: string): void {

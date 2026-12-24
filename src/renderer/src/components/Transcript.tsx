@@ -1,8 +1,10 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Brain, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, LoaderCircle, Pencil, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
+import { Brain, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, ListChecks, LoaderCircle, MessageCircleQuestion, Pencil, Plug, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
+import { toolLabel } from '../../../shared/connectors'
 import type { Block, SessionRuntime, TokenUsage, TranscriptItem } from '../../../shared/types'
 import { useApp } from '../state'
-import { AGENT_TOOLS, buildTurns, fmtDuration, summarizeTurn, type ToolResult, type ToolUse, type Turn, type TurnList } from '../turns'
+import { AGENT_TOOLS } from '../../../shared/tools'
+import { buildTurns, fmtDuration, summarizeTurn, type ToolResult, type ToolUse, type Turn, type TurnList } from '../turns'
 import { accountColor, fmtTokens, toolSummary, usageTitle, usageTotal } from '../util'
 import { AgentCard } from './AgentCard'
 import { AnimatedNumber } from './AnimatedNumber'
@@ -15,6 +17,9 @@ function toolIcon(name: string) {
   if (name === 'Edit' || name === 'Write' || name === 'MultiEdit' || name === 'NotebookEdit') return <Pencil size={14} />
   if (name === 'Grep' || name === 'Glob') return <Search size={14} />
   if (name === 'WebFetch' || name === 'WebSearch') return <Globe size={14} />
+  if (name === 'AskUserQuestion') return <MessageCircleQuestion size={14} />
+  if (name === 'ExitPlanMode') return <ListChecks size={14} />
+  if (name.startsWith('mcp__')) return <Plug size={14} />
   return <Wrench size={14} />
 }
 
@@ -56,7 +61,7 @@ const ToolCard = memo(function ToolCard({ block, result, live }: { block: ToolUs
       <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         <span className="tool-icon">{toolIcon(block.name)}</span>
-        <span className="tool-name">{block.name}</span>
+        <span className="tool-name">{toolLabel(block.name)}</span>
         <span className="tool-summary">{summary}</span>
         <span className="tool-state">
           {state === 'running' && <LoaderCircle size={13} className="spin" />}
@@ -345,7 +350,7 @@ export function Transcript({ items, runtime }: { items: TranscriptItem[]; runtim
         {runtime?.partial ? <Streaming text={runtime.partial} /> : null}
         {runtime?.pending.length ? (
           <div className="notice waiting-note">
-            <ShieldQuestion size={14} /> Waiting for your approval below
+            <ShieldQuestion size={14} /> Waiting for your {runtime.pending[0].toolName === 'AskUserQuestion' || runtime.pending[0].elicit ? 'answer' : 'approval'} below
           </div>
         ) : null}
       </div>

@@ -1,9 +1,10 @@
 import type { MediaRef } from '../../../shared/types'
 import { FLOOR_Y, H, W, C, drawCat, drawFrame, drawMan, LOOKS, makeBackground, makeBed, makeProps, paint, type Dir, type Pose } from './art'
 import { drawText, fit, fontText, textWidth, wrap } from './font'
+import { amountText, coin, coinsOutside, drawCounter, drawPile, drawSack, drawSafe, glints, sackSize, type Door } from './safe'
 
 export type Station = 'desk' | 'shelf' | 'telescope' | 'bench' | 'board' | 'camera' | 'phone' | 'chest'
-type Spot = Station | 'fire' | 'bed' | 'middle' | 'rug' | 'door' | 'wait1' | 'wait2' | 'wait3' | 'wait4' | 'wait5' | 'wait6' | 'wait7'
+type Spot = Station | 'safe' | 'bed' | 'middle' | 'rug' | 'door' | 'wait1' | 'wait2' | 'wait3' | 'wait4' | 'wait5' | 'wait6' | 'wait7'
 
 /** Where he stands for each thing, and which way he faces. */
 const SPOTS: Record<Spot, { x: number; y: number; dir: Dir }> = {
@@ -15,7 +16,7 @@ const SPOTS: Record<Spot, { x: number; y: number; dir: Dir }> = {
   camera: { x: 216, y: 156, dir: 'left' },
   phone: { x: 306, y: 184, dir: 'right' },
   chest: { x: 48, y: 186, dir: 'left' },
-  fire: { x: 262, y: 102, dir: 'down' },
+  safe: { x: 262, y: 110, dir: 'up' },
   rug: { x: 262, y: 122, dir: 'down' },
   middle: { x: 178, y: 158, dir: 'down' },
   bed: { x: 298, y: 112, dir: 'right' },
@@ -38,6 +39,7 @@ const BESIDE: Partial<Record<Spot, [number, number][]>> = {
   board: [[-15, 6], [15, 8], [0, 16]],
   camera: [[2, 19], [4, -19], [24, 0]],
   phone: [[-22, 0], [-6, -18], [-28, -16]],
+  safe: [[-24, 3], [24, 3], [0, 18]],
   chest: [[24, 4], [6, -16], [30, -14]],
   middle: [[-24, 4], [24, 4], [0, 20]]
 }
@@ -94,6 +96,8 @@ interface Person {
   leaving: boolean
   /** Seconds of celebrating left before heading out. */
   cheerT: number
+  /** Tokens on the way to the safe. */
+  carry: number
 }
 
 /** Helpers drawn at once. Any more are counted at the door. */
@@ -118,7 +122,12 @@ interface Bit {
   c: string
   size: number
   text?: string
+  /** A coin on its way into the safe. */
+  coin?: boolean
 }
+
+/** The safe's top-left corner, and the floor in front of it where the overflow lies. */
+const SAFE = { x: 240, y: 35, cx: 262, floor: 97 }
 
 const CARD_X = 72
 const CARD_W = 94
@@ -153,6 +162,11 @@ export class RoomSim {
   private notes = 0
   private tokens = 0
   private shownTokens = 0
+  /** All tokens ever put in the safe, and how many of them its counter shows. */
+  private vault = 0
+  private shownVault = 0
+  /** How far the safe's door is open, 0 to 1. */
+  private door = 0
   private energy: number | null = null
   private cat = { x: 226, y: 134, tx: 226, ty: 134, t: 6, flip: false, sleep: true }
 
@@ -168,7 +182,7 @@ export class RoomSim {
 
   private person(id: string, look: number, at: Spot): Person {
     const { x, y, dir } = SPOTS[at]
-    return { id, look, x, y, dir, path: [], goal: at, place: 0, here: true, stepT: 0, workT: 0, queue: [], asking: false, intro: null, leaving: false, cheerT: 0 }
+    return { id, look, x, y, dir, path: [], goal: at, place: 0, here: true, stepT: 0, workT: 0, queue: [], asking: false, intro: null, leaving: false, cheerT: 0, carry: 0 }
   }
 
   /** Fit the room into the given size (CSS pixels). It's drawn at a whole-number scale so pixels stay even. */
@@ -189,7 +203,7 @@ export class RoomSim {
     const loop = (now: number) => {
       if (this.closed) return
       this.raf = requestAnimationFrame(loop) // paused by the browser while the window is hidden
-      // 30 frames a second while something moves; the fire and the cat get by on 12.
+      // 30 frames a second while something moves; the cat and the clouds get by on 12.
       const fps = this.still ? 4 : this.active() ? 30 : 12
       if (now - this.last < 1000 / fps - 3) return
       const dt = Math.min(0.1, (now - this.last) / 1000 || 0)
@@ -206,7 +220,7 @@ export class RoomSim {
   }
 
   private active(): boolean {
-    return this.mood.busy || this.people.length > 1 || !this.me.here || this.me.queue.length > 0 || this.bits.length > 0 || this.me.cheerT > 0 || !!this.message || this.shownTokens < this.tokens || this.cards.some((c, i) => Math.abs(c.y - this.slot(i)) > 0.5)
+    return this.mood.busy || this.people.length > 1 || !this.me.here || this.me.queue.length > 0 || this.bits.length > 0 || this.me.cheerT > 0 || !!this.message || this.shownTokens < this.tokens || this.me.carry > 0 || this.door > 0.01 || this.shownVault < this.vault || this.cards.some((c, i) => Math.abs(c.y - this.slot(i)) > 0.5)
   }
 
   /* ---------- What happens in the session ---------- */
@@ -223,12 +237,13 @@ export class RoomSim {
     return true
   }
 
-  /** The agent is done: finish what's in hand, then out of the door. */
-  helperEnd(id: string, ok: boolean): void {
+  /** The agent is done: finish what's in hand, put its tokens in the safe, then out of the door. */
+  helperEnd(id: string, ok: boolean, tokens = 0): void {
     const p = this.people.find((h) => h.id === id && h !== this.me)
     if (!p || p.leaving) return
     p.leaving = true
     p.asking = false
+    p.carry = tokens
     p.cheerT = ok ? 1.2 : 0
     for (const t of p.queue) t.done = true
   }
@@ -304,9 +319,17 @@ export class RoomSim {
     this.message = null
   }
 
+  /** Tokens this session used. New ones are carried to the safe. */
   setTokens(n: number, jump: boolean): void {
+    if (!jump && n > this.tokens) this.me.carry += n - this.tokens
     this.tokens = n
     if (jump || n < this.shownTokens) this.shownTokens = n
+  }
+
+  /** Every token recorded so far. What nobody here is carrying, other sessions brought. */
+  setVault(n: number, jump: boolean): void {
+    this.vault = Math.max(jump ? 0 : this.vault, n - (jump ? 0 : this.people.reduce((sum, p) => sum + p.carry, 0)))
+    if (jump) this.shownVault = this.vault
   }
 
   /** Percent of the 5-hour plan limit left, or null when unknown. */
@@ -443,6 +466,11 @@ export class RoomSim {
     }
     if (this.bits.length) this.bits = this.bits.filter((b) => b.life > 0).slice(-120)
 
+    // Someone is putting tokens in: the door swings open, then shut again.
+    const open = this.people.some((p) => p.here && p.goal === 'safe' && p.carry > 0)
+    this.door = clamp(this.door + (open ? dt : -dt) * 5, 0, 1)
+    if (this.shownVault < this.vault) this.shownVault = Math.min(this.vault, this.shownVault + Math.max(1, (this.vault - this.shownVault) * (1 - Math.exp(-dt * 5))))
+
     this.updateCat(dt)
   }
 
@@ -452,19 +480,22 @@ export class RoomSim {
     if (p !== this.me) {
       if (p.asking && !task) return p.goal === 'door' ? (`wait${p.look}` as Spot) : p.goal
       if (task) return task.station
+      if (p.leaving && p.carry > 0) return 'safe'
       return p.leaving && p.cheerT <= 0 ? 'door' : p.leaving ? p.goal : (`wait${p.look}` as Spot)
     }
     const m = this.mood
     if (m.waiting) return 'middle'
     if (task) return task.station
-    if (m.busy) return m.talking ? 'middle' : 'fire'
-    if (p.cheerT > 0 || m.error) return 'middle'
+    if (m.busy) return m.talking ? 'middle' : 'safe'
+    if (m.error) return 'middle'
+    if (p.carry > 0) return 'safe'
+    if (p.cheerT > 0) return 'middle'
     return this.idleT > 40 ? 'bed' : 'rug'
   }
 
   private step(p: Person, dt: number): void {
     const task = p.queue[0]
-    if (!task) p.cheerT = Math.max(0, p.cheerT - dt)
+    if (!task && !p.carry) p.cheerT = Math.max(0, p.cheerT - dt)
     if (p.intro && (p.intro.t += dt) > 3) p.intro = null
     if (p === this.me && !task && !this.mood.busy && p.cheerT <= 0) this.idleT += dt
     this.go(p, this.next(p))
@@ -501,6 +532,7 @@ export class RoomSim {
     p.here = true
     const before = p.workT
     p.workT += dt
+    if (p.goal === 'safe') this.deposit(p, before)
     // Work, then hand over the result
     if (!task || p.goal !== task.station) return
     if (task.station === 'bench' && Math.floor(p.workT / 0.55) !== Math.floor(before / 0.55)) this.burst(p.x - 18, p.y - 24, 7, ['#ffd75e', '#ff9a3d', '#ffffff'], 55)
@@ -511,6 +543,34 @@ export class RoomSim {
       this.deliver(task, p)
       p.workT = 0
     }
+  }
+
+  /** Tokens hop from their hands into the safe, then the counter goes up. */
+  private deposit(p: Person, before: number): void {
+    if (!p.carry) {
+      p.dir = 'down'
+      return
+    }
+    p.dir = 'up'
+    const need = this.still ? 0 : clamp(0.5 + Math.log10(p.carry + 1) / 7, 0.6, 1.7)
+    if (p.workT < need) {
+      if (p.workT > 0.2 && Math.floor(p.workT / 0.06) !== Math.floor(before / 0.06)) {
+        const over = coinsOutside(this.vault) > 0
+        const x = p.x + (Math.random() - 0.5) * 12
+        const tx = SAFE.cx + (Math.random() - 0.5) * 18
+        // Up in an arc: into the safe, or onto the heap in front of it
+        const drop = over ? 14 : 34
+        const life = 0.42
+        const g = 420
+        this.bits.push({ x, y: p.y - 14, vx: (tx - x) / life, vy: (-drop - 0.5 * g * life * life) / life, g, life, max: life, c: '', size: 1, coin: true })
+      }
+      return
+    }
+    this.vault += p.carry
+    this.bits.push({ x: SAFE.cx, y: 40, vx: 0, vy: -12, g: 0, life: 1.6, max: 1.6, c: '#ffe58a', size: 1, text: `+${amountText(p.carry)}` })
+    this.burst(SAFE.cx, 62, 8, ['#fff0a8', '#f6c945'], 34)
+    p.carry = 0
+    p.workT = 0
   }
 
   private updateCat(dt: number): void {
@@ -544,6 +604,7 @@ export class RoomSim {
     const main = p === this.me
     if (main ? this.mood.waiting : p.asking) return calm
     const task = p.queue[0]
+    if (p.goal === 'safe' && p.carry > 0) return Math.floor(t * 9) % 2 ? 'type0' : 'type1'
     if (task) {
       switch (task.station) {
         case 'desk': return Math.floor(t * 11) % 2 ? 'type0' : 'type1'
@@ -600,12 +661,13 @@ export class RoomSim {
         g.drawImage(this.bed.blanket.img, this.bed.blanket.x, this.bed.blanket.y + (asleep && Math.sin(t * 1.6) > 0 ? 0 : 1) - 1)
       }
     })
-    actors.push({ base: 81.5, draw: () => this.drawFire(r) })
+    actors.push({ base: 81, draw: () => this.drawSafe() })
+    if (coinsOutside(this.shownVault)) actors.push({ base: SAFE.floor, draw: () => drawPile(g, SAFE.cx, SAFE.floor, this.shownVault) })
     actors.push({ base: 83.05, draw: () => this.drawScreen(r) })
     for (const p of this.people) {
       if (p === this.me && asleep) continue
       const hop = p.cheerT > 0 && p.here && !p.queue.length && Math.floor((t + p.look * 0.37) * 4) % 2 ? 3 : 0
-      actors.push({ base: p.y, draw: () => drawMan(g, p.x, p.y - hop, p.dir, this.pose(p), p.look) })
+      actors.push({ base: p.y, draw: () => this.drawPerson(p, hop) })
     }
     const c = this.cat
     const catWalks = Math.hypot(c.tx - c.x, c.ty - c.y) > 1 && !this.still
@@ -614,7 +676,8 @@ export class RoomSim {
     for (const a of actors) a.draw()
 
     for (const b of this.bits) {
-      if (b.text) {
+      if (b.coin) coin(g, b.x, b.y)
+      else if (b.text) {
         g.globalAlpha = clamp(b.life * 2, 0, 1)
         const x = b.x - textWidth(b.text) / 2
         for (const [ox, oy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(g, b.text, x + ox, b.y + oy, C.line)
@@ -750,20 +813,28 @@ export class RoomSim {
     g.globalAlpha = 1
   }
 
-  private drawFire(r: (x: number, y: number, w: number, h: number, c: string) => void): void {
-    const t = this.still ? 0 : Math.floor(this.t * 9)
-    r(252, 74, 22, 3, '#5a3423')
-    r(255, 72, 16, 3, '#7a4a2c')
-    r(254, 75, 3, 1, '#ff9a3d')
-    r(268, 75, 3, 1, '#ff9a3d')
-    const tongues = [[254, 8], [258, 14], [263, 17], [267, 12], [270, 7]]
-    tongues.forEach(([x, h], i) => {
-      const k = h + ((t * 7 + i * 5) % 5) - 2
-      r(x, 73 - k, 3, k, '#e5602b')
-      r(x - 1, 73 - k * 0.6, 5, Math.ceil(k * 0.6), '#e5602b')
-      r(x, 73 - k * 0.65, 3, Math.ceil(k * 0.65), '#ffa53a')
-      r(x + 1, 73 - k * 0.4, 1, Math.ceil(k * 0.4), '#fff0a0')
-    })
+  /** Someone, with a sack over the shoulder when there are tokens to bring to the safe. */
+  private drawPerson(p: Person, hop: number): void {
+    const g = this.ctx
+    const sack = () => {
+      if (!p.carry) return
+      const side = p.dir === 'left' ? 8 : p.dir === 'right' ? -8 : 9
+      drawSack(g, p.x + side, p.y - 7 - hop + (p.here ? 0 : Math.floor(p.stepT * 9) % 2), sackSize(p.carry))
+    }
+    if (p.dir !== 'up') sack()
+    drawMan(g, p.x, p.y - hop, p.dir, this.pose(p), p.look)
+    if (p.dir === 'up') sack()
+  }
+
+  private drawSafe(): void {
+    const g = this.ctx
+    const door: Door = this.door > 0.7 ? 2 : this.door > 0.15 ? 1 : 0
+    drawSafe(g, SAFE.x, SAFE.y, this.shownVault, door)
+    if (!this.still && this.shownVault > 0) {
+      const over = coinsOutside(this.shownVault)
+      glints(g, SAFE.x + 11, SAFE.y + 10, 24, 14, this.t, 2)
+      if (over) glints(g, SAFE.cx - 14, SAFE.floor - 10, 28, 9, this.t + 0.4, 3)
+    }
   }
 
   private drawScreen(r: (x: number, y: number, w: number, h: number, c: string) => void): void {
@@ -784,7 +855,7 @@ export class RoomSim {
     if (Math.floor(this.t * 6) % 2) r(133, 54, 2, 1, '#fff2a8')
   }
 
-  /** Night falls over the room except around the lamp, the fire, the window and the screen. */
+  /** Night falls over the room except around the lamps, the window and the screen. */
   private drawLight(): void {
     const g = this.ctx
     const key = Math.round(this.dark * 20)
@@ -794,7 +865,7 @@ export class RoomSim {
         px(0, 0, W, H, `rgba(22,16,62,${0.1 + 0.42 * this.dark})`)
         if (!this.dark) n.clearRect(0, 0, W, H)
         n.globalCompositeOperation = 'destination-out'
-        for (const [x, y, rad, a] of [[262, 78, 105, 0.95], [297, 62, 52, 0.8], [90, 52, 46, 0.6], [174, 32, 34, 0.35], [119, 152, 80, 0.55]]) {
+        for (const [x, y, rad, a] of [[250, 30, 74, 0.8], [262, 90, 60, 0.45], [297, 62, 52, 0.8], [90, 52, 46, 0.6], [174, 32, 34, 0.35], [119, 152, 80, 0.55]]) {
           const gr = n.createRadialGradient(x, y, 2, x, y, rad)
           gr.addColorStop(0, `rgba(0,0,0,${a})`)
           gr.addColorStop(1, 'rgba(0,0,0,0)')
@@ -814,13 +885,12 @@ export class RoomSim {
       g.lineTo(176, FLOOR_Y + 78)
       g.fill()
     }
-    // Firelight
-    const flicker = this.still ? 0 : Math.sin(this.t * 9) * 0.02 + Math.sin(this.t * 23) * 0.015
-    const gr = g.createRadialGradient(262, 76, 4, 262, 84, 74)
-    gr.addColorStop(0, `rgba(255,160,60,${0.24 + this.dark * 0.14 + flicker})`)
-    gr.addColorStop(1, 'rgba(255,140,40,0)')
+    // The lamp on the safe, and the gold it shines on
+    const gr = g.createRadialGradient(250, 32, 2, 250, 44, 52)
+    gr.addColorStop(0, `rgba(255,220,130,${0.12 + this.dark * 0.24})`)
+    gr.addColorStop(1, 'rgba(255,200,90,0)')
     g.fillStyle = gr
-    g.fillRect(188, 10, 148, 148)
+    g.fillRect(198, 8, 104, 90)
   }
 
   /** What's he doing? A label or a thought over his head. */
@@ -886,6 +956,7 @@ export class RoomSim {
 
   private drawHud(r: (x: number, y: number, w: number, h: number, c: string) => void): void {
     const g = this.ctx
+    drawCounter(g, SAFE.cx, 7, this.shownVault, this.t)
     const x = 291
     drawFrame(g, x, 8, 55, 31)
     const now = new Date()
@@ -899,7 +970,7 @@ export class RoomSim {
     r(x + 6, 27, 5, 5, '#f3d27a')
     r(x + 8, 28, 1, 3, '#a87820')
     const n = Math.round(this.shownTokens)
-    const gold = n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : String(n)
+    const gold = amountText(n)
     drawText(g, gold, x + 49 - textWidth(gold), 26, C.ink)
     // Energy: what's left of the 5-hour limit
     if (this.energy !== null) {

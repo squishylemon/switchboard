@@ -1,5 +1,5 @@
 # Adds one system's installers to a release that's already out, and fills in its
-# row in the release notes. Called by release.yml.
+# rows in the release notes. Called by release.yml, once for each edition.
 
 name: Add to release
 
@@ -7,8 +7,9 @@ on:
   workflow_call:
     inputs:
       name: { type: string, required: true }
+      # full or lite
+      edition: { type: string, required: true }
       version: { type: string, required: true }
-      tag: { type: string, required: true }
 
 permissions:
   contents: write
@@ -19,18 +20,25 @@ jobs:
     runs-on: ubuntu-latest
     # Linux and macOS take turns, so neither overwrites the other's row.
     concurrency:
-      group: add-to-release-${{ inputs.tag }}
+      group: add-to-release-${{ inputs.edition }}-${{ inputs.version }}
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@v8
         with:
-          name: switchboard-${{ inputs.version }}-${{ inputs.name }}
+          name: switchboard-${{ inputs.edition }}-${{ inputs.version }}-${{ inputs.name }}
           path: dist
 
       - name: Upload the installers and update the notes
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          EDITION: ${{ inputs.edition }}
           VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.edition == 'lite' && 'lite-v' || 'v' }}${{ inputs.version }}
           NAME: ${{ inputs.name }}
         run: |
           ls -l dist
@@ -39,12 +47,6 @@ jobs:
           find dist -type f ! -name 'latest*.yml' -print0 | xargs -0 gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload "$TAG" dist/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
 
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md
-          row() { sed -i "s#^| $1 | .*#| $1 | $2 |#" notes.md; }
-          if [ "$NAME" = macOS ]; then
-            row 'macOS, Apple silicon' "\`Switchboard-$VERSION-macos-arm64.dmg\`"
-            row 'macOS, Intel' "\`Switchboard-$VERSION-macos-x64.dmg\`"
-          else
-            row 'Linux (64-bit)' "\`Switchboard-$VERSION-linux-x86_64.AppImage\` or \`Switchboard-$VERSION-linux-amd64.deb\`"
-          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > old.md
+          node scripts/release-notes.mjs add "$EDITION" "$VERSION" "$NAME" < old.md > notes.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

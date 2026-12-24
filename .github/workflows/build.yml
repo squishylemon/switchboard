@@ -1,4 +1,4 @@
-# Builds the installers for one system. Called by release.yml.
+# Builds the installers of both editions for one system. Called by release.yml.
 
 name: Build installers
 
@@ -48,15 +48,15 @@ jobs:
       - name: Type-check
         run: npm run typecheck
 
-      - name: Build
+      - name: Build Switchboard
         run: npm run build
 
-      - name: Package
+      - name: Package Switchboard
         run: npx electron-builder ${{ inputs.platform }} --publish never
 
       - uses: actions/upload-artifact@v7
         with:
-          name: switchboard-${{ inputs.version }}-${{ inputs.name }}
+          name: switchboard-full-${{ inputs.version }}-${{ inputs.name }}
           path: |
             dist/*.exe
             dist/*.dmg
@@ -64,5 +64,24 @@ jobs:
             dist/*.deb
             dist/*.blockmap
             dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build Switchboard Lite
+        run: npm run build:lite
+
+      - name: Package Switchboard Lite
+        run: npx electron-builder ${{ inputs.platform }} --publish never --config electron-builder.lite.cjs
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: switchboard-lite-${{ inputs.version }}-${{ inputs.name }}
+          path: |
+            dist/lite/*.exe
+            dist/lite/*.dmg
+            dist/lite/*.AppImage
+            dist/lite/*.deb
+            dist/lite/*.blockmap
+            dist/lite/latest*.yml
           if-no-files-found: error
           retention-days: 30

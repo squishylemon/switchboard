@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleX, LoaderCircle, Square } from 'lucide-react'
+import { toolLabel } from '../../../shared/connectors'
 import type { TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
@@ -19,7 +20,7 @@ export function latestActivity(items: TranscriptItem[]): string {
     if (b?.kind === 'tool_use') {
       const what = toolSummary(b.name, b.input)
       const file = (b.input as any)?.file_path ?? (b.input as any)?.notebook_path
-      return `${b.name} ${file ? basename(what) : what}`.trim()
+      return `${toolLabel(b.name)} ${file ? basename(what) : what}`.trim()
     }
     if (b?.kind === 'text') return b.text.split('\n')[0]
     if (b?.kind === 'thinking') return 'Thinking'

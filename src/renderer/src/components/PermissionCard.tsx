@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ExternalLink, MessageCircleQuestion, ShieldQuestion, SlidersHorizontal, X } from 'lucide-react'
-import type { PermissionDecision, PermissionRequest } from '../../../shared/types'
+import { connectorLabel } from '../../../shared/connectors'
+import type { Elicitation, PermissionDecision, PermissionRequest } from '../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
 import { basename, toolSummary } from '../util'
@@ -11,10 +12,9 @@ function respond(req: PermissionRequest, decision: PermissionDecision) {
   api.permission(req.sessionId, req.requestId, decision).catch((e) => useApp.getState().showToast(e.message))
 }
 
-const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion'
+const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion' || !!r.elicit
 const isPlan = (r: PermissionRequest) => r.toolName === 'ExitPlanMode'
 
-/** "Allow Claude to …?" in plain words for the common tools. */
 /** Which agent is asking, when it isn't Claude itself. */
 function AskedBy({ req }: { req: PermissionRequest }) {
   const agent = useApp((s) => s.runtimes[req.sessionId]?.agents.find((a) => a.taskId === req.agent))
@@ -22,7 +22,9 @@ function AskedBy({ req }: { req: PermissionRequest }) {
   return <div className="perm-desc">Asked by an agent{agent ? `: ${agent.description}` : ''}</div>
 }
 
+/** "Allow Claude to …?" in plain words for the common tools. */
 export function headline(r: PermissionRequest): string {
+  if (r.elicit) return `${connectorLabel(r.elicit.server)} ${r.elicit.mode === 'url' ? 'wants you to open a page' : 'has a question for you'}`
   if (isQuestion(r)) return 'Claude has a question for you'
   if (isPlan(r)) return 'Claude is ready to start on this plan'
   const i = r.input as Record<string, any>
@@ -55,7 +57,7 @@ export function headline(r: PermissionRequest): string {
       return 'Allow Claude to search the web?'
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(r.toolName)
-  if (mcp) return `Allow Claude to use ${mcp[2]} from ${r.mcpServer ?? mcp[1]}?`
+  if (mcp) return `Allow Claude to use “${mcp[2].replace(/_+/g, ' ')}” from ${connectorLabel(r.mcpServer ?? mcp[1])}?`
   return `Allow Claude to use ${r.displayName ?? r.toolName}?`
 }
 
@@ -114,6 +116,149 @@ function AskQuestions({ req }: { req: PermissionRequest }) {
         </button>
         <button className="btn" onClick={() => respond(req, { behavior: 'deny', message: 'The user declined to answer.' })}>
           Skip
+        </button>
+      </div>
+    </>
+  )
+}
+
+/** The choices of a form field, whichever way the schema spells them. */
+function choices(p: any): { value: string; label: string }[] | null {
+  const list = p?.oneOf ?? p?.anyOf
+  if (Array.isArray(list)) return list.map((o: any) => ({ value: String(o.const), label: String(o.title ?? o.const) }))
+  if (Array.isArray(p?.enum)) return p.enum.map((v: any, i: number) => ({ value: String(v), label: String(p.enumNames?.[i] ?? v) }))
+  return null
+}
+
+const INPUT_TYPE: Record<string, string> = { email: 'email', uri: 'url', date: 'date', 'date-time': 'datetime-local' }
+
+/** A connector asks for something: fill in its form. */
+function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation }) {
+  const props = ask.schema?.properties ?? {}
+  const names = [...new Set([...ask.order.filter((n) => n in props), ...Object.keys(props)])]
+  const required = new Set(ask.schema?.required ?? [])
+  const [values, setValues] = useState<Record<string, any>>(() => Object.fromEntries(names.map((n) => [n, props[n].default ?? (props[n].type === 'boolean' ? false : props[n].type === 'array' ? [] : '')])))
+  const [problem, setProblem] = useState('')
+  const set = (n: string, v: unknown) => {
+    setValues((all) => ({ ...all, [n]: v }))
+    setProblem('')
+  }
+  const send = () => {
+    const out: Record<string, unknown> = {}
+    for (const n of names) {
+      const p = props[n]
+      const label = p.title ?? n
+      const v = values[n]
+      if (v === '' || (Array.isArray(v) && !v.length)) {
+        if (required.has(n)) return setProblem(`${label} is needed.`)
+        continue
+      }
+      if (p.type === 'number' || p.type === 'integer') {
+        const x = Number(v)
+        if (!Number.isFinite(x) || (p.type === 'integer' && !Number.isInteger(x))) return setProblem(`${label} has to be a ${p.type === 'integer' ? 'whole ' : ''}number.`)
+        if ((p.minimum != null && x < p.minimum) || (p.maximum != null && x > p.maximum)) {
+          return setProblem(`${label} has to be ${p.minimum == null ? `at most ${p.maximum}` : p.maximum == null ? `at least ${p.minimum}` : `from ${p.minimum} to ${p.maximum}`}.`)
+        }
+        out[n] = x
+      } else out[n] = p.format === 'date-time' && typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : v
+    }
+    respond(req, { behavior: 'allow', updatedInput: out })
+  }
+  return (
+    <form
+      className="ask-form"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault()
+        send()
+      }}
+    >
+      <div className="perm-desc">{ask.message}</div>
+      {names.map((n) => {
+        const p = props[n]
+        const id = `ask-${req.requestId}-${n}`
+        const many = p.type === 'array' ? choices(p.items) : null
+        const one = choices(p)
+        const label = `${p.title ?? n}${required.has(n) || p.type === 'boolean' ? '' : ' (optional)'}`
+        if (p.type === 'boolean') {
+          return (
+            <label key={n} className="check">
+              <input type="checkbox" checked={!!values[n]} onChange={(e) => set(n, e.target.checked)} /> {label}
+              {p.description && <span className="hint">{p.description}</span>}
+            </label>
+          )
+        }
+        return (
+          <div key={n} className="field" role={many ? 'group' : undefined} aria-label={many ? label : undefined}>
+            {many ? <span className="field-label">{label}</span> : <label htmlFor={id}>{label}</label>}
+            {many ? (
+              many.map((o) => (
+                <label key={o.value} className="check">
+                  <input type="checkbox" checked={values[n].includes(o.value)} onChange={(e) => set(n, e.target.checked ? [...values[n], o.value] : values[n].filter((x: string) => x !== o.value))} /> {o.label}
+                </label>
+              ))
+            ) : one ? (
+              <select id={id} className="select" value={String(values[n])} onChange={(e) => set(n, e.target.value)}>
+                <option value="">Choose…</option>
+                {one.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id={id}
+                className="input"
+                type={p.type === 'number' || p.type === 'integer' ? 'number' : INPUT_TYPE[p.format] ?? 'text'}
+                step={p.type === 'number' ? 'any' : undefined}
+                min={p.minimum}
+                max={p.maximum}
+                maxLength={p.maxLength}
+                value={values[n]}
+                onChange={(e) => set(n, e.target.value)}
+              />
+            )}
+            {p.description && <span className="hint">{p.description}</span>}
+          </div>
+        )
+      })}
+      {problem && (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="perm-actions">
+        <button type="submit" className="btn primary">
+          Send
+        </button>
+        <button type="button" className="btn" onClick={() => respond(req, { behavior: 'deny' })}>
+          Decline
+        </button>
+        <span className="hint">Your answer goes to this connector, not to Claude.</span>
+      </div>
+    </form>
+  )
+}
+
+/** A connector wants a page opened, for example to pay or to confirm something. */
+function ConnectorPage({ req, ask }: { req: PermissionRequest; ask: Elicitation }) {
+  return (
+    <>
+      <div className="perm-desc">{ask.message}</div>
+      <div className="perm-path ask-url">{ask.url}</div>
+      <div className="perm-actions">
+        <button
+          className="btn primary"
+          onClick={() => {
+            window.open(ask.url!)
+            respond(req, { behavior: 'allow' })
+          }}
+        >
+          <ExternalLink size={14} /> Open {new URL(ask.url!).host}
+        </button>
+        <button className="btn" onClick={() => respond(req, { behavior: 'deny' })}>
+          Decline
         </button>
       </div>
     </>
@@ -237,7 +382,7 @@ export function PermissionDock({ pending }: { pending: PermissionRequest[] }) {
           {pending.length > 1 && <span className="pill plain muted">1 of {pending.length}</span>}
         </div>
         <AskedBy req={req} />
-        {kind === 'question' ? <AskQuestions req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
+        {req.elicit ? req.elicit.mode === 'url' ? <ConnectorPage req={req} ask={req.elicit} /> : <ConnectorForm req={req} ask={req.elicit} /> : kind === 'question' ? <AskQuestions req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
       </section>
     </div>
   )

@@ -2,13 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { RULE_RE, type AgentRun, type Attachment, type Block, type PermissionDecision, type PermissionRequest, type SendRequest, type SessionRuntime, type TranscriptItem } from '../shared/types'
+import { AGENT_TOOLS, fmtReset, toolSummary } from '../shared/tools'
 import { AccountManager, parseResetTime } from './accounts'
-import { ClaudeProcess, toolSummary, type SpawnSpec } from './cli'
+import { ClaudeProcess, type SpawnSpec } from './cli'
 import { emit } from './events'
 import { log } from './log'
 import { cliEnv } from './paths'
 import { autoAllowCategory } from './permissions'
+import { mcpConfigFile, projectKey } from './mcp'
 import { imageUrl } from './media'
+import { LEFT, type Studio } from './officeTeam'
+import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
 
@@ -99,7 +103,6 @@ export function buildUserContent(text: string, attachments: Attachment[]): { con
   return { content, display }
 }
 
-const AGENT_TOOLS = new Set(['Agent', 'Task'])
 const AUTH_ERRORS = new Set(['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error'])
 
 export class SessionRunner {
@@ -109,6 +112,8 @@ export class SessionRunner {
   /** Called when the app goes from no session working to some session working, and back. */
   onWorkingChange: ((working: boolean) => void) | null = null
   private wasWorking = false
+  /** The studio follows along, and gives office sessions their team. */
+  office: Studio | null = null
 
   constructor(private accounts: AccountManager, private claudePath: () => string | null, private cliVersion: () => string | null) {
     accounts.liveCount = (id) => [...this.live.values()].filter((l) => l.proc?.alive && l.runtime.accountId === id).length
@@ -147,6 +152,7 @@ export class SessionRunner {
   private emitRuntime(l: Live): void {
     l.runtime.backgroundTasks = l.proc?.alive ? l.tasks.size : 0
     emit({ type: 'runtime', runtime: { ...l.runtime, pending: [...l.runtime.pending], agents: l.runtime.agents.map((a) => ({ ...a })) } })
+    this.follow((o) => o.runtime(l.runtime))
     const working = this.anyWorking()
     if (working !== this.wasWorking) {
       this.wasWorking = working
@@ -192,6 +198,17 @@ export class SessionRunner {
 
   private emitItem(l: Live, item: TranscriptItem, agent?: string): void {
     emit({ type: 'item', sessionId: l.sessionId, item, ...(agent ? { agent } : {}) })
+    this.follow((o) => o.item(l.sessionId, item, agent))
+  }
+
+  /** Tell the studio. Whatever goes wrong there must not get in the way of a session. */
+  private follow(tell: (o: Studio) => void): void {
+    if (!this.office) return
+    try {
+      tell(this.office)
+    } catch (e) {
+      log({ kind: 'warn', summary: `Office: ${(e as Error).message}` })
+    }
   }
 
   /* ---------- Agents ---------- */
@@ -214,6 +231,7 @@ export class SessionRunner {
       startedAt: Date.now(),
       endedAt: null
     })
+    this.follow((o) => o.run(l.sessionId, l.runtime.agents[l.runtime.agents.length - 1], input))
     // Keep recent ones for their cards; never drop one that's working.
     while (l.runtime.agents.length > 60) {
       const i = l.runtime.agents.findIndex((a) => a.status !== 'running')
@@ -226,6 +244,7 @@ export class SessionRunner {
     if (!a || a.status !== 'running') return
     a.status = status
     a.endedAt = Date.now()
+    this.follow((o) => o.run(l.sessionId, a))
     // It can't be waiting for an answer any more.
     if (a.taskId) l.runtime.pending = l.runtime.pending.filter((p) => p.agent !== a.taskId)
     if (l.runtime.status === 'waiting' && !l.runtime.pending.length) l.runtime.status = 'running'
@@ -250,6 +269,7 @@ export class SessionRunner {
       a.status = 'running' // Claude sent it another message
       a.endedAt = null
     }
+    this.follow((o) => o.run(l.sessionId, a))
   }
 
   /** A message from inside an agent: file it under the agent instead of the conversation. */
@@ -260,7 +280,10 @@ export class SessionRunner {
     if (m.type === 'assistant') {
       const real = msg.model !== '<synthetic>'
       // Agents' tokens count towards the account's usage too.
-      if (msg.id && msg.usage && real) l.usage.set(msg.id, { model: msg.model ?? '', usage: msg.usage })
+      if (msg.id && msg.usage && real) {
+        l.usage.set(msg.id, { model: msg.model ?? '', usage: msg.usage })
+        this.follow((o) => o.usage(l.sessionId, msg.id, msg.usage, id))
+      }
       const blocks = normalizeContent(msg.content, 'assistant')
       for (const b of blocks) {
         if (b.kind !== 'tool_use') continue
@@ -320,7 +343,7 @@ export class SessionRunner {
     if (!accs.some((a) => a.loggedIn)) return 'No account is signed in. Sign in under Settings → Accounts.'
     if (!accs.some((a) => a.loggedIn && a.enabled)) return 'Every signed-in account is turned off. Turn one on in Settings → Accounts.'
     const soonest = accs.map((a) => a.limitedUntil ?? Infinity).reduce((a, b) => Math.min(a, b), Infinity)
-    return `Every account is at its usage limit${Number.isFinite(soonest) ? ` (first one resets ${new Date(soonest).toLocaleTimeString()})` : ''}.`
+    return `Every account is at its usage limit${Number.isFinite(soonest) ? ` (first one resets ${fmtReset(soonest)})` : ''}.`
   }
 
   async send(req: SendRequest): Promise<string> {
@@ -363,8 +386,10 @@ export class SessionRunner {
     }
     store.data.sessionAccounts[sessionId] = acc.id
     store.save()
+    if (isNew && req.projectId !== undefined) assignProject(sessionId, req.projectId)
 
     l.cwd = req.cwd
+    if (req.office) this.office?.assign(sessionId, true)
     const spec: SpawnSpec = {
       accountId: acc.id,
       cwd: l.cwd,
@@ -375,7 +400,10 @@ export class SessionRunner {
       permissionMode: req.permissionMode,
       allowRules: cleanRules(store.data.settings.allowRules),
       denyRules: cleanRules(store.data.settings.denyRules),
-      fast: !!req.fast
+      fast: !!req.fast,
+      instructionsFile: instructionsFile(sessionId, l.cwd),
+      mcpConfig: mcpConfigFile(acc.dir, l.cwd),
+      office: this.office?.team(sessionId)?.key ?? null
     }
     const { content, display } = buildUserContent(req.text, req.attachments ?? [])
     this.ensureProcess(l, spec, claude)
@@ -403,11 +431,15 @@ export class SessionRunner {
 
   private ensureProcess(l: Live, spec: SpawnSpec, claude: string): void {
     const cur = l.proc
-    // After an update, move on to the new version, unless that would stop background work.
-    const updated = !!cur && l.cliVersion !== this.cliVersion() && !l.tasks.size
-    if (cur && cur.alive && !updated && this.sameSpec(cur.spec, spec)) return
+    // After an update, or a change to the connectors, start again, unless that would stop background work.
+    const updated = !!cur && !l.tasks.size && l.cliVersion !== this.cliVersion()
+    const connectors = !!cur && !l.tasks.size && (cur.spec.mcpConfig ?? '') !== (spec.mcpConfig ?? '')
+    // Once Claude knows the studio is out of it, there's nothing left to change.
+    const team = !!cur && !l.tasks.size && (cur.spec.office ?? null) !== (spec.office ?? null) && !(cur.spec.office === LEFT.key && !spec.office)
+    if (cur && cur.alive && !updated && !connectors && !team && this.sameSpec(cur.spec, spec)) return
     if (cur && cur.alive) {
-      log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: `${updated ? 'Claude Code was updated' : 'Settings or account changed'}; restarting the CLI with --resume` })
+      const why = updated ? 'Claude Code was updated' : connectors ? 'Connectors changed' : team ? (spec.office && spec.office !== LEFT.key ? 'The studio’s team takes over' : 'The studio no longer works on this') : 'Settings or account changed'
+      log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: `${why}; restarting the CLI with --resume` })
       if (l.tasks.size) {
         const n = l.tasks.size
         this.notice(l, `Restarting Claude for the new settings stopped ${n} background ${n === 1 ? 'task' : 'tasks'}.`, 'warn')
@@ -420,6 +452,8 @@ export class SessionRunner {
   private spawn(l: Live, spec: SpawnSpec, claude: string): ClaudeProcess {
     const acc = this.accounts.get(spec.accountId)!
     this.accounts.prepare(acc)
+    const team = spec.office ? this.office?.team(l.sessionId) : null
+    spec.office = team?.key ?? null
     // Ask the CLI to report when it starts and stops working (system/session_state_changed),
     // including turns it starts by itself after a background task, and to pass on what its
     // agents say as well as the tools they use.
@@ -437,6 +471,12 @@ export class SessionRunner {
       this.emitRuntime(l)
     })
     proc.on('exit', (code, _sig, err) => this.onExit(l, proc, code, err))
+    if (team) {
+      this.office?.joined(l.sessionId)
+      proc.hold(proc.request('initialize', { agents: team.agents, hooks: team.hooks }, 45000).catch((e) => {
+        this.notice(l, `The studio’s team couldn’t join this session (${(e as Error).message}). Claude works alone.`, 'warn')
+      }))
+    }
     this.emitRuntime(l)
     setTimeout(() => this.accounts.broadcast(), 0)
     return proc
@@ -477,6 +517,7 @@ export class SessionRunner {
           this.emitRuntime(l)
         } else if (m.subtype === 'compact_boundary') {
           this.notice(l, 'Conversation compacted', 'info')
+          this.follow((o) => o.compacted(l.sessionId))
         } else if (m.subtype === 'session_state_changed') {
           // Sent because of CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: the CLI's own view of
           // whether it is working, which also covers turns it starts by itself.
@@ -513,6 +554,7 @@ export class SessionRunner {
           if (prev) l.usage.set(id, { model: prev.model, usage })
           const tokens = toTokenUsage(usage)
           if (tokens) emit({ type: 'usage', sessionId: l.sessionId, messageId: id, usage: tokens })
+          this.follow((o) => o.usage(l.sessionId, id, usage))
         } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
           l.runtime.partial = ''
         } else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
@@ -527,7 +569,10 @@ export class SessionRunner {
         const msg = m.message ?? {}
         const real = msg.model !== '<synthetic>'
         const usage = msg.id && l.finalUsage.has(msg.id) ? l.finalUsage.get(msg.id) : msg.usage
-        if (msg.id && usage && real) l.usage.set(msg.id, { model: msg.model ?? '', usage })
+        if (msg.id && usage && real) {
+          l.usage.set(msg.id, { model: msg.model ?? '', usage })
+          this.follow((o) => o.usage(l.sessionId, msg.id, usage))
+        }
         if (m.error) l.apiError = m.error
         else l.sawOutput = true
         l.runtime.partial = ''
@@ -634,16 +679,18 @@ export class SessionRunner {
     }
     const next = this.accounts.pick([from])
     const fromAcc = this.accounts.get(from)
-    const resets = fromAcc?.limitedUntil ? ` (resets ${new Date(fromAcc.limitedUntil).toLocaleString()})` : ''
+    const resets = fromAcc?.limitedUntil ? ` (resets ${fmtReset(fromAcc.limitedUntil)})` : ''
     if (!next) {
-      this.notice(l, `"${this.label(from)}" ${why}${resets}, and no other account is available.`, 'error')
+      this.notice(l, `“${this.label(from)}” ${why}${resets}, and no other account is available.`, 'error')
       return false
     }
     l.failovers++
     store.data.sessionAccounts[l.sessionId] = next.id
     store.save()
-    this.notice(l, `"${this.label(from)}" ${why}${resets}. Continuing on "${next.label}".`, 'warn')
-    const spec: SpawnSpec = { ...proc.spec, accountId: next.id, resume: true }
+    this.notice(l, `“${this.label(from)}” ${why}${resets}. Continuing on “${next.label}”.`, 'warn')
+    const spec: SpawnSpec = {
+      ...proc.spec, accountId: next.id, resume: true, instructionsFile: instructionsFile(l.sessionId, l.cwd), mcpConfig: mcpConfigFile(next.dir, l.cwd)
+    }
     proc.close()
     l.proc = this.spawn(l, spec, claude)
     l.sawOutput = false
@@ -658,6 +705,16 @@ export class SessionRunner {
 
   private onControl(l: Live, proc: ClaudeProcess, m: any): void {
     const req = m.request ?? {}
+    if (req.subtype === 'hook_callback') {
+      let answer: Record<string, unknown> = {}
+      try {
+        answer = this.office?.hook(l.sessionId, String(req.callback_id), req.input ?? {}) ?? {}
+      } catch (e) {
+        log({ kind: 'warn', procId: proc.id, sessionId: l.sessionId, summary: `Office: ${(e as Error).message}` })
+      }
+      proc.respond(m.request_id, answer, !Object.keys(answer).length)
+      return
+    }
     if (req.subtype === 'can_use_tool') {
       const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.replace(/\x1b\[[0-9;]*m/g, '') : null)
       const pr: PermissionRequest = {
@@ -696,7 +753,61 @@ export class SessionRunner {
       this.onPermissionRequest?.(pr, l.cwd)
       return
     }
+    if (req.subtype === 'elicitation') {
+      const url = req.mode === 'url' && /^https?:\/\//i.test(req.url ?? '') ? String(req.url) : null
+      const pr: PermissionRequest = {
+        requestId: m.request_id,
+        sessionId: l.sessionId,
+        toolName: 'Elicitation',
+        toolUseId: null,
+        input: {},
+        suggestions: [],
+        reason: null,
+        blockedPath: null,
+        title: null,
+        displayName: null,
+        description: null,
+        decisionType: null,
+        mcpServer: String(req.mcp_server_name ?? ''),
+        agent: null,
+        elicit: {
+          server: String(req.mcp_server_name ?? ''),
+          message: String(req.message ?? ''),
+          mode: url ? 'url' : 'form',
+          url,
+          schema: req.requested_schema ?? null,
+          order: Array.isArray(req.property_order) ? req.property_order.map(String) : []
+        },
+        createdAt: Date.now()
+      }
+      l.runtime.pending.push(pr)
+      if (proc.busy) l.runtime.status = 'waiting'
+      this.emitRuntime(l)
+      this.onPermissionRequest?.(pr, l.cwd)
+      return
+    }
     proc.respondError(m.request_id, `Switchboard does not handle ${req.subtype} requests`)
+  }
+
+  /* ---------- Connectors and plugins ---------- */
+
+  /** The CLI process of a session, while it runs. */
+  process(sessionId: string): ClaudeProcess | null {
+    const p = this.live.get(sessionId)?.proc
+    return p?.alive ? p : null
+  }
+
+  /** Running CLI processes whose session is in the same project as `cwd` (any project if it's left out). */
+  private processes(cwd?: string, accountId?: string): ClaudeProcess[] {
+    const key = cwd === undefined ? null : projectKey(cwd)
+    return [...this.live.values()]
+      .filter((l) => l.proc?.alive && (!accountId || l.proc.spec.accountId === accountId) && (key === null || projectKey(l.cwd) === key))
+      .map((l) => l.proc!)
+  }
+
+  /** Pass a change on to running sessions. One that doesn't know the connector has nothing to change. */
+  tellSessions(request: string, payload: Record<string, unknown>, cwd?: string, accountId?: string): void {
+    for (const p of this.processes(cwd, accountId)) p.request(request, payload, 60000).catch(() => {})
   }
 
   /** After Settings → Permissions changes, approve waiting requests the new settings cover. */
@@ -704,6 +815,7 @@ export class SessionRunner {
     for (const l of this.live.values()) {
       if (!l.proc?.alive || !l.runtime.pending.length) continue
       for (const pr of [...l.runtime.pending]) {
+        if (pr.elicit) continue
         const category = autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, false)
         if (!category) continue
         log({ kind: 'info', procId: l.proc.id, accountId: l.runtime.accountId, sessionId: l.sessionId, summary: `Auto-allowed waiting ${pr.toolName} request (Settings → Permissions: ${category})` })
@@ -718,7 +830,9 @@ export class SessionRunner {
     const pr = l.runtime.pending.find((p) => p.requestId === requestId)
     if (!pr) return
     let response: Record<string, unknown>
-    if (decision.behavior === 'allow') {
+    if (pr.elicit) {
+      response = decision.behavior === 'allow' ? { action: 'accept', ...(decision.updatedInput ? { content: decision.updatedInput } : {}) } : { action: 'decline' }
+    } else if (decision.behavior === 'allow') {
       response = { behavior: 'allow', updatedInput: decision.updatedInput ?? pr.input }
       if (decision.always && pr.suggestions.length) response.updatedPermissions = pr.suggestions
     } else {
@@ -735,7 +849,7 @@ export class SessionRunner {
     if (!l?.proc) return
     for (const p of l.runtime.pending) {
       try {
-        l.proc.respond(p.requestId, { behavior: 'deny', message: 'Interrupted by the user.', interrupt: true })
+        l.proc.respond(p.requestId, p.elicit ? { action: 'cancel' } : { behavior: 'deny', message: 'Interrupted by the user.', interrupt: true })
       } catch {
         /* ignore */
       }

@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bot, Gamepad2, LoaderCircle, PanelRight, TriangleAlert, X } from 'lucide-react'
-import { useApp } from './state'
+import { Bot, Building2, Gamepad2, LoaderCircle, MessageSquareText, PanelRight, TriangleAlert, X } from 'lucide-react'
+import { useApp, type View } from './state'
 import { api } from './api'
 import { activeThemeId, applyTheme, findTheme, resolveTheme } from './theme'
 import Sidebar from './components/Sidebar'
 import SessionView from './components/SessionView'
 import CommandLog from './components/CommandLog'
 import SettingsModal from './components/Settings'
+import ProjectDialog from './components/ProjectDialog'
+import WhatsNew from './components/WhatsNew'
 import { PermissionAlerts } from './components/PermissionCard'
 import { AnimatedNumber } from './components/AnimatedNumber'
+import { LITE } from '../../shared/edition'
 import { addUsage, emptyUsage, fmtTokensFine, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
 
 function usePrefersDark(): boolean {
@@ -70,19 +73,45 @@ function SessionTokens({ sessionId }: { sessionId: string }) {
   )
 }
 
+const VIEWS: [View, typeof Bot, string, string][] = [
+  ['chat', MessageSquareText, 'Conversation', 'The conversation'],
+  ['room', Gamepad2, 'Room', 'Room: watch Claude work on this in a pixel-art room'],
+  ['office', Building2, 'Office', 'Office: run a studio whose people split up what you ask for']
+]
+
+function ViewSwitch({ session }: { session: boolean }) {
+  const view = useApp((s) => s.view)
+  return (
+    <div className="seg view-switch" role="group" aria-label="View">
+      {VIEWS.map(([v, Icon, label, title]) => (
+        <button
+          key={v}
+          aria-pressed={view === v || (v === 'chat' && view === 'room' && !session)}
+          aria-label={label}
+          title={v === 'room' && !session ? 'The room opens once there’s a session' : title}
+          disabled={v === 'room' && !session}
+          onClick={() => useApp.getState().setView(v)}
+        >
+          <Icon size={15} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function Topbar() {
   const activeId = useApp((s) => s.activeId)
-  const title = useApp((s) => s.sessions.find((x) => x.id === s.activeId)?.title)
+  const title = useApp((s) => (s.activeId ? s.sessions.find((x) => x.id === s.activeId)?.title ?? 'Session' : s.projects.find((p) => p.id === s.projectPage)?.name ?? 'New session'))
   const runtime = useApp((s) => (s.activeId ? s.runtimes[s.activeId] : undefined))
   const logOpen = useApp((s) => s.logOpen)
-  const roomOpen = useApp((s) => s.roomOpen)
+  const onProject = useApp((s) => !s.activeId && !!s.projectPage)
   const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
   const working = runtime?.agents.filter((a) => a.status === 'running') ?? []
   // Background agents are counted as agents, not again as tasks.
   const tasks = Math.max(0, (runtime?.backgroundTasks ?? 0) - working.filter((a) => a.background).length)
   return (
     <header className="topbar">
-      <div className="topbar-title">{activeId ? title ?? 'Session' : 'New session'}</div>
+      <div className="topbar-title">{title}</div>
       {busy && (
         <span className={`topbar-status ${runtime!.status}`} role="status">
           {runtime!.status === 'waiting' ? (
@@ -110,17 +139,7 @@ function Topbar() {
       )}
       <div className="spacer" />
       {activeId && <SessionTokens key={activeId} sessionId={activeId} />}
-      {activeId && (
-        <button
-          className={`icon-btn ${roomOpen ? 'on' : ''}`}
-          onClick={() => useApp.getState().toggleRoom()}
-          aria-pressed={roomOpen}
-          aria-label="Room view"
-          title={roomOpen ? 'Back to the conversation' : 'Watch Claude work in a pixel-art room'}
-        >
-          <Gamepad2 size={16} />
-        </button>
-      )}
+      {!LITE && !onProject && <ViewSwitch session={!!activeId} />}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
         onClick={() => useApp.getState().toggleLog()}
@@ -138,6 +157,8 @@ export default function App() {
   const ready = useApp((s) => s.ready)
   const logOpen = useApp((s) => s.logOpen)
   const settingsOpen = useApp((s) => s.settingsOpen)
+  const projectDialog = useApp((s) => !!s.projectDialog)
+  const whatsNew = useApp((s) => !!s.whatsNew)
   const toast = useApp((s) => s.toast)
   useTheme()
 
@@ -145,6 +166,7 @@ export default function App() {
     document.documentElement.classList.add(`platform-${navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'}`)
     useApp.getState().init().catch((e) => useApp.getState().showToast(String(e?.message ?? e)))
     const onKey = (e: KeyboardEvent) => {
+      if (useApp.getState().projectDialog) return
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         useApp.getState().closeSettings()
@@ -172,6 +194,8 @@ export default function App() {
         </div>
       </div>
       {settingsOpen ? <SettingsModal /> : <PermissionAlerts />}
+      {projectDialog && <ProjectDialog />}
+      {whatsNew && <WhatsNew />}
       {toast && (
         <div className={`toast ${toast.level}`} role="alert">
           <TriangleAlert size={16} />

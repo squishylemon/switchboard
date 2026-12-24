@@ -3,6 +3,8 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { toolLabel } from '../shared/connectors'
+import { toolSummary } from '../shared/tools'
 import { dataDir, launchCommand } from './paths'
 import { log } from './log'
 
@@ -20,20 +22,39 @@ export interface SpawnSpec {
   denyRules?: string[]
   /** Fast mode. The CLI only allows it from flag settings (--settings) when driven over stdio. */
   fast?: boolean
+  /**
+   * The project's instructions (--append-system-prompt-file). Claude Code keeps the ones a
+   * conversation started with, so a change reaches new sessions and never needs a restart.
+   */
+  instructionsFile?: string | null
+  /** Connectors from regular Claude Code (--mcp-config), see mcp.ts. */
+  mcpConfig?: string | null
+  /** Only answers questions (who is signed in, which commands exist) and never gets a prompt. */
   probe?: boolean
+  /** A probe that asks about connectors, so it has to start them. */
+  connectors?: boolean
+  /** Built-in tools it gets (--tools). '' for none, for a single small question. */
+  tools?: string
+  /** The studio's team it runs with (see officeTeam.ts). A different one takes a new process. */
+  office?: string | null
 }
 
-/** A settings file that turns fast mode on, passed with --settings. A file keeps JSON quoting out of cmd.exe. */
-function fastSettingsFile(): string {
-  const file = join(dataDir(), 'fast-mode.json')
-  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ fastMode: true }) + '\n')
+/** A settings file to pass with --settings. A file keeps JSON quoting out of cmd.exe. */
+function settingsFile(name: string, settings: Record<string, unknown>): string {
+  const file = join(dataDir(), name)
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify(settings) + '\n')
   return file
 }
 
 export function buildArgs(spec: SpawnSpec): string[] {
   const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
   if (spec.probe) {
-    a.push('--no-session-persistence')
+    // Looking at a folder must not run its hooks, or start its servers unless they're the question.
+    a.push('--no-session-persistence', '--settings', settingsFile('probe.json', { disableAllHooks: true }))
+    if (!spec.connectors) a.push('--strict-mcp-config')
+    else if (spec.mcpConfig) a.push('--mcp-config', spec.mcpConfig)
+    if (spec.model) a.push('--model', spec.model)
+    if (spec.tools !== undefined) a.push('--tools', spec.tools)
     return a
   }
   a.push('--include-partial-messages')
@@ -47,9 +68,13 @@ export function buildArgs(spec: SpawnSpec): string[] {
     a.push('--permission-mode', spec.permissionMode)
     if (spec.permissionMode === 'bypassPermissions') a.push('--allow-dangerously-skip-permissions')
   }
+  if (spec.instructionsFile) a.push('--append-system-prompt-file', spec.instructionsFile)
+  if (spec.mcpConfig) a.push('--mcp-config', spec.mcpConfig)
+  // In the office, thoughts end up on paper: ask for summaries that say something.
+  if (spec.office) a.push('--settings', settingsFile(spec.fast ? 'office-fast-settings.json' : 'office-settings.json', { showThinkingSummaries: true, ...(spec.fast ? { fastMode: true } : {}) }))
+  else if (spec.fast) a.push('--settings', settingsFile('fast-mode.json', { fastMode: true }))
   // Variadic flags: each rule is its own argument, and nothing positional follows (the prompt
   // goes over stdin), so they can't swallow anything else.
-  if (spec.fast) a.push('--settings', fastSettingsFile())
   if (spec.allowRules?.length) a.push('--allowedTools', ...spec.allowRules)
   if (spec.denyRules?.length) a.push('--disallowedTools', ...spec.denyRules)
   return a
@@ -73,7 +98,7 @@ export function summarize(m: any): string {
       const blocks = m.message?.content ?? []
       const parts = blocks.map((b: any) =>
         b.type === 'text' ? `text: ${clip(b.text, 100)}` :
-        b.type === 'tool_use' ? `tool_use ${b.name}: ${clip(toolSummary(b.name, b.input), 100)}` :
+        b.type === 'tool_use' ? `tool_use ${toolLabel(b.name)}: ${clip(toolSummary(b.name, b.input), 100)}` :
         b.type === 'thinking' ? 'thinking' : b.type
       )
       return `assistant  ${m.error ? `[error ${m.error}] ` : ''}${parts.join(' | ')}`
@@ -106,34 +131,6 @@ export function summarize(m: any): string {
   }
 }
 
-/** Short human description of a tool call, used in the log and in tool cards. */
-export function toolSummary(name: string, input: any): string {
-  if (!input || typeof input !== 'object') return ''
-  switch (name) {
-    case 'Bash':
-    case 'PowerShell':
-      return input.command ?? ''
-    case 'Read':
-    case 'Write':
-    case 'Edit':
-    case 'MultiEdit':
-    case 'NotebookEdit':
-      return input.file_path ?? input.notebook_path ?? ''
-    case 'Glob':
-    case 'Grep':
-      return input.pattern ?? ''
-    case 'WebFetch':
-      return input.url ?? ''
-    case 'WebSearch':
-      return input.query ?? ''
-    case 'Task':
-    case 'Agent':
-      return input.description ?? ''
-    default:
-      return input.description ?? input.command ?? input.file_path ?? input.path ?? input.url ?? ''
-  }
-}
-
 let procCounter = 0
 
 /**
@@ -148,9 +145,10 @@ export class ClaudeProcess extends EventEmitter {
   /** A user turn has been sent and its result hasn't arrived yet. */
   busy = false
   killedByUs = false
+  private held: Promise<void> | null = null
   private buf = ''
   private stderrTail = ''
-  private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; subtype: string }>()
+  private pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; subtype: string; quiet: boolean }>()
 
   constructor(claudePath: string, spec: SpawnSpec, env: NodeJS.ProcessEnv) {
     super()
@@ -225,7 +223,10 @@ export class ClaudeProcess extends EventEmitter {
   }
 
   private handle(msg: any, line: string): void {
-    if (msg.type !== 'stream_event') {
+    // Hooks ask Switchboard at every tool call; the office logs the answers that matter.
+    const hook = msg.type === 'control_request' && msg.request?.subtype === 'hook_callback'
+    const quiet = msg.type === 'stream_event' || hook || (msg.type === 'control_response' && this.pending.get(msg.response?.request_id)?.quiet)
+    if (!quiet) {
       log({ kind: 'recv', procId: this.id, accountId: this.spec.accountId, sessionId: this.spec.sessionId ?? msg.session_id ?? null, summary: summarize(msg), raw: line })
     }
     if (msg.type === 'control_response') {
@@ -260,17 +261,17 @@ export class ClaudeProcess extends EventEmitter {
     this.child.stdin!.write(line + '\n')
   }
 
-  /** Send a control_request and wait for its control_response. */
-  request<T = any>(subtype: string, payload: Record<string, unknown> = {}, timeoutMs = 30000): Promise<T> {
+  /** Send a control_request and wait for its control_response. `quiet` keeps repeated checks out of the log. */
+  request<T = any>(subtype: string, payload: Record<string, unknown> = {}, timeoutMs = 30000, quiet = false): Promise<T> {
     const request_id = `sb-${randomUUID()}`
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(request_id)
         reject(new Error(`${subtype} timed out`))
       }, timeoutMs)
-      this.pending.set(request_id, { resolve, reject, timer, subtype })
+      this.pending.set(request_id, { resolve, reject, timer, subtype, quiet })
       try {
-        this.send({ type: 'control_request', request_id, request: { subtype, ...payload } })
+        this.send({ type: 'control_request', request_id, request: { subtype, ...payload } }, quiet)
       } catch (e) {
         clearTimeout(timer)
         this.pending.delete(request_id)
@@ -279,14 +280,21 @@ export class ClaudeProcess extends EventEmitter {
     })
   }
 
+  /** Messages wait for this first, whether it works out or not. */
+  hold(first: Promise<unknown>): void {
+    this.held = first.then(() => {}, () => {})
+  }
+
   /** Send a user turn: plain text, or API content blocks (text, image, document). */
   sendUser(content: string | unknown[]): void {
     this.busy = true
-    this.send({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.spec.sessionId ?? '' })
+    const go = () => this.send({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, session_id: this.spec.sessionId ?? '' })
+    if (this.held) void this.held.then(() => this.alive && go())
+    else go()
   }
 
-  respond(requestId: string, response: Record<string, unknown>): void {
-    this.send({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })
+  respond(requestId: string, response: Record<string, unknown>, quiet = false): void {
+    this.send({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }, quiet)
   }
 
   respondError(requestId: string, error: string): void {
@@ -294,6 +302,8 @@ export class ClaudeProcess extends EventEmitter {
   }
 
   async interrupt(): Promise<void> {
+    // A message that's still held back would start its turn after this.
+    await this.held
     try {
       await this.request('interrupt', {}, 10000)
     } catch {

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <!-- The web app that the demo sessions work on. pages.mjs takes the pictures of it. -->
+  <head>
+    <meta charset="utf-8" />
+    <title>Acme</title>
+    <style>
+      :root { --bg: #f5f6f9; --card: #ffffff; --line: #e2e5ec; --text: #1b2130; --muted: #667085; --accent: #3558d4; --soft: #e8edfc; --paid: #1b7a4b; --paid-bg: #dff3e7; --open: #8a5200; --open-bg: #fcefd3; --late: #b0261d; --late-bg: #fbe2e0; --moon: #98a2b4; }
+      :root[data-theme='dark'] { --bg: #13161c; --card: #1b1f28; --line: #2b313d; --text: #e9ecf2; --muted: #98a2b4; --accent: #7d9bff; --soft: #232b41; --paid: #6fd6a0; --paid-bg: #17352a; --open: #f0be63; --open-bg: #3a2d14; --late: #ff9b92; --late-bg: #402122; --moon: #13161c; }
+      * { box-sizing: border-box; margin: 0; }
+      html { overflow: hidden; }
+      body { background: var(--bg); color: var(--text); font: 15px/1.5 'Segoe UI', system-ui, sans-serif; }
+      header { display: flex; align-items: center; gap: 28px; height: 62px; padding: 0 32px; border-bottom: 1px solid var(--line); background: var(--card); }
+      .logo { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; }
+      .logo i { width: 24px; height: 24px; border-radius: 7px; background: linear-gradient(135deg, #4b74f0, #9a5cf0); }
+      nav { display: flex; gap: 4px; }
+      nav a { padding: 6px 12px; border-radius: 8px; color: var(--muted); }
+      nav a.on { background: var(--soft); color: var(--accent); font-weight: 600; }
+      .switch { position: relative; width: 58px; height: 30px; margin-left: auto; border: 1px solid var(--line); border-radius: 15px; background: var(--bg); }
+      .switch svg { position: absolute; top: 6px; width: 16px; height: 16px; }
+      .switch b { position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 12px; background: var(--accent); }
+      [data-theme='dark'] .switch b { left: 30px; }
+      main { max-width: 1040px; margin: 0 auto; padding: 30px 32px; }
+      .head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+      h1 { font-size: 27px; line-height: 1.2; }
+      .head p { color: var(--muted); }
+      .btn { margin-left: auto; padding: 9px 16px; border-radius: 9px; background: var(--accent); color: var(--card); font-weight: 600; white-space: nowrap; }
+      .filters { display: flex; gap: 8px; margin-bottom: 14px; }
+      .filters span { padding: 6px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--muted); font-size: 14px; white-space: nowrap; }
+      .list { border: 1px solid var(--line); border-radius: 13px; background: var(--card); overflow: hidden; }
+      .row { display: grid; grid-template-columns: 110px 1fr 130px 110px 120px; align-items: center; gap: 12px; padding: 13px 20px; border-top: 1px solid var(--line); }
+      .row:first-child { border: 0; color: var(--muted); font-size: 13px; }
+      .row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+      .row .id, .row .day { color: var(--muted); }
+      .tag { justify-self: start; padding: 2px 10px; border-radius: 20px; font-size: 13px; font-weight: 600; }
+      .paid { background: var(--paid-bg); color: var(--paid); }
+      .open { background: var(--open-bg); color: var(--open); }
+      .late { background: var(--late-bg); color: var(--late); }
+      @media (max-width: 600px) {
+        header { padding: 0 16px; }
+        nav, .filters span:nth-child(3), .row:first-child, .row .id { display: none; }
+        main { padding: 20px 16px; }
+        .head { flex-wrap: wrap; }
+        .btn { margin-left: 0; }
+        .row { grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 16px; }
+        .row:nth-child(2) { border: 0; }
+        .row .day { grid-row: 2; font-size: 13px; }
+        .row .tag { justify-self: end; grid-row: 2; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="logo"><i></i>Acme</div>
+      <nav><a>Overview</a><a class="on">Invoices</a><a>Customers</a><a>Settings</a></nav>
+      <div class="switch">
+        <b></b>
+        <svg style="left: 6px" viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.8" /><path d="M8 1.6v1.2M8 13.2v1.2M1.6 8h1.2M13.2 8h1.2M3.5 3.5l.8.8M11.7 11.7l.8.8M3.5 12.5l.8-.8M11.7 4.3l.8-.8" /></svg>
+        <svg style="right: 6px" viewBox="0 0 16 16" fill="var(--moon)"><path d="M13.5 9.8A6 6 0 0 1 6.2 2.5a6 6 0 1 0 7.3 7.3Z" /></svg>
+      </div>
+    </header>
+    <main>
+      <div class="head">
+        <div>
+          <h1>Invoices</h1>
+          <p>38 of 1,284 invoices</p>
+        </div>
+        <span class="btn">Export CSV</span>
+      </div>
+      <div class="filters"><span>Status: all</span><span>Last 30 days</span><span>More than $50</span></div>
+      <div class="list" id="list"></div>
+    </main>
+    <script>
+      document.documentElement.dataset.theme = location.hash.slice(1) || 'light'
+      const rows = [
+        ['2041', 'Northwind Traders', 'Dec 22', 'open', '$1,240.00'],
+        ['2040', 'Blue Door Bakery', 'Dec 21', 'paid', '$312.50'],
+        ['2039', 'Harbor & Sons', 'Dec 19', 'paid', '$4,980.00'],
+        ['2038', 'Pine Street Studio', 'Dec 18', 'late', '$725.00'],
+        ['2037', 'Lakeside Dental', 'Dec 16', 'paid', '$1,105.20'],
+        ['2036', 'Copper Kettle Café', 'Dec 15', 'open', '$268.40'],
+        ['2035', 'Meadow Vet Clinic', 'Dec 12', 'paid', '$890.00']
+      ]
+      const name = { open: 'Open', paid: 'Paid', late: 'Overdue' }
+      document.querySelector('#list').innerHTML =
+        '<div class="row"><span>Invoice</span><span>Customer</span><span>Sent</span><span>Status</span><span>Amount</span></div>' +
+        rows.map(([id, who, day, state, sum]) => `<div class="row"><span class="id">#${id}</span><span>${who.replace('&', '&amp;')}</span><span class="day">${day}</span><span class="tag ${state}">${name[state]}</span><span>${sum}</span></div>`).join('')
+    </script>
+  </body>
+</html>

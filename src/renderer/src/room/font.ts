@@ -1,5 +1,5 @@
 /** A small proportional pixel font for the room, 7 pixels tall plus 2 for descenders. */
-const G: Record<string, string> = {
+export const G: Record<string, string> = {
   A: '.##./#..#/#..#/####/#..#/#..#/#..#', B: '###./#..#/#..#/###./#..#/#..#/###.', C: '.###/#.../#.../#.../#.../#.../.###',
   D: '###./#..#/#..#/#..#/#..#/#..#/###.', E: '####/#.../#.../###./#.../#.../####', F: '####/#.../#.../###./#.../#.../#...',
   G: '.###/#.../#.../#.##/#..#/#..#/.###', H: '#..#/#..#/#..#/####/#..#/#..#/#..#', I: '###/.#./.#./.#./.#./.#./###',
@@ -31,15 +31,41 @@ const G: Record<string, string> = {
   '&': '.#../#.#./#.#./.#../#.##/#.#./.#.#', '|': '#/#/#/#/#/#/#', '~': '..../..../.#.#/#.#.', '^': '.#./#.#', '…': '...../...../...../...../...../...../#.#.#', '•': './././#/#'
 }
 
-const SPACE = 3
-const REPLACE: Record<string, string> = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', '−': '-', '·': '•', '→': '>', '\n': ' ', '\t': ' ' }
+/** Accents: the two rows above a letter. */
+const ABOVE: Record<string, [string, string]> = {
+  '\u0300': ['#..', '.#.'], '\u0301': ['..#', '.#.'], '\u0302': ['.#.', '#.#'], '\u0303': ['.#.#', '#.#.'], '\u0304': ['####', ''], '\u0306': ['#.#', '.#.'],
+  '\u0307': ['.#.', ''], '\u0308': ['', ''], '\u030a': ['.##.', ''], '\u030b': ['.#.#', '#.#.'], '\u030c': ['#.#', '.#.']
+}
+const BELOW: Record<string, [string, string]> = { '\u0327': ['.#.', '#..'], '\u0328': ['..#.', '..##'] }
+/** Letters without the dot or the height that would be in an accent's way. */
+const LOW: Record<string, string> = {
+  i: '.#./.#./.#./.#./.#.', A: '.##./#..#/####/#..#/#..#', C: '.###/#.../#.../#.../.###', E: '####/#.../###./#.../####', G: '.###/#.../#.##/#..#/.###', I: '###/.#./.#./.#./###',
+  N: '#..#/##.#/#.##/#..#/#..#', O: '.##./#..#/#..#/#..#/.##.', R: '###./#..#/###./#.#./#..#', S: '.###/#.../.##./...#/###.', U: '#..#/#..#/#..#/#..#/.##.', Y: '#...#/.#.#./..#../..#../..#..', Z: '####/..#./.#../#.../####'
+}
+for (let code = 0xc0; code < 0x180; code++) {
+  const c = String.fromCharCode(code)
+  const [letter, mark, more] = c.normalize('NFD')
+  const [up, down] = [ABOVE[mark], BELOW[mark]]
+  const rows = (up && LOW[letter] ? `//${LOW[letter]}` : G[letter] ?? '').split('/')
+  const w = rows[rows.length - 1].length
+  if (more || !w || !(up || down) || rows.length > (down ? 7 : 9) || (up && (rows[0] + rows[1]).includes('#'))) continue
+  const row = (s: string) => ((w > 4 || (w > 3 && mark === '\u0300') ? '.' : '') + s).padEnd(w, '.').slice(0, w)
+  if (up) rows.splice(0, 2, mark === '\u0308' ? `#${'.'.repeat(w - 2)}#` : row(up[0]), row(up[1]))
+  else rows.push(row(down[0]), row(down[1]))
+  G[c] = rows.join('/')
+}
+/** Letters written as others. */
+const PLAIN: Record<string, string> = { ß: 'ss', æ: 'ae', Æ: 'AE', œ: 'oe', Œ: 'OE', ø: 'o', Ø: 'O', ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ð: 'd', Ð: 'D', þ: 'th', Þ: 'Th', ı: 'i' }
+
+export const SPACE = 3
+export const REPLACE: Record<string, string> = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', '−': '-', '·': '•', '→': '>', '\n': ' ', '\t': ' ' }
 
 /** Swap characters the font has a stand-in for and drop the rest (emoji, other scripts). */
 export function fontText(s: string): string {
   let out = ''
   for (const c of s) {
-    const r = REPLACE[c] ?? c
-    if (r === ' ' || G[r]) out += r
+    const r = REPLACE[c] ?? (G[c] ? c : PLAIN[c] ?? c.normalize('NFD').replace(/\p{M}/gu, ''))
+    for (const x of r) if (x === ' ' || G[x]) out += x
   }
   return out.replace(/ {2,}/g, ' ')
 }

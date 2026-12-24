@@ -1,20 +1,25 @@
 # Builds Switchboard for Windows, macOS and Linux on every push to main and
-# publishes the installers as a GitHub release. The app's updater reads these.
+# publishes the installers as GitHub releases. The app's updater reads these.
 #
-# The release goes out as soon as the Windows build is done. Linux and macOS
-# add their files to it when they finish, so a slow or missing runner doesn't
+# There are two editions, and each has a release of its own: Switchboard
+# (v0.3.0) and Switchboard Lite, which has no room and no office (lite-v0.3.0).
+# They come from the same commit and always have the same version.
+#
+# The releases go out as soon as the Windows build is done. Linux and macOS
+# add their files to them when they finish, so a slow or missing runner doesn't
 # hold up everyone else. If one of them fails, use "Re-run failed jobs" and it
-# joins the same release.
+# joins the same releases.
 #
 # - Stable: when v<version> from package.json hasn't been released yet, the
-#   push publishes it as a full release (the "Latest" one).
+#   push publishes it as a full release. Switchboard's is the "Latest" one.
+#   What it says comes from CHANGELOG.md (scripts/release-notes.mjs).
 # - Nightly: every other push to main publishes a pre-release of the next
 #   patch version, e.g. 0.1.1-nightly.20261219.42 after 0.1.0. That sorts above
 #   the current stable and below the next one. Only the newest 10 nightlies
-#   are kept.
+#   of each edition are kept.
 #
-# Pull requests into main that change the packaging (package.json, the
-# lockfile or these workflow files) run the same builds as a check, without releasing.
+# Pull requests into main that change the packaging run the same builds as a
+# check, without releasing. So does starting this workflow on another branch.
 
 name: Release
 
@@ -26,6 +31,9 @@ on:
     paths:
       - package.json
       - package-lock.json
+      - electron-builder.lite.cjs
+      - build/**
+      - scripts/release-notes.mjs
       - .github/workflows/release.yml
       - .github/workflows/build.yml
       - .github/workflows/add-to-release.yml
@@ -46,7 +54,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-      tag: ${{ steps.version.outputs.tag }}
       # stable, nightly, or none (pull requests: build only)
       kind: ${{ steps.version.outputs.kind }}
     steps:
@@ -72,7 +79,6 @@ jobs:
 
           echo "kind=$kind" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "This run: $kind $version"
 
   windows:
@@ -109,104 +115,109 @@ jobs:
       kind: ${{ needs.version.outputs.kind }}
 
   release:
-    name: Publish release
+    name: Publish ${{ matrix.edition == 'lite' && 'Switchboard Lite' || 'Switchboard' }}
     needs: [version, windows]
     if: needs.version.outputs.kind != 'none'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [full, lite]
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EDITION: ${{ matrix.edition }}
+      NAME: ${{ matrix.edition == 'lite' && 'Switchboard Lite' || 'Switchboard' }}
+      # The updater tells the editions apart by this (TAG_PREFIX in src/shared/edition.ts).
+      PREFIX: ${{ matrix.edition == 'lite' && 'lite-v' || 'v' }}
+      VERSION: ${{ needs.version.outputs.version }}
+      KIND: ${{ needs.version.outputs.kind }}
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - uses: actions/download-artifact@v8
         with:
-          name: switchboard-${{ needs.version.outputs.version }}-Windows
+          name: switchboard-${{ matrix.edition }}-${{ needs.version.outputs.version }}-Windows
           path: dist
 
       - name: Create the release with the Windows installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tag }}
-          VERSION: ${{ needs.version.outputs.version }}
-          KIND: ${{ needs.version.outputs.kind }}
         run: |
           ls -l dist
+          tag="$PREFIX$VERSION"
 
           # Two quick pushes can both decide to release the same stable version.
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::error title=Already released::Another run published $TAG first. Use Re-run all jobs to publish this commit as a nightly."
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error title=Already released::Another run published $tag first. Use Re-run all jobs to publish this commit as a nightly."
             exit 1
           fi
 
+          title="$NAME $VERSION"
           if [ "$KIND" = nightly ]; then
-            {
-              echo "> Nightly build of main at $GITHUB_SHA. It may be unstable. Switchboard's Nightly update channel installs these; Stable waits for full releases."
-              echo
-            } > notes.md
-            title="Switchboard $VERSION (nightly)"
+            title="$title (nightly)"
             flag="--prerelease"
-          else
-            : > notes.md
-            title="Switchboard $VERSION"
+          elif [ "$EDITION" = full ]; then
             flag="--latest"
+          else
+            flag="--latest=false"
           fi
 
-          cat >> notes.md <<'EOF'
-          ## Downloads
+          node scripts/release-notes.mjs new "$EDITION" "$VERSION" "$KIND" "$GITHUB_SHA" > notes.md
 
-          | System | File |
-          | --- | --- |
-          | Windows 10/11 (64-bit) | `Switchboard-__VERSION__-windows-x64-setup.exe` |
-          | macOS, Apple silicon | Not ready yet. It's added here when its build finishes. |
-          | macOS, Intel | Not ready yet. It's added here when its build finishes. |
-          | Linux (64-bit) | Not ready yet. It's added here when its build finishes. |
+          # GitHub adds the merged pull requests and a link to every change since the release before.
+          # Both editions count from Switchboard's: after a full release, or any for a nightly.
+          before=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isPrerelease,isDraft,createdAt \
+            --jq "[.[] | select((.isDraft | not) and (.tagName | startswith(\"v\")) and .tagName != \"v$VERSION\" and (\"$KIND\" == \"nightly\" or (.isPrerelease | not)))] | sort_by(.createdAt) | last | .tagName // empty")
 
-          These builds aren't signed with a paid certificate yet, so your system will warn you the first time:
-
-          - **Windows:** if SmartScreen says it protected your PC, choose **More info → Run anyway**.
-          - **macOS:** open the app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/Switchboard.app`.
-          - **Linux:** make the AppImage executable with `chmod +x`, or install the .deb with `sudo apt install ./Switchboard-__VERSION__-linux-amd64.deb`.
-
-          Switchboard needs Claude Code. If it isn't installed, the app offers to install it on first launch.
-          EOF
-          sed -i "s/__VERSION__/$VERSION/g" notes.md
-
-          gh release create "$TAG" dist/* \
+          gh release create "$tag" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$title" \
             --notes-file notes.md \
             --generate-notes \
+            ${before:+--notes-start-tag "$before"} \
             "$flag"
 
       - name: Keep only the newest 10 nightlies
         if: needs.version.outputs.kind == 'nightly'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | contains("-nightly.")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            --jq "[.[] | select(.isPrerelease and (.tagName | startswith(\"$PREFIX\")) and (.tagName | contains(\"-nightly.\")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName" |
           while read -r old; do
             echo "Removing $old"
             gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
           done
 
   add-linux:
-    name: Add Linux to the release
+    name: Add Linux
     needs: [version, release, linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [full, lite]
     uses: ./.github/workflows/add-to-release.yml
     permissions:
       contents: write
     with:
       name: Linux
+      edition: ${{ matrix.edition }}
       version: ${{ needs.version.outputs.version }}
-      tag: ${{ needs.version.outputs.tag }}
 
   add-macos:
-    name: Add macOS to the release
+    name: Add macOS
     needs: [version, release, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [full, lite]
     uses: ./.github/workflows/add-to-release.yml
     permissions:
       contents: write
     with:
       name: macOS
+      edition: ${{ matrix.edition }}
       version: ${{ needs.version.outputs.version }}
-      tag: ${{ needs.version.outputs.tag }}

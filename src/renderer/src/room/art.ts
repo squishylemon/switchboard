@@ -11,7 +11,7 @@ export const C = {
   shirt: '#c96442', shirtD: '#9d4530', shirtH: '#e58660', pants: '#3f5a8c', pantsD: '#2c4070', pantsH: '#5b79ae', boot: '#5a3423'
 }
 
-type Px = (x: number, y: number, w: number, h: number, c: string) => void
+export type Px = (x: number, y: number, w: number, h: number, c: string) => void
 
 export function paint(w: number, h: number, fn: (px: Px, g: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const c = document.createElement('canvas')
@@ -26,7 +26,7 @@ export function paint(w: number, h: number, fn: (px: Px, g: CanvasRenderingConte
 }
 
 /** Add a one-pixel dark outline around a sprite. The result is 2 pixels larger each way. */
-function outline(src: HTMLCanvasElement, color = C.line): HTMLCanvasElement {
+export function outline(src: HTMLCanvasElement, color = C.line): HTMLCanvasElement {
   const { width: w, height: h } = src
   const d = src.getContext('2d')!.getImageData(0, 0, w, h).data
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && d[(y * w + x) * 4 + 3] > 0
@@ -355,37 +355,24 @@ export function makeProps(): Prop[] {
     px(1, 1, 3, 5, '#a8d8e8')
     px(9, 9, 3, 5, '#8d6420')
   })
-  const fireplace = prop(240, 18, 46, 63, (px) => {
-    const stone = ['#8c8a92', '#9c9aa1', '#7d7b85', '#a8a6ab']
-    px(4, 0, 38, 63, '#5d5b66')
-    for (let y = 0; y < 63; y += 6) for (let x = -(y % 12 ? 5 : 0); x < 38; x += 10) {
-      const x0 = Math.max(0, x)
-      const w = Math.min(38, x + 9) - x0
-      if (w <= 0) continue
-      px(4 + x0, y, w, 5, stone[(x + y * 3 + 40) % 4])
-      px(4 + x0, y, w, 1, 'rgba(255,255,255,0.22)')
-    }
-    px(9, 34, 28, 27, '#2a1613')
-    px(9, 34, 28, 2, '#5d5b66')
-    px(9, 36, 2, 2, '#5d5b66')
-    px(35, 36, 2, 2, '#5d5b66')
-    px(0, 25, 46, 5, C.woodM)
-    px(0, 25, 46, 1, C.woodH)
-    px(0, 29, 46, 1, C.woodD)
-    px(3, 59, 40, 4, '#8c8a92')
-    px(3, 59, 40, 1, '#c0bec4')
-    // On the mantel: a clock and a candle
-    px(18, 15, 10, 10, C.wood)
-    px(20, 17, 6, 6, C.paperL)
-    px(23, 18, 1, 3, C.ink)
-    px(23, 20, 2, 1, C.ink)
-    px(6, 19, 3, 6, '#fff2cf')
-    px(35, 18, 5, 7, '#4f8f8a')
-    px(36, 14, 1, 4, '#4f8f4a')
-    px(38, 13, 1, 5, '#4f8f4a')
-    px(35, 12, 3, 3, '#e58a8a')
-    px(37, 11, 3, 3, '#f0c75e')
+  // On top of the safe: a lamp, a clock and flowers
+  const onSafe = prop(243, 21, 38, 14, (px) => {
+    px(2, 2, 10, 5, '#3f8f6a')
+    px(2, 2, 10, 1, '#7cc79f')
+    px(3, 7, 8, 1, '#fff0b0')
+    px(6, 8, 2, 4, '#c79a3e')
+    px(3, 12, 8, 2, '#c79a3e')
+    px(15, 4, 10, 10, C.wood)
+    px(17, 6, 6, 6, C.paperL)
+    px(20, 7, 1, 3, C.ink)
+    px(20, 9, 2, 1, C.ink)
+    px(31, 8, 5, 6, '#4f8f8a')
+    px(32, 4, 1, 4, '#4f8f4a')
+    px(34, 3, 1, 5, '#4f8f4a')
+    px(31, 2, 3, 3, '#e58a8a')
+    px(33, 0, 3, 3, '#f0c75e')
   })
+  onSafe.base = 81.2
   const nightstand = prop(290, 58, 13, 26, (px) => {
     px(3, 0, 7, 6, '#f4d58a')
     px(2, 4, 9, 3, '#e8b95c')
@@ -449,7 +436,7 @@ export function makeProps(): Prop[] {
     px(2, 14, 12, 1, '#eea874')
     px(11, 17, 2, 7, '#8d4329')
   })
-  return [shelf, desk, monitor, printer, telescope, fireplace, nightstand, bench, chest, tripod, phone, plant(14, 188), plant(326, 188)]
+  return [shelf, desk, monitor, printer, telescope, onSafe, nightstand, bench, chest, tripod, phone, plant(14, 188), plant(326, 188)]
 }
 
 /** The bed, drawn on its own so the blanket can cover whoever is asleep. */
@@ -522,7 +509,7 @@ export function makeBackground(): HTMLCanvasElement {
     const sh = (x: number, y: number, w: number, h: number) => px(x, y, w, h, 'rgba(60,25,10,0.24)')
     sh(14, 78, 46, 4); sh(70, 82, 74, 4); sh(238, 80, 52, 4); sh(289, 83, 17, 3); sh(158, 82, 24, 3)
     sh(11, 145, 44, 4); sh(11, 183, 28, 3); sh(186, 151, 23, 4); sh(315, 181, 24, 3); sh(303, 118, 38, 5); sh(14, 211, 18, 1); sh(326, 211, 18, 1)
-    // Round rug in front of the fire
+    // Round rug in front of the safe
     const oval = (cx: number, cy: number, rx: number, ry: number, c: string) => {
       for (let y = -ry; y <= ry; y++) {
         const w = Math.floor(rx * Math.sqrt(1 - (y * y) / (ry * ry)))

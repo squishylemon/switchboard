@@ -2,14 +2,19 @@
 // left; dictation, voice replies and send on the right; folder, account and permission mode
 // below on the left; model, effort and fast mode below on the right.
 import { memo, useEffect, useRef, useState } from 'react'
-import { ArrowUp, AudioLines, CircleUserRound, Copy, FileText, Folder, FolderOpen, LoaderCircle, Mic, Plus, Settings2, ShieldCheck, Square, X } from 'lucide-react'
+import { ArrowUp, AudioLines, Building2, CircleUserRound, Copy, FileText, Folder, FolderKanban, FolderOpen, LoaderCircle, Mic, Plug, Plus, Settings2, ShieldCheck, Square, UserRound, X } from 'lucide-react'
+import { connectorLabel } from '../../../shared/connectors'
+import { LITE } from '../../../shared/edition'
+import { projectFinder } from '../../../shared/projects'
 import { EFFORT_LABEL, NEWEST_MODELS, type Effort, type ModelOption, type PermissionMode } from '../../../shared/types'
 import { api } from '../api'
 import { MAX_ATTACHMENTS, fmtBytes, toAttachment, type PendingAttachment } from '../attachments'
-import { supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
+import { NEW_SESSION, supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
 import { accountColor, basename, fmtPct, isLimited, usageScore } from '../util'
 import { stopSpeaking } from '../voice'
+import { CONNECTOR_STATUS } from './ExtensionsTab'
 import { Dropdown, MenuHeading, MenuItem, MenuSeparator, SubMenu } from './Menu'
+import { useSlashMenu } from './SlashMenu'
 
 export const MODES: { value: PermissionMode; label: string; desc: string }[] = [
   { value: 'default', label: 'Ask before acting', desc: 'Asks before edits, commands and web access' },
@@ -126,10 +131,13 @@ function FastSwitch({ prefs, set }: { prefs: ComposerPrefs; set: (p: Partial<Com
   return <button role="switch" aria-checked={on} aria-label="Fast mode" title={title} className="switch" disabled={!ok} onClick={() => set({ fast: !prefs.fast })} />
 }
 
-function FolderChip({ sessionKey, cwd }: { sessionKey: string; cwd: string }) {
+function FolderChip({ sessionKey, projectId, cwd }: { sessionKey: string; projectId?: string; cwd: string }) {
   const sessions = useApp((s) => s.sessions)
-  const isNew = sessionKey === '__new'
-  const recent = [...new Set(sessions.map((s) => s.cwd).filter(Boolean))].filter((c) => c !== cwd).slice(0, 8)
+  const project = useApp((s) => s.projects.find((p) => p.id === projectId))
+  const isNew = sessionKey === NEW_SESSION || !!projectId
+  const folders = (project ? project.folders : [...new Set(sessions.map((s) => s.cwd).filter(Boolean))]).filter((c) => c !== cwd).slice(0, 8)
+  const pick = (folder: string) =>
+    projectId ? useApp.setState((s) => ({ projectFolders: { ...s.projectFolders, [projectId]: folder } })) : useApp.getState().setDraftCwd(folder)
   const reveal = isWin ? 'Open in File Explorer' : navigator.userAgent.includes('Mac') ? 'Show in Finder' : 'Open folder'
   return (
     <Dropdown
@@ -145,19 +153,21 @@ function FolderChip({ sessionKey, cwd }: { sessionKey: string; cwd: string }) {
       {(close) =>
         isNew ? (
           <>
-            {recent.length > 0 && <MenuHeading>Recent folders</MenuHeading>}
-            {recent.map((c) => (
-              <MenuItem key={c} icon={<Folder size={15} />} description={c} onSelect={() => { useApp.getState().setDraftCwd(c); close() }}>
-                {basename(c)}
-              </MenuItem>
-            ))}
-            {recent.length > 0 && <MenuSeparator />}
+            {folders.length > 0 && <MenuHeading>{project ? 'Project folders' : 'Recent folders'}</MenuHeading>}
+            <div className="menu-scroll">
+              {folders.map((c) => (
+                <MenuItem key={c} icon={<Folder size={15} />} description={c} onSelect={() => { pick(c); close() }}>
+                  {basename(c)}
+                </MenuItem>
+              ))}
+            </div>
+            {folders.length > 0 && <MenuSeparator />}
             <MenuItem
               icon={<FolderOpen size={15} />}
               onSelect={async () => {
                 close()
                 const p = await api.pickFolder(cwd)
-                if (p) useApp.getState().setDraftCwd(p)
+                if (p) pick(p)
               }}
             >
               Choose a folder…
@@ -175,6 +185,95 @@ function FolderChip({ sessionKey, cwd }: { sessionKey: string; cwd: string }) {
           </>
         )
       }
+    </Dropdown>
+  )
+}
+
+/** Shown where the office isn't in view but its team is what works on the messages. */
+function StudioChip({ sessionKey, projectId }: { sessionKey: string; projectId?: string }) {
+  const name = useApp((s) => (s.office?.founded ? s.office.name : null))
+  const joined = useApp((s) => !!s.office?.sessions.includes(sessionKey))
+  const inOffice = useApp((s) => s.view === 'office')
+  // A project's page covers the office; what's sent from it still goes there.
+  if (name === null || (inOffice ? !projectId : !joined)) return null
+  const leave = () => {
+    if (inOffice) useApp.getState().setView('chat')
+    else api.office.assign(sessionKey, false).catch((e) => useApp.getState().showToast(e.message))
+  }
+  return (
+    <Dropdown
+      label="Studio"
+      buttonTitle={`${name} works on this`}
+      button={
+        <>
+          <Building2 size={15} />
+          <span>Studio</span>
+        </>
+      }
+    >
+      {(close) => (
+        <>
+          <MenuHeading>{name}</MenuHeading>
+          {!inOffice && (
+            <MenuItem icon={<Building2 size={15} />} description="See who is working on it" onSelect={() => { close(); useApp.getState().setView('office') }}>
+              Show the office
+            </MenuItem>
+          )}
+          <MenuItem icon={<UserRound size={15} />} description="Claude does the next messages alone" onSelect={() => { leave(); close() }}>
+            Work without the studio
+          </MenuItem>
+        </>
+      )}
+    </Dropdown>
+  )
+}
+
+/** Which project a session is in. Shown once there is a project. */
+function ProjectChip({ sessionKey, cwd }: { sessionKey: string; cwd: string }) {
+  const projects = useApp((s) => s.projects)
+  const assigned = useApp((s) => (sessionKey === NEW_SESSION ? s.draftProject : s.sessionProjects[sessionKey]))
+  if (!projects.length) return null
+  const current = projectFinder(projects)(assigned, cwd)
+  const pick = (id: string) => {
+    if (sessionKey === NEW_SESSION) useApp.setState({ draftProject: id })
+    else api.assignProject(sessionKey, id).catch((e) => useApp.getState().showToast(e.message))
+  }
+  return (
+    <Dropdown
+      label="Project"
+      buttonClass="chip-btn project-chip"
+      buttonTitle={current ? `In the project ${current.name}` : 'Not in a project'}
+      button={
+        <>
+          <FolderKanban size={15} />
+          {current && <span>{current.name}</span>}
+        </>
+      }
+    >
+      {(close) => (
+        <>
+          <MenuHeading>Project</MenuHeading>
+          <div className="menu-scroll">
+            {projects.map((p) => (
+              <MenuItem key={p.id} checked={p.id === current?.id} onSelect={() => { pick(p.id); close() }}>
+                {p.name}
+              </MenuItem>
+            ))}
+            <MenuItem checked={!current} onSelect={() => { pick(''); close() }}>
+              No project
+            </MenuItem>
+          </div>
+          <MenuSeparator />
+          {current && (
+            <MenuItem icon={<FolderKanban size={15} />} onSelect={() => useApp.getState().openProject(current.id)}>
+              Open project
+            </MenuItem>
+          )}
+          <MenuItem icon={<Plus size={15} />} onSelect={() => { close(); useApp.setState({ projectDialog: { id: null, for: sessionKey, folder: cwd } }) }}>
+            New project…
+          </MenuItem>
+        </>
+      )}
     </Dropdown>
   )
 }
@@ -226,6 +325,71 @@ function AccountChip({ prefs, set, current }: { prefs: ComposerPrefs; set: (p: P
           <MenuSeparator />
           <MenuItem icon={<Settings2 size={15} />} onSelect={() => { close(); useApp.getState().openSettings('accounts') }}>
             Manage accounts…
+          </MenuItem>
+        </>
+      )}
+    </Dropdown>
+  )
+}
+
+/** The folder's connectors, looked up while the menu is open. */
+function ConnectorItems({ accountId, sessionId, cwd }: { accountId: string; sessionId?: string; cwd: string }) {
+  const ext = useApp((s) => s.extensions)
+  const [busy, setBusy] = useState('')
+  const toast = (e: Error) => useApp.getState().showToast(e.message)
+  useEffect(() => {
+    api.openExtensions(accountId, cwd, sessionId).catch(toast)
+    return () => void api.closeExtensions().catch(() => {})
+  }, [accountId, cwd, sessionId])
+  const mine = ext?.cwd === cwd ? ext : null
+  if (!mine?.connectors.length) return <MenuHeading>{!mine || mine.loading ? 'Looking for connectors…' : 'No connectors in this folder'}</MenuHeading>
+  return (
+    <div className="menu-scroll">
+      <MenuHeading>Connectors</MenuHeading>
+      {mine.connectors.map((c) => {
+        const on = c.status !== 'disabled'
+        const signIn = c.status === 'needs-auth'
+        const run = (p: Promise<void>) => {
+          setBusy(c.name)
+          p.catch(toast).finally(() => setBusy(''))
+        }
+        return (
+          <button
+            key={c.name}
+            role="menuitemcheckbox"
+            aria-checked={on}
+            className="menu-item"
+            disabled={busy === c.name}
+            title={c.error ?? (signIn ? 'Sign in with your browser' : on ? 'Turn off in this folder' : 'Turn on in this folder')}
+            onClick={() => run(signIn ? api.signInConnector(c.name) : api.toggleConnector(c.name, !on))}
+          >
+            <span className="menu-label">
+              <span>{connectorLabel(c.name)}</span>
+              <span className={`menu-desc ${c.status}`}>
+                {c.signingIn ? 'Waiting for your browser…' : signIn ? 'Sign in…' : c.status === 'connected' ? `${c.tools.length} ${c.tools.length === 1 ? 'tool' : 'tools'}` : CONNECTOR_STATUS[c.status].text}
+              </span>
+            </span>
+            <span className="switch" aria-checked={on} aria-hidden />
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function ConnectorsChip({ prefs, current, sessionKey, cwd }: { prefs: ComposerPrefs; current: string | null; sessionKey: string; cwd: string }) {
+  const accounts = useApp((s) => s.accounts)
+  const signedIn = accounts.filter((a) => a.loggedIn)
+  const account = signedIn.find((a) => a.id === (prefs.accountId ?? current)) ?? signedIn[0]
+  if (!account || !cwd) return null
+  return (
+    <Dropdown label="Connectors" buttonTitle="Connectors: apps and services Claude can use here" button={<Plug size={15} />}>
+      {(close) => (
+        <>
+          <ConnectorItems accountId={account.id} sessionId={sessionKey.startsWith(NEW_SESSION) ? undefined : sessionKey} cwd={cwd} />
+          <MenuSeparator />
+          <MenuItem icon={<Settings2 size={15} />} onSelect={() => { close(); useApp.getState().openSettings('extensions') }}>
+            Plugins & connectors…
           </MenuItem>
         </>
       )}
@@ -328,7 +492,19 @@ function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolea
   )
 }
 
-export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, currentAccount }: { sessionKey: string; cwd: string; busy: boolean; onStop: () => void; currentAccount: string | null }) {
+interface ComposerProps {
+  sessionKey: string
+  /** On a project's page: the project new sessions go in. */
+  projectId?: string
+  cwd: string
+  busy: boolean
+  onStop: () => void
+  currentAccount: string | null
+  /** What an empty box says while nothing is running. */
+  placeholder?: string
+}
+
+export const Composer = memo(function Composer({ sessionKey, projectId, cwd, busy, onStop, currentAccount, placeholder = 'Ask Claude to do something' }: ComposerProps) {
   const draft = useApp((s) => s.drafts[sessionKey]) ?? EMPTY
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
   const voice = useApp((s) => s.settings?.voice)
@@ -411,9 +587,28 @@ export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, 
     }
   }, [sessionKey])
 
+  const slash = useSlashMenu({
+    text: draft.text,
+    accountId: prefs.accountId ?? currentAccount,
+    cwd,
+    pick: (text) => {
+      setDraft({ text })
+      ta.current?.focus()
+    }
+  })
+
   const hasContent = !!draft.text.trim() || draft.attachments.length > 0
   const submit = async () => {
     if (!hasContent || sending || reading) return
+    if (/^\/(clear|new|reset)$/.test(draft.text.trim())) {
+      // Claude Code would carry on under another id, which this session couldn't follow.
+      setDraft({ text: '' })
+      if (!sessionKey.startsWith(NEW_SESSION)) {
+        useApp.getState().setDraftCwd(cwd)
+        useApp.getState().openSession(null)
+      }
+      return
+    }
     if (busy) {
       // Claude is mid-turn: hold the message and send it when the turn finishes.
       useApp.getState().enqueue(sessionKey, draft.text.trim(), draft.attachments)
@@ -442,6 +637,7 @@ export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, 
     <div className="composer-area">
       <QueuedMessages sessionKey={sessionKey} busy={busy} />
       <div className="composer">
+        {slash.menu}
         {(draft.attachments.length > 0 || reading > 0) && (
           <div className="attach-tray">
             {draft.attachments.map((a) => (
@@ -472,7 +668,7 @@ export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, 
             ref={ta}
             value={draft.text}
             rows={1}
-            placeholder={busy ? 'Claude is working. You can write your next message.' : 'Ask Claude to do something'}
+            placeholder={busy ? 'Claude is working. You can write your next message.' : placeholder}
             aria-label="Message"
             onChange={(e) => setDraft({ text: e.target.value })}
             onPaste={(e) => {
@@ -483,7 +679,11 @@ export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, 
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.nativeEvent.isComposing) return
+              if (slash.onKey(e)) {
+                e.preventDefault()
+                e.stopPropagation()
+              } else if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 submit()
               }
@@ -525,9 +725,12 @@ export const Composer = memo(function Composer({ sessionKey, cwd, busy, onStop, 
         </div>
       </div>
       <div className="composer-foot">
-        <FolderChip sessionKey={sessionKey} cwd={cwd} />
+        <FolderChip sessionKey={sessionKey} projectId={projectId} cwd={cwd} />
+        {!projectId && <ProjectChip sessionKey={sessionKey} cwd={cwd} />}
+        {!LITE && <StudioChip sessionKey={sessionKey} projectId={projectId} />}
         <AccountChip prefs={prefs} set={set} current={currentAccount} />
         <ModeChip prefs={prefs} set={set} />
+        <ConnectorsChip prefs={prefs} current={currentAccount} sessionKey={sessionKey} cwd={cwd} />
         <div className="spacer" />
         <ModelMenu prefs={prefs} set={set} />
         <FastSwitch prefs={prefs} set={set} />

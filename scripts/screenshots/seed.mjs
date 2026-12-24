@@ -1,9 +1,11 @@
-// Builds a throwaway Switchboard data folder full of made-up accounts and sessions, so the
-// README screenshots never show anyone's real email, projects or history.
+// Builds a throwaway Switchboard data folder full of made-up accounts, sessions and projects, and a
+// studio, so the README screenshots never show anyone's real email, projects or history.
 //   node scripts/screenshots/seed.mjs <emptyDir>
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { cantPlace, dayOf } from '../../src/shared/office.ts'
 
 const demo = resolve(process.argv[2] ?? '.demo')
 const shared = join(demo, '.claude')
@@ -30,11 +32,78 @@ const profiles = [
   { id: idForHue(3), label: 'Side project', email: 'sam.builds@example.com', organization: null, subscriptionType: 'pro', fiveHour: 100, sevenDay: 63, limited: true }
 ]
 
+// --- Connectors and plugins ----------------------------------------------------------------
+
+const tools = (readOnly, ...names) => names.map((name) => ({ name, ...(readOnly ? { annotations: { readOnly: true } } : {}) }))
+const connectors = [
+  { name: 'github', status: 'connected', scope: 'dynamic', config: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' }, tools: [...tools(true, 'get_issue', 'list_pull_requests', 'search_code'), ...tools(false, 'create_pull_request', 'add_comment')] },
+  { name: 'staging-db', status: 'connected', scope: 'dynamic', config: { type: 'stdio', command: 'npx', args: ['-y', 'postgres-mcp', '--read-only'] }, tools: tools(true, 'query', 'describe_table') },
+  { name: 'claude.ai Linear', status: 'connected', scope: 'claudeai', config: { type: 'claudeai-proxy', url: 'https://mcp.linear.app/mcp' }, tools: [...tools(true, 'list_issues', 'get_issue'), ...tools(false, 'create_issue')] },
+  { name: 'claude.ai Figma', status: 'needs-auth', scope: 'claudeai', config: { type: 'claudeai-proxy', url: 'https://mcp.figma.com/mcp' }, tools: [] }
+]
+// The first two were added in regular Claude Code, so every account has them.
+mkdirSync(shared, { recursive: true })
+writeFileSync(join(shared, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries(connectors.slice(0, 2).map((c) => [c.name, c.config])) }, null, 2))
+
+const plugins = [
+  ['release-notes', '1.4.0', true, 'Writes release notes from the commits since the last tag.', { commands: ['release-notes.md'], skills: ['changelog-style'] }],
+  ['api-reviewer', '2.1.0', true, 'Checks API changes for breaking ones before they ship.', { agents: ['api-reviewer.md'], commands: ['review-api.md'] }]
+].map(([name, version, enabled, description, parts]) => {
+  const dir = join(shared, 'plugins', 'cache', 'acme-tools', name, version)
+  mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
+  writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name, version, description }))
+  for (const [part, files] of Object.entries(parts)) {
+    for (const f of files) {
+      const file = part === 'skills' ? join(dir, part, f, 'SKILL.md') : join(dir, part, f)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, `---\ndescription: ${description}\n---\n`)
+    }
+  }
+  return { id: `${name}@acme-tools`, version, scope: 'user', enabled, installPath: dir }
+})
+const extensions = {
+  connectors,
+  plugins,
+  offers: [
+    ['release-notes', 'Writes release notes from the commits since the last tag.'],
+    ['api-reviewer', 'Checks API changes for breaking ones before they ship.'],
+    ['browser-tests', 'Turns what you click in the browser into tests, and repairs the ones that broke.'],
+    ['test-gaps', 'Finds code that no test touches, and suggests the cheapest test for it.'],
+    ['sql-explainer', 'Explains slow queries and suggests the index that’s missing.'],
+    ['translations', 'Keeps the texts of every language in step, and marks the ones that need a person.'],
+    ['icon-set', 'Draws icons that match the ones you have.'],
+    ['test-data', 'Makes up customers, orders and invoices that look real.'],
+    ['changelog', 'Sorts merged pull requests into a changelog.']
+  ].map(([name, description]) => ({ pluginId: `${name}@acme-tools`, name, description, version: '1.0.0', marketplaceName: 'acme-tools', source: './' })),
+  commands: [
+    ['review', 'Review a pull request', '[number]'],
+    ['security-review', 'Look for security problems in your changes', ''],
+    ['init', 'Write a CLAUDE.md for this project', ''],
+    ['compact', 'Sum up the conversation to make room', '[what to keep]'],
+    ['context', 'Show what fills the context window', ''],
+    ['release-notes:release-notes', 'Write release notes since the last tag', '[tag]'],
+    ['api-reviewer:review-api', 'Check API changes for breaking ones', '[branch]'],
+    ['reproduce', 'Write a failing test for a bug report (project)', '[issue]'],
+    ['deploy-preview', 'Build this branch and open a preview (project)', '']
+  ].map(([name, description, argumentHint]) => ({ name, description, argumentHint }))
+}
+
+// --- What Claude "took pictures of" --------------------------------------------------------------
+
+const pages = join(demo, 'pages')
+const electron = join(import.meta.dirname, '../../node_modules/electron/dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
+const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env
+execFileSync(electron, [join(import.meta.dirname, 'pages.mjs'), pages], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+const picture = (name) => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: readFileSync(join(pages, `${name}.png`)).toString('base64') } })
+
+// --- Accounts ------------------------------------------------------------------------------
+
 const accounts = profiles.map((p, i) => {
   const dir = join(demo, 'accounts', p.id)
   mkdirSync(dir, { recursive: true })
   const { id, label, limited, ...identity } = p
   writeFileSync(join(dir, 'demo-account.json'), JSON.stringify(identity, null, 2))
+  writeFileSync(join(dir, 'demo-extensions.json'), JSON.stringify(extensions, null, 2))
   return {
     id,
     label,
@@ -77,7 +146,7 @@ function session(project, title, accountIdx, agoMin, turns) {
       sessionId: id,
       cwd,
       timestamp: new Date(end - (turns.length - i) * 40_000).toISOString(),
-      message: role === 'user' ? { role, content } : { id: `msg_${++clock}`, role, model: 'claude-opus-5-5', content, usage: demoUsage(i) }
+      message: role === 'user' ? { role, content } : { id: `msg_${++clock}`, role, model: 'claude-opus-5-6', content, usage: demoUsage(i) }
     }
     parent = uuid
     return JSON.stringify(entry)
@@ -138,7 +207,26 @@ session('acme-web', 'Fix proration rounding in billing', 0, 26, quick(
   'Customers upgrading mid-cycle are sometimes charged a cent too much. Can you look into it?',
   "Sure. The proration logic lives in `src/billing/proration.ts`. Send me the go-ahead and I'll run the billing tests to reproduce it."
 ))
-session('acme-web', 'Dark mode for the settings pages', 1, 95, quick('Add dark mode support to the settings pages.', 'Dark mode now follows the system setting on every settings page.'))
+
+// Pictures and a recording in the conversation. The recording is a file the command wrote, so its time has to fit.
+const film = join(code, 'acme-web', 'test-results', 'dark-mode.webm')
+session('acme-web', 'Dark mode for the invoices page', 1, 95, [
+  ['user', 'Give the invoices page a dark mode. Show me what it looks like, on a phone too.'],
+  ['assistant', [text('I’ll add the dark colours as tokens, then open the page and look at it.')]],
+  ...call('Read', { file_path: `${P}\\src\\styles\\tokens.css` }, ':root {\n  --bg: #f5f6f9;\n  --card: #ffffff;\n}'),
+  ...call('Edit', { file_path: `${P}\\src\\styles\\tokens.css`, old_string: '  --card: #ffffff;\n}', new_string: "  --card: #ffffff;\n}\n\n:root[data-theme='dark'] {\n  --bg: #13161c;\n  --card: #1b1f28;\n  --line: #2b313d;\n  --text: #e9ecf2;\n  --muted: #98a2b4;\n  --accent: #7d9bff;\n}" }, 'The file has been updated.'),
+  ...call('Write', { file_path: `${P}\\src\\components\\ThemeSwitch.tsx`, content: "import { useTheme } from '../hooks/useTheme'\n\nexport function ThemeSwitch() {\n  const [theme, setTheme] = useTheme()\n  const dark = theme === 'dark'\n  return (\n    <button role=\"switch\" aria-checked={dark} aria-label=\"Dark mode\" onClick={() => setTheme(dark ? 'light' : 'dark')}>\n      <Sun /> <Moon />\n    </button>\n  )\n}\n" }, 'File created successfully.'),
+  ...call('mcp__playwright__browser_take_screenshot', { filename: 'invoices-light.png' }, [picture('light')]),
+  ...call('mcp__playwright__browser_take_screenshot', { filename: 'invoices-dark.png' }, [picture('dark')]),
+  ...call('mcp__playwright__browser_take_screenshot', { filename: 'invoices-phone.png', width: 390 }, [picture('phone')]),
+  ...call('Bash', { command: 'npx playwright test dark-mode --video', description: 'Record the switch in action' }, '  ✓ dark-mode.spec.ts (2.4s)\n\n  Video: test-results/dark-mode.webm'),
+  ['assistant', [text('The invoices page now has a **dark mode**. The switch at the top right turns it on, and the page remembers your choice.\n\n- Every text has at least a 4.5 to 1 contrast, the coloured labels too.\n- On a phone the table turns into cards, and nothing scrolls sideways.')]]
+])
+mkdirSync(dirname(film), { recursive: true })
+writeFileSync(film, readFileSync(join(pages, 'dark-mode.webm')))
+utimesSync(film, new Date(now - 95 * MIN - 100_000), new Date(now - 95 * MIN - 100_000))
+// This one runs into its account's limit when it goes on.
+session('docs-site', 'Upgrade guide for version 3', 1, 12, quick('Outline an upgrade guide for version 3.', 'Version 3 has three breaking changes: sign-in tokens, webhook signatures and error codes. I’d give each one a page with a before and an after.'))
 session('acme-web', 'Why is the dashboard slow on first load?', 1, 4 * 60, quick('The dashboard takes 4 seconds on first load. Why?', 'Three requests run one after another. Running them in parallel brings first load to 1.1s.'))
 session('acme-web', 'Upgrade to React 19', 2, 22 * 60, quick('Upgrade the app to React 19.', 'Upgraded. Two components needed changes for the new ref handling.'))
 session('acme-api', 'Rate-limit the public endpoints', 1, 50, quick('Add rate limiting to the public API endpoints.', 'Added a token-bucket limiter: 60 requests a minute per API key.'))
@@ -149,22 +237,128 @@ session('docs-site', 'Fix broken links after the restructure', 2, 3 * DAY / MIN,
 
 // --- Usage history for the Usage tab --------------------------------------------------------
 
+// Together it's more than the safe in the room can hold.
+const M = 1_000_000
 const stats = {}
 accounts.forEach((a, i) => {
   stats[a.id] = {}
   for (let d = 13; d >= 0; d--) {
-    const day = new Date(now - d * DAY).toISOString().slice(0, 10)
     const k = (1 + Math.sin(d * 1.7 + i * 2)) * (3 - i) + 2
-    stats[a.id][day] = {
-      turns: Math.round(k * 6),
-      inputTokens: Math.round(k * 21_000),
-      outputTokens: Math.round(k * 9_500),
-      cacheReadTokens: Math.round(k * 410_000),
-      cacheWriteTokens: Math.round(k * 38_000),
-      estCostUsd: Math.round(k * 190) / 100
+    const [input, output, read, write] = [k * 30_000, k * 62_000, k * 4_100_000, k * 290_000].map(Math.round)
+    stats[a.id][dayOf(now - d * DAY)] = {
+      turns: Math.round(k * 6), inputTokens: input, outputTokens: output, cacheReadTokens: read, cacheWriteTokens: write,
+      estCostUsd: Math.round((input * 4 + output * 20 + read * 0.2 + write * 5) / 10_000) / 100
     }
   }
 })
+
+// --- The studio in the office view ------------------------------------------------------------
+
+const hex = (list) => list.split(' ').map((c) => `#${c}`)
+/** A desk somebody designed for themselves (Workspace in src/shared/office.ts). */
+const desk = (monitors, editor, [kbCase, keys, accent, glow], [pad0, pad1, pad2], art, o) => ({
+  monitors, bezel: '#23262e', editor: hex(editor),
+  keyboard: { size: o.keyboard, case: `#${kbCase}`, keys: `#${keys}`, accent: `#${accent}`, glow: glow ? `#${glow}` : null },
+  mouse: { shape: o.mouse, color: `#${keys}`, accent: `#${accent}` },
+  pad: { wide: true, pattern: 'art', colors: [`#${pad0}`, `#${pad1}`, `#${pad2}`], art },
+  mug: `#${accent}`, lamp: o.lamp, plant: o.plant, toys: o.toys, strip: glow ? `#${glow}` : null, motto: o.motto
+})
+const PIXELS = {
+  invader: ['0000010000100000', '0000001001000000', '0000011111100000', '0000110110110000', '0001111111111000', '0001011111101000', '0001010000101000', '0000001001000000'],
+  waves: ['0000000000000000', '0110000110000110', '1001001001001001', '0000110000110000', '2200002200002200', '0022220022220022', '0000000000000000', '1111111111111111'],
+  mountains: ['0000000000002200', '0000100000022220', '0001110000002200', '0011111001000000', '0111111111100000', '1111111111110010', '1111111111111111', '2222222222222222'],
+  heart: ['0000110001100000', '0001111011110000', '0001111111110000', '0000111111100000', '0000011111000000', '0000001110000000', '0000000100000000', '0000000000000000'],
+  book: ['0000000000000000', '0011110001111000', '0122221012222100', '0122221012222100', '0122221012222100', '0122221012222100', '0111111111111100', '0000000100000000'],
+  rocket: ['0000000110000000', '0000001111000000', '0000001221000000', '0000001221000000', '0000011111100000', '0000111111110000', '0000101111010000', '0000002222000000']
+}
+const looks = { hair: 0, style: 'short', skin: 0, outfit: 'tee', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }
+const people = [
+  ['mia', 'Mia', 'programmer', { hair: 3, style: 'bun', skin: 2, outfit: 'hoodie', top: 4, glasses: true }, { kind: 'beetle', color: 1 }, ['coffee', 'gamer', 'neat'], 41,
+    desk('triple', '16181d e6e8ec 7aa2f7 9ece6a f7768e', ['23262e', 'e6e8ec', 'f7768e', '7aa2f7'], ['1b2540', '7aa2f7', 'f7768e'], PIXELS.invader, { keyboard: 'split', mouse: 'vertical', lamp: 'moon', plant: 'cactus', toys: ['duck', 'robot'], motto: 'ship it on Thursday' })],
+  ['noor', 'Noor', 'ui', { hair: 2, style: 'long', skin: 3, outfit: 'blazer', top: 5 }, { kind: 'van', color: 3 }, ['tea', 'plants', 'music'], 28,
+    desk('ultrawide', 'fdf6e3 3b3a32 b0478f 2b8a8a d0762b', ['f3e6d2', 'ffffff', 'e08a5a', null], ['f7d9c4', 'e08a5a', '8a5a83'], PIXELS.waves, { keyboard: 'compact', mouse: 'classic', lamp: 'arm', plant: 'bonsai', toys: ['headphones', 'photo'], motto: 'one more pixel' })],
+  ['leo', 'Léo', 'artist2d', { hair: 1, style: 'curly', skin: 4, outfit: 'stripes', top: 1, hat: 'beret', hatColor: 1 }, { kind: 'pickup', color: 5 }, ['cats', 'collector', 'messy'], 33,
+    desk('stacked', '2b213a f4e9ff ff7edb 72f1b8 fede5d', ['3a2b50', 'fede5d', 'ff7edb', 'ff7edb'], ['2b3a67', 'c9d6ff', 'fede5d'], PIXELS.mountains, { keyboard: 'tiny', mouse: 'gaming', lamp: 'lava', plant: 'flower', toys: ['dino', 'plush', 'cube'], motto: 'light from top left' })],
+  ['tomas', 'Tomás', 'writer', { hair: 4, style: 'short', skin: 1, outfit: 'tee', top: 7, pants: 3, beard: true, glasses: true }, { kind: 'sedan', color: 6, extra: 'rack' }, ['books', 'tea', 'joker'], 22,
+    desk('portrait', '1f1a14 f0e2c4 e0a83c 9cc77a d9776a', ['4a3526', 'efe0c2', '9cc77a', null], ['31431f', 'efe0c2', 'e0a83c'], PIXELS.book, { keyboard: 'compact', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'photo'], motto: 'cut a third' })],
+  ['ines', 'Ines', 'researcher', { hair: 7, style: 'ponytail', skin: 0, outfit: 'overalls', top: 9, pants: 1 }, { kind: 'sport', color: 2, extra: 'stripes' }, ['night', 'sporty', 'collector'], 17,
+    desk('single', '0d1b2a d8e8ff 7cc4ea f6c945 ef6f6c', ['14233a', '7cc4ea', 'f6c945', '7cc4ea'], ['14233a', 'd8e8ff', 'ef6f6c'], PIXELS.rocket, { keyboard: 'full', mouse: 'gaming', lamp: 'arm', plant: 'none', toys: ['rocket', 'camera', 'figure'], motto: 'source?' })],
+  ['ada', 'Ada', 'tester', { hair: 5, style: 'bob', skin: 0, outfit: 'dress', top: 2 }, { kind: 'hatch', color: 4 }, ['quiet', 'retro', 'books'], 25,
+    desk('crt', '0c1a14 b8f5cf 4fd18b f2c14e ef6f6c', ['d9d2c0', 'efe9da', 'b85c4a', null], ['3d2130', 'ef6f6c', 'f2c14e'], PIXELS.heart, { keyboard: 'full', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'speaker'], motto: 'works on my machine?' })]
+]
+const said = (kind, words, job, days) => ({ id: randomUUID().slice(0, 8), at: now - days * DAY, kind, text: words, job, jobId: null, doing: '', reached: 'next' })
+const workers = people.map(([id, name, role, look, car, traits, jobs, wish], i) => ({
+  id, name, role, look: { ...looks, ...look }, car: { extra: 'none', ...car }, traits, model: '', effort: 'default', hiredAt: now - (12 - i * 2) * DAY, wish, ownDesign: true,
+  bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'], savings: 3.4 * M, owed: 0, paid: jobs * 1.9 * M, tokens: jobs * 1.9 * M, jobs, failed: i % 2, tools: jobs * 17, errors: jobs, files: jobs * 3,
+  added: jobs * 96, removed: jobs * 31, thoughts: jobs * 9, workMs: jobs * 6 * MIN, papers: 4 + ((i * 5) % 9), lastWorkAt: now - 6 * MIN, hunger: 34 + i * 9, thirst: 41 - i * 5, energy: 82 - i * 7, fun: 74 - i * 5,
+  feedback: i ? [] : [said('applause', 'Small functions with a test each. Keep that.', 'Add CSV export', 2), said('criticism', 'Don’t add a package for something ten lines can do.', 'Format invoice dates', 5)],
+  agents: [`${id}-${role}`]
+}))
+const tier = 2
+const items = [
+  // At the back wall
+  ['palm', 15, 14], ['manager', 16, 14], ['books', 20, 14, 1], ['board', 22, 14], ['cabinet', 26, 14, 1], ['printer', 27, 14], ['counter', 30, 14, 1], ['coffee', 33, 14], ['cooler', 34, 14], ['fridge', 35, 14, 2], ['safe', 37, 14], ['server', 41, 14], ['server', 42, 14], ['printer3d', 43, 14],
+  // Desks
+  ['desk', 16, 18, 0, 'mia'], ['desk', 21, 18, 1, 'noor'], ['desk', 26, 18, 2, 'leo'], ['desk', 31, 18, 3, 'tomas'], ['desk', 36, 18, 4, 'ines'], ['desk', 41, 18, 0, 'ada'],
+  // A corner to sit in, one to play in
+  ['carpet', 16, 22, 3], ['sofa', 17, 22, 3], ['armchair', 15, 24, 1], ['coffeetable', 18, 24, 1], ['lamp', 20, 22, 1], ['aquarium', 23, 22], ['cattree', 25, 22, 1], ['plant', 15, 27], ['planter', 24, 27, 1],
+  ['pingpong', 33, 23, 0], ['jukebox', 39, 23], ['arcade', 41, 23, 1], ['arcade', 42, 23, 3], ['beanbag', 40, 26, 2], ['beanbag', 42, 25, 4], ['rug', 39, 24, 2], ['palm', 44, 27, 1], ['cactus', 32, 27],
+  // On the walls
+  ['window', 16, 0], ['neon', 25, 0, 1], ['clock', 29, 0], ['window', 30, 0], ['poster', 34, 0, 3], ['dartboard', 36, 0], ['picture', 42, 0, 2],
+  ['mat', 28, 26, 1]
+].map(([item, x, y, tint = 0, worker], i) => ({ id: `demo-${i}`, item, x, y, turn: 0, tint, ...(worker ? { worker } : {}) }))
+for (const p of items) {
+  const why = cantPlace(p, items, tier, p.id)
+  if (why) throw new Error(`${p.item} at ${p.x}, ${p.y}: ${why}`)
+}
+const done = (who, title, tokens, agoHours, verdict = null, files = [], report = 'Done.') => ({
+  id: `toolu_job${title.length}${who}`, worker: who, who: people.find((x) => x[0] === who)[1], sessionId: '', agentId: null, title, brief: '', status: 'done', startedAt: now - agoHours * HOUR - 8 * MIN, endedAt: now - agoHours * HOUR,
+  tokens, tools: 14, errors: 0, rounds: 1, files, report, verdict, context: 0.2
+})
+const jobs = [
+  done('noor', 'Rework the filter bar', 2.6 * M, 30), done('leo', 'Draw the empty state', 1.4 * M, 27, 'applause'), done('ines', 'Compare three CSV libraries', 1.1 * M, 22, 'applause'), done('mia', 'Add CSV export', 3.8 * M, 21, 'applause'),
+  done('ada', 'Try the export with odd names', 2.1 * M, 20), done('tomas', 'Explain the export in the help', 0.9 * M, 19)
+]
+const days = {}
+for (let d = 11; d >= 0; d--) days[dayOf(now - d * DAY)] = { income: 62 * M, clients: (3 + (d % 4)) * M, wages: (18 + ((d * 7) % 23)) * M, overhead: (4 + (d % 3)) * M, upkeep: 12 * M, shop: d % 4 === 1 ? 45 * M : 0 }
+writeFileSync(
+  join(demo, 'office.json'),
+  JSON.stringify({
+    version: 1, founded: now - 12 * DAY, name: 'Acme Studio', funds: 412.6 * M, delivery: 0, overhead: 1.3 * M, rent: 0.4 * M, loan: 0, payday: { every: HOUR, next: now + 38 * MIN }, control: 'auto', tier, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0, 5],
+    items, workers, manager: { feedback: [], papers: 2, thoughts: 60, tokens: 41 * M, jobs: 64 }, jobs, news: [], days, ownDesks: true, sessions: [], countedTo: now, weeks: {}, left: []
+  })
+)
+// What Mia wrote down on an earlier job
+mkdirSync(join(demo, 'office'), { recursive: true })
+writeFileSync(
+  join(demo, 'office', 'thoughts-mia.json'),
+  JSON.stringify([
+    ['The table only has the page you’re looking at. The export has to fetch every page with the same filters, or people get 50 rows and don’t notice.', 'Reading useInvoices.ts'],
+    ['Names with commas would break the columns. So every field gets quotes, and quotes inside are doubled.', 'Writing csv.ts'],
+    ['Dates as `2026-12-22`: spreadsheets in every country read those the same way.', 'Editing csv.ts'],
+    ['Accents were wrong when I opened it in a spreadsheet. It wants a marker at the start of the file.', 'Run the export tests']
+  ].map(([text, then], i) => ({ at: now - 21 * HOUR - (7 - i) * MIN, text, jobId: jobs[3].id, job: jobs[3].title, then })))
+)
+
+// --- A theme of their own ---------------------------------------------------------------------
+
+mkdirSync(join(demo, 'themes'), { recursive: true })
+writeFileSync(
+  join(demo, 'themes', 'harbour.json'),
+  JSON.stringify(
+    {
+      name: 'Harbour',
+      extends: 'slate',
+      colors: {
+        background: '#10212b', sidebar: '#0b1922', surface: '#152a36', raised: '#1c3644', menu: '#1c3644', border: '#1f3b4a', borderStrong: '#2f5366', text: '#e6f1f2', textMuted: '#9dbac2', textFaint: '#6d8d97',
+        accent: '#ff8a5c', accentText: '#1b0f08', control: '#4fc3b8', userBubble: '#1d4150', composer: '#17303d', composerBorder: '#2f5366', codeBackground: '#0b1922'
+      },
+      shape: { radius: 10, radiusLarge: 18 }
+    },
+    null,
+    2
+  ) + '\n'
+)
 
 // --- State ----------------------------------------------------------------------------------
 
@@ -187,10 +381,20 @@ writeFileSync(
         denyRules: ['Bash(git push --force:*)'],
         notifyOnPermission: false,
         usagePollMinutes: 60,
-        lastCwd: join(code, 'acme-web')
+        lastCwd: join(code, 'acme-web'),
+        autoUpdate: false,
+        autoUpdateClaude: false
       },
       accounts,
       sessionAccounts,
+      projects: [
+        {
+          id: 'demo-launch', name: 'Spring launch', folders: [join(code, 'acme-web'), join(code, 'acme-api')], url: 'https://claude.ai/code/projects/browse', createdAt: now - 9 * DAY,
+          instructions: 'Acme makes invoicing software for small shops. Version 3 goes out on 2 March.\n\nUse the tokens in src/styles, never raw colours. Every change needs a test, and a line in the changelog.'
+        }
+      ],
+      sessionProjects: {},
+      lastVersion: '0.2.1', // so that the list of what's new opens
       usage: {},
       stats,
       rr: 0

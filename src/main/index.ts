@@ -1,17 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
 import { basename, join } from 'node:path'
-import { toolSummary } from './cli'
+import { APP_ID, APP_NAME, LITE } from '../shared/edition'
+import { toolSummary } from '../shared/tools'
 import { existsSync } from 'node:fs'
-import { DEFAULT_MODELS, NEWEST_MODELS, type ModelOption, type PermissionDecision, type SendRequest, type Settings } from '../shared/types'
+import { connectorLabel, toolLabel } from '../shared/connectors'
+import type { Candidate } from '../shared/office'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type Settings } from '../shared/types'
 import { AccountManager } from './accounts'
 import { emit } from './events'
+import { Extensions } from './extensions'
 import { allLogs, log } from './log'
 import { claudeVersion, dataDir, findClaude } from './paths'
 import semver from 'semver'
 import { Installer, updateClaude } from './installer'
+import { clearMcpConfigFiles } from './mcp'
 import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
+import { assignProject, listProjects, removeProject, saveProject } from './projects'
+import { NoOffice } from './noOffice'
+import { Office } from './office'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
+import { openSplash } from './splash'
 import { store } from './store'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
@@ -20,9 +29,19 @@ import { Updater } from './updater'
 // there. Keep it out of resources/: electron-vite treats that as a public dir and leaves files in place.
 import windowIcon from './assets/icon.png?asset'
 
-// With a custom data folder, keep Chromium's profile (localStorage, caches) there too, so a dev
-// or demo instance never shares UI state with the real one.
-if (process.env.SWITCHBOARD_DATA_DIR) app.setPath('userData', join(dataDir(), 'chromium'))
+// Two at a time would overwrite each other's data. That goes for the two editions as well, because
+// they keep it in the same folder.
+const alone = app.requestSingleInstanceLock({ app: APP_NAME })
+if (!alone) {
+  console.log(`Switchboard is already open with the data in ${dataDir()}. Set SWITCHBOARD_DATA_DIR to open another one with data of its own.`)
+  app.exit()
+}
+
+// Windows takes the taskbar icon and the name on notifications from the Start menu shortcut with this
+// ID, so it has to be the one the installer gave it. Electron adds a shortcut for any app that shows a
+// notification, so running from source needs another ID: with the same one, the installed app would
+// get the icon of node_modules' electron.exe.
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID : `${APP_ID}.dev`)
 
 registerMediaScheme()
 
@@ -87,6 +106,9 @@ function scheduleClaudeUpdates(delay = 20 * 1000): void {
 
 const accounts = new AccountManager(() => claudePath)
 const runner = new SessionRunner(accounts, () => claudePath, () => claudeVer)
+const office = LITE ? null : new Office(accounts, () => claudePath)
+runner.office = office ?? new NoOffice()
+const extensions = new Extensions(accounts, runner, () => claudePath)
 const updater = new Updater()
 accounts.onModels = (m) => {
   if (!m.length) return
@@ -119,9 +141,10 @@ runner.onPermissionRequest = (pr, cwd) => {
   if (!store.data.settings.notifyOnPermission || !Notification.isSupported()) return
   const title = listSessions().find((s) => s.id === pr.sessionId)?.title ?? basename(cwd)
   const what =
-    pr.toolName === 'AskUserQuestion' ? 'Claude has a question for you'
+    pr.elicit ? `${connectorLabel(pr.elicit.server)} has a question for you`
+      : pr.toolName === 'AskUserQuestion' ? 'Claude has a question for you'
       : pr.toolName === 'ExitPlanMode' ? 'Claude wants you to approve a plan'
-      : `Allow ${pr.displayName ?? pr.toolName}${toolSummary(pr.toolName, pr.input) ? ': ' + toolSummary(pr.toolName, pr.input).slice(0, 120) : ''}?`
+      : `Allow ${pr.displayName ?? toolLabel(pr.toolName)}${toolSummary(pr.toolName, pr.input) ? ': ' + toolSummary(pr.toolName, pr.input).slice(0, 120) : ''}?`
   const note = new Notification({ title: `${title} needs your approval`, body: what, silent: false })
   activeNotes.add(note) // keep a reference so the click handler isn't garbage-collected
   const done = () => activeNotes.delete(note)
@@ -138,7 +161,22 @@ runner.onPermissionRequest = (pr, cwd) => {
 
 const TITLEBAR_HEIGHT = 40
 
-function createWindow(): void {
+let mainWindow: BrowserWindow | null = null
+/** False while an update installs before the window opens. */
+let opened = false
+
+app.on('second-instance', (_e, _argv, _cwd, other) => {
+  if (opened && !mainWindow) return createWindow(true)
+  const win = opened ? mainWindow : BrowserWindow.getAllWindows().find((w) => w.isVisible())
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  const name = (other as { app?: string } | null)?.app
+  if (name && name !== APP_NAME) emit({ type: 'notice', text: `${name} uses the same accounts and sessions, so only one of the two can be open. Close ${APP_NAME} first.` })
+})
+
+function createWindow(show: boolean): void {
   // No system title bar: the app draws its own top bar and the theme colours the window buttons.
   const chrome =
     process.platform === 'darwin'
@@ -152,7 +190,8 @@ function createWindow(): void {
     height: 920,
     minWidth: 960,
     minHeight: 600,
-    title: 'Switchboard',
+    show,
+    title: APP_NAME,
     backgroundColor: store.data.ui.background,
     autoHideMenuBar: true,
     ...chrome,
@@ -175,6 +214,8 @@ function createWindow(): void {
     }
   })
   win.on('focus', () => win.flashFrame(false))
+  win.on('closed', () => mainWindow === win && (mainWindow = null))
+  mainWindow = win
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -187,6 +228,34 @@ function handle(channel: string, fn: (...args: any[]) => any): void {
       return { ok: false, error: (err as Error).message }
     }
   })
+}
+
+/** What the office view asks for. Switchboard Lite has none. */
+function registerOffice(office: Office): void {
+  handle('office:state', () => office.state())
+  handle('office:live', () => office.liveNow())
+  handle('office:found', (name: string) => office.found(name))
+  handle('office:reset', () => office.reset())
+  handle('office:change', (patch: Parameters<Office['change']>[0]) => office.change(patch))
+  handle('office:assign', (sessionId: string, on: boolean) => office.assign(sessionId, on))
+  handle('office:watch', (on: boolean) => office.watch(on))
+  handle('office:buy', (p: Parameters<Office['buy']>[0]) => office.buy(p))
+  handle('office:move', (id: string, x: number, y: number, turn: number, tint?: number) => office.move(id, x, y, turn, tint))
+  handle('office:sell', (id: string) => office.sell(id))
+  handle('office:decorate', (what: 'wall' | 'floor', n: number) => office.decorate(what, n))
+  handle('office:expand', () => office.expand())
+  handle('office:hire', (c: Candidate, o: { model: string; effort: Effort }) => office.hire(c, o))
+  handle('office:worker', (id: string, patch: Parameters<Office['changeWorker']>[1]) => office.changeWorker(id, patch))
+  handle('office:letGo', (id: string) => office.letGo(id))
+  handle('office:feedback', (id: string, kind: 'applause' | 'criticism', text: string, jobId: string | null, redo?: boolean) => office.feedback(id, kind, text, jobId, redo))
+  handle('office:forget', (id: string, feedbackId: string) => office.forget(id, feedbackId))
+  handle('office:thoughts', (id: string) => office.thoughtsOf(id))
+  handle('office:papers', (id: string) => office.filePapers(id))
+  handle('office:job', (id: string) => office.job(id))
+  handle('office:did', (id: string, gives: Parameters<Office['did']>[1]) => office.did(id, gives))
+  handle('office:collect', () => office.collect())
+  handle('office:pay', (id: string) => office.pay(id))
+  handle('office:bills', () => office.payBills())
 }
 
 function registerIpc(): void {
@@ -222,6 +291,12 @@ function registerIpc(): void {
   handle('update:state', () => updater.get())
   handle('update:check', () => updater.check())
   handle('update:install', () => updater.install())
+  handle('update:skip', () => updater.skip())
+  handle('update:from', () => {
+    const v = updatedFrom
+    updatedFrom = null
+    return v
+  })
 
   handle('accounts:list', () => accounts.views())
   handle('accounts:add', (label: string) => {
@@ -248,6 +323,26 @@ function registerIpc(): void {
   handle('sessions:interrupt', (id: string) => runner.interrupt(id))
   handle('sessions:permission', (sid: string, rid: string, decision: PermissionDecision) => runner.respondPermission(sid, rid, decision))
   handle('sessions:runtimes', () => runner.runtimes())
+
+  handle('projects:list', () => listProjects())
+  handle('projects:save', (id: string | null, input: ProjectInput) => saveProject(id, input))
+  handle('projects:remove', (id: string) => removeProject(id))
+  handle('projects:assign', (sessionId: string, projectId: string) => assignProject(sessionId, projectId))
+
+  handle('extensions:open', (accountId: string, cwd: string, sessionId?: string) => extensions.open(accountId, cwd, sessionId))
+  handle('extensions:close', () => extensions.close())
+  handle('extensions:toggle', (name: string, on: boolean) => extensions.toggle(name, on))
+  handle('extensions:signIn', (name: string) => extensions.signIn(name))
+  handle('extensions:signOut', (name: string) => extensions.signOut(name))
+  handle('extensions:reconnect', (name: string) => extensions.reconnect(name))
+  handle('extensions:add', (input: ConnectorInput) => extensions.add(input))
+  handle('extensions:remove', (name: string) => extensions.remove(name))
+  handle('extensions:plugin', (action: 'install' | 'uninstall' | 'enable' | 'disable' | 'update', id: string) => extensions.plugin(action, id))
+  handle('extensions:search', (query: string) => extensions.search(query))
+  handle('extensions:addMarketplace', (source: string) => extensions.addMarketplace(source))
+  handle('extensions:commands', (accountId: string | null, cwd: string) => extensions.commands(accountId, cwd))
+
+  if (office) registerOffice(office)
 
   handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
@@ -295,15 +390,27 @@ function registerIpc(): void {
   handle('dictation:start', () => startDictation())
 }
 
-// Windows only shows notifications for an app with an AppUserModelID.
-if (process.platform === 'win32') app.setAppUserModelId('Switchboard')
+/** After an update, the version before it, for the list of what's new. '' for 0.2.1 and older, which didn't note theirs. */
+let updatedFrom: string | null = null
+const ranBefore = store.data.lastVersion ?? (store.isNew ? app.getVersion() : '')
+if (!semver.valid(ranBefore) || semver.gt(app.getVersion(), ranBefore)) updatedFrom = ranBefore
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!alone) return
+  registerIpc()
+  serveMedia()
+  // A newer version installs before the window opens. The window loads in the meantime, so looking for
+  // one takes no extra time. Claude Code has to wait: an update would stop it halfway.
+  const updating = updater.atLaunch(openSplash)
   detectClaude()
   pruneMediaCache()
-  serveMedia()
-  registerIpc()
-  createWindow()
+  clearMcpConfigFiles()
+  createWindow(false)
+  if (await updating) return
+  opened = true
+  mainWindow?.show()
+  store.data.lastVersion = app.getVersion()
+  store.save()
   for (const a of accounts.accounts) {
     try {
       accounts.prepare(a)
@@ -317,13 +424,15 @@ app.whenReady().then(() => {
   updater.schedule()
   scheduleClaudeUpdates()
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(true)
   })
 })
 
 app.on('before-quit', () => {
   if (claudeUpdateTimer) clearTimeout(claudeUpdateTimer)
   stopDictationHelper()
+  extensions.stop()
+  office?.stop()
   runner.shutdown()
   store.flush()
 })

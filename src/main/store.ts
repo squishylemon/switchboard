@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Account, AccountUsage, DayStats, Settings } from '../shared/types'
+import type { Account, AccountUsage, DayStats, Project, Settings } from '../shared/types'
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
 
@@ -10,10 +10,17 @@ interface Persisted {
   accounts: Account[]
   /** Sticky session → account assignment. */
   sessionAccounts: Record<string, string>
+  projects: Project[]
+  /** Sessions put in a project by hand: session → project ('' = kept out of every project). */
+  sessionProjects: Record<string, string>
   usage: Record<string, AccountUsage>
   /** accountId → YYYY-MM-DD → stats */
   stats: Record<string, Record<string, DayStats>>
   rr: number
+  /** The version of Switchboard that ran last. Missing in what 0.2.1 and older saved. */
+  lastVersion?: string
+  /** The update that was started last, to notice when it didn't install. */
+  updateTried?: { version: string; at: number }
   /** Window chrome colours from the last theme, so the next launch opens in the right colours. */
   ui: { background: string; titleBar: { color: string; symbolColor: string } }
 }
@@ -45,6 +52,8 @@ const defaults = (): Persisted => ({
   },
   accounts: [],
   sessionAccounts: {},
+  projects: [],
+  sessionProjects: {},
   usage: {},
   stats: {},
   rr: 0,
@@ -53,6 +62,8 @@ const defaults = (): Persisted => ({
 
 class Store {
   data: Persisted
+  /** Switchboard hasn't run with this data folder before. */
+  readonly isNew: boolean
   private file: string
   private timer: NodeJS.Timeout | null = null
 
@@ -61,7 +72,8 @@ class Store {
     mkdirSync(dir, { recursive: true })
     this.file = join(dir, 'state.json')
     this.data = defaults()
-    if (existsSync(this.file)) {
+    this.isNew = !existsSync(this.file)
+    if (!this.isNew) {
       try {
         const loaded = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Persisted>
         const d = defaults()

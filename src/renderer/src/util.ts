@@ -1,5 +1,7 @@
 import type { AccountUsage, AccountView, DayStats, TokenUsage, TranscriptItem } from '../../shared/types'
 
+export { basename, fmtReset, toolSummary } from '../../shared/tools'
+
 export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 
 /**
@@ -80,21 +82,6 @@ export function fmtRel(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-export function fmtReset(v: string | number | null | undefined): string {
-  if (v == null) return ''
-  const t = typeof v === 'number' ? v : Date.parse(v)
-  if (!Number.isFinite(t)) return ''
-  const d = new Date(t)
-  const sameDay = d.toDateString() === new Date().toDateString()
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  return sameDay ? time : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-}
-
-export function basename(p: string): string {
-  const parts = p.replace(/[\\/]+$/, '').split(/[\\/]/)
-  return parts[parts.length - 1] || p
-}
-
 export function planName(t: string | null | undefined): string {
   if (!t) return ''
   const map: Record<string, string> = { pro: 'Pro', max: 'Max', team: 'Team', enterprise: 'Enterprise', free: 'Free' }
@@ -131,6 +118,10 @@ export function addStats(a: DayStats, b: DayStats): DayStats {
 
 export const totalTokens = (s: DayStats) => s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens
 
+/** Every token recorded, on all accounts. */
+export const statsTotal = (accounts: AccountView[]): number =>
+  accounts.reduce((sum, a) => sum + Object.values(a.stats).reduce((n, day) => n + totalTokens(day), 0), 0)
+
 export function usageScore(u: AccountUsage | null | undefined): number | null {
   if (!u || !u.available) return null
   return Math.max(u.fiveHour?.utilization ?? 0, u.sevenDay?.utilization ?? 0)
@@ -148,33 +139,4 @@ export function combinedUsage(accounts: AccountView[]): { fiveHour: number | nul
 
 export function isLimited(a: AccountView): boolean {
   return !!a.limitedUntil && a.limitedUntil > Date.now()
-}
-
-export function toolSummary(name: string, input: any): string {
-  if (!input || typeof input !== 'object') return ''
-  switch (name) {
-    case 'Bash':
-    case 'PowerShell':
-      return input.command ?? ''
-    case 'Read':
-    case 'Write':
-    case 'Edit':
-    case 'MultiEdit':
-    case 'NotebookEdit':
-      return input.file_path ?? input.notebook_path ?? ''
-    case 'Glob':
-    case 'Grep':
-      return input.pattern ?? ''
-    case 'WebFetch':
-      return input.url ?? ''
-    case 'WebSearch':
-      return input.query ?? ''
-    case 'Task':
-    case 'Agent':
-      return input.description ?? ''
-    case 'TodoWrite':
-      return `${(input.todos ?? []).length} items`
-    default:
-      return input.description ?? input.command ?? input.file_path ?? input.path ?? input.url ?? ''
-  }
 }

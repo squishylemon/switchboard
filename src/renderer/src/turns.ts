@@ -1,4 +1,5 @@
 import type { Block, MediaRef, TokenUsage, TranscriptItem } from '../../shared/types'
+import { AGENT_TOOLS, COMMAND_TOOLS, EDIT_TOOLS, editDelta } from '../../shared/tools'
 import { addUsage, maxUsage, usageTotal } from './util'
 
 export type ToolUse = Extract<Block, { kind: 'tool_use' }>
@@ -115,30 +116,6 @@ export function buildTurns(items: TranscriptItem[], prev: TurnList | null): Turn
   }
   return { items, turns }
 }
-
-/** Lines an edit added and removed, ignoring the unchanged lines around it. */
-export function editDelta(name: string, input: any): { added: number; removed: number } {
-  const lines = (s: unknown) => (typeof s === 'string' && s ? s.replace(/\n$/, '').split('\n') : [])
-  if (name === 'Write') return { added: lines(input?.content).length, removed: 0 }
-  if (name === 'NotebookEdit') return { added: lines(input?.new_source).length, removed: 0 }
-  let added = 0
-  let removed = 0
-  for (const e of Array.isArray(input?.edits) ? input.edits : [input]) {
-    const a = lines(e?.old_string)
-    const b = lines(e?.new_string)
-    let head = 0
-    while (head < a.length && head < b.length && a[head] === b[head]) head++
-    let tail = 0
-    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
-    removed += a.length - head - tail
-    added += b.length - head - tail
-  }
-  return { added, removed }
-}
-
-export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
-export const AGENT_TOOLS = new Set(['Agent', 'Task'])
-export const COMMAND_TOOLS = new Set(['Bash', 'PowerShell'])
 
 export interface TurnSummary {
   /** What Claude did, e.g. "Edited 3 files, ran 2 commands". */

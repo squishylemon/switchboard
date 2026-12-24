@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
+import { APP_NAME } from '../../../shared/edition'
 import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
@@ -10,6 +11,7 @@ import { UsageBar } from './UsageBar'
 import { UsageEvents } from './UsageEvents'
 import { MODES } from './Composer'
 import { SetupCard } from './SetupCard'
+import ExtensionsTab from './ExtensionsTab'
 import ThemesTab from './ThemesTab'
 import { canSpeak, speak, stopSpeaking, voices } from '../voice'
 
@@ -17,6 +19,7 @@ const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: 'accounts', label: 'Accounts', icon: <Users size={15} /> },
   { id: 'usage', label: 'Usage', icon: <Gauge size={15} /> },
   { id: 'permissions', label: 'Permissions', icon: <ShieldCheck size={15} /> },
+  { id: 'extensions', label: 'Plugins & connectors', icon: <Plug size={15} /> },
   { id: 'themes', label: 'Themes', icon: <Palette size={15} /> },
   { id: 'general', label: 'General', icon: <SettingsIcon size={15} /> }
 ]
@@ -360,7 +363,7 @@ const AUTO_ALLOW: { key: keyof AutoAllow; label: string; desc: string; risky?: b
   { key: 'reads', label: 'Read files outside the session’s folder', desc: 'Read, Glob and Grep anywhere on this computer. Reading inside the folder never asks.' },
   { key: 'commands', label: 'Run terminal commands', desc: 'Bash and PowerShell. Claude can then run any command, including ones that delete files or push code.', risky: true },
   { key: 'web', label: 'Fetch web pages and search the web', desc: 'WebFetch and WebSearch.' },
-  { key: 'mcp', label: 'Use tools from MCP servers', desc: 'Any tool from a connected MCP server. Some can send messages or change data in other services.', risky: true },
+  { key: 'mcp', label: 'Use connectors', desc: 'Any tool from a connector (MCP server). Some can send messages or change data in other services.', risky: true },
   { key: 'other', label: 'Other tools', desc: 'Sub-agents, skills and any other tool that asks.' }
 ]
 
@@ -478,7 +481,9 @@ function updateStatusText(u: UpdateState): string {
     case 'downloading':
       return `Downloading ${u.latestVersion}… ${u.progress ?? 0}%`
     case 'ready':
-      return `Version ${u.latestVersion} is downloaded. It installs when you restart Switchboard.`
+      return `Version ${u.latestVersion} is ready to install.`
+    case 'installing':
+      return `Installing ${u.latestVersion}…`
     case 'error':
       return u.error ?? 'Couldn’t check for updates.'
   }
@@ -500,20 +505,24 @@ function UpdatesSection() {
       </div>
       <label className="check">
         <input type="checkbox" checked={settings.autoUpdate} onChange={(e) => save({ autoUpdate: e.target.checked })} />
-        Check for Switchboard updates automatically and download them in the background
+        Keep Switchboard up to date automatically
       </label>
+      <p className="hint">New versions download in the background. They install when you choose Restart and update, or before the window opens the next time you start Switchboard.</p>
       {u && (
         <div className="update-status">
           <span className={u.status === 'error' ? 'danger-text' : ''}>
-            Version {u.currentVersion}. {updateStatusText(u)}
+            {APP_NAME} {u.currentVersion}. {updateStatusText(u)}
           </span>
           <div className="update-actions">
-            {u.status === 'ready' ? (
-              <button className="btn primary" onClick={() => api.installUpdate()}>
-                <RefreshCw size={14} /> Restart and update
+            <button className="btn" onClick={() => useApp.setState({ whatsNew: { from: null } })}>
+              What’s new
+            </button>
+            {u.status === 'ready' || u.status === 'installing' ? (
+              <button className="btn primary" disabled={u.status === 'installing'} onClick={() => useApp.getState().installUpdate()}>
+                <RefreshCw size={14} className={u.status === 'installing' ? 'spin' : ''} /> Restart and update
               </button>
             ) : u.status === 'available' && !u.canInstall ? (
-              <button className="btn primary" onClick={() => api.installUpdate()}>
+              <button className="btn primary" onClick={() => useApp.getState().installUpdate()}>
                 Open the release page
               </button>
             ) : (
@@ -528,6 +537,11 @@ function UpdatesSection() {
         Nightly builds come from every change merged into main and can break. Stable only moves when a version is released.
         {u && !u.canInstall && ' This build can’t replace itself, so updates open their release page for you to download.'}
       </p>
+      {u?.asksWindows && (
+        <p className="hint">
+          Your copy is installed for everyone on this computer, so Windows asks for permission before each update. To avoid that, uninstall it and install it again with “Only for me”. Your accounts, sessions and settings stay.
+        </p>
+      )}
     </>
   )
 }
@@ -739,6 +753,7 @@ export default function SettingsModal() {
           {tab === 'accounts' && <AccountsTab />}
           {tab === 'usage' && <UsageTab />}
           {tab === 'permissions' && <PermissionsTab />}
+          {tab === 'extensions' && <ExtensionsTab />}
           {tab === 'themes' && <ThemesTab />}
           {tab === 'general' && <GeneralTab />}
         </div>

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: http://localhost:*"
+    />
+    <title>Switchboard</title>
+    <style>
+      :root { --background: #181818; --text: #e8e8e8; --accent: #c96442; }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 20px 24px;
+        overflow: hidden; background: var(--background); color: var(--text); cursor: default; user-select: none;
+        font: 14px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        -webkit-app-region: drag;
+      }
+      header { display: flex; align-items: center; gap: 14px; }
+      svg { flex: none; width: 48px; height: 48px; }
+      h1 { margin: 0; font-size: 16px; font-weight: 600; }
+      p { margin: 2px 0 0; opacity: 0.7; font-variant-numeric: tabular-nums; }
+      .track { height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--text) 16%, transparent); }
+      .bar { width: 0; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.25s ease-out; }
+      .bar.busy { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+      @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+      footer { display: flex; justify-content: flex-end; height: 26px; }
+      button {
+        padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 13px;
+        opacity: 0.75; cursor: pointer; -webkit-app-region: no-drag;
+      }
+      button:hover { opacity: 1; background: color-mix(in srgb, var(--text) 10%, transparent); }
+      button:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+      @media (prefers-reduced-motion: reduce) {
+        .bar { transition: none; }
+        .bar.busy { width: 100%; animation: none; opacity: 0.6; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <!-- build/icon.svg without the margin around it -->
+      <svg viewBox="100 100 824 824" aria-hidden="true">
+        <rect x="100" y="100" width="824" height="824" rx="185" fill="#c96442" />
+        <path d="M 595.44 310.56 A 118 118 0 1 0 512 512 A 118 118 0 1 1 428.56 713.44" fill="none" stroke="#fff7f2" stroke-width="84" stroke-linecap="round" />
+        <circle cx="595.44" cy="310.56" r="66" fill="#1c1c1c" />
+        <circle cx="428.56" cy="713.44" r="66" fill="#1c1c1c" />
+      </svg>
+      <div>
+        <h1 id="title"></h1>
+        <p id="detail" role="status"></p>
+      </div>
+    </header>
+    <div class="track" role="progressbar" aria-labelledby="title" aria-valuemin="0" aria-valuemax="100"><div class="bar busy"></div></div>
+    <footer><button id="skip" type="button">Open without updating</button></footer>
+    <script type="module" src="./src/splash.ts"></script>
+  </body>
+</html>

@@ -3,13 +3,21 @@
 //   stable   the newest full release (a version bump in package.json)
 //   nightly  the newest release of any kind, including the pre-release built from every push to main
 //
+// Each edition has its own: v0.3.0 is Switchboard, lite-v0.3.0 is Switchboard Lite.
+//
 // Switchboard picks the release itself from the GitHub API, then points electron-updater's generic
-// provider at that release's files (latest.yml and the installer) to download and install it.
-// Builds that can't replace themselves (macOS without a Developer ID signature, the .deb, running
-// from source) only say an update exists and link to its release page.
-import { app, shell } from 'electron'
+// provider at that release's files (latest.yml and the installer) to download it. It installs without
+// any of the installer's windows (build/installer.nsh): from the "Restart and update" button, or before
+// the window opens the next time Switchboard starts. Builds that can't replace themselves (macOS
+// without a Developer ID signature, the .deb, running from source) only say an update exists and link
+// to its release page.
+import { app, shell, type BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import semver from 'semver'
+import { APP_ID, APP_NAME, LITE, TAG_PREFIX } from '../shared/edition'
 import type { UpdateChannel, UpdateState } from '../shared/types'
 import { emit } from './events'
 import { log } from './log'
@@ -23,6 +31,14 @@ const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 /** Sooner, while a release is out but this system's files are still being built. */
 const NOT_READY_MS = 30 * 60 * 1000
 const FIRST_CHECK_MS = 15 * 1000
+/** How long the window waits, when Switchboard starts, to hear whether there's an update. */
+const LAUNCH_CHECK_MS = 3000
+/** While it waits for a download: give up when nothing has arrived for this long. */
+const STALLED_MS = 20 * 1000
+/** How long Switchboard stays after it started the installer, which then has its own card on the screen. */
+const HAND_OVER_MS = 1000
+/** An update that didn't install isn't tried again at launch for a day. The button always works. */
+const RETRY_MS = 24 * 60 * 60 * 1000
 
 interface Release {
   tag_name: string
@@ -38,12 +54,37 @@ function canInstall(): boolean {
   return false
 }
 
-const versionOf = (tag: string) => semver.valid(semver.clean(tag) ?? '')
+/** The version in a release's tag, or null when it's the other edition's (or no version at all). */
+const versionOf = (tag: string) => (tag.startsWith(TAG_PREFIX) ? semver.valid(tag.slice(TAG_PREFIX.length)) : null)
+
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+/**
+ * Whether this copy was installed for everybody on the computer. Only an administrator can change it
+ * then. The installer keeps where it put the app under a UUID that electron-builder makes from the ID.
+ */
+function installedForAll(): Promise<boolean> {
+  if (process.platform !== 'win32' || !app.isPackaged) return Promise.resolve(false)
+  const h = createHash('sha1').update(Buffer.from('50e065bc313411e69bab38c9862bdaf3', 'hex')).update(APP_ID).digest()
+  h[6] = (h[6] & 0x0f) | 0x50
+  h[8] = (h[8] & 0x3f) | 0x80
+  const guid = h.toString('hex').slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+  const here = dirname(process.execPath).toLowerCase()
+  return new Promise((done) => {
+    execFile(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), ['query', `HKLM\\Software\\${guid}`, '/v', 'InstallLocation', '/reg:64'], { windowsHide: true }, (e, out) => {
+      done(!e && out.toLowerCase().split(/\r?\n/).some((line) => line.trim().endsWith(here)))
+    })
+  })
+}
 
 export class Updater {
   private state: UpdateState
   private timer: NodeJS.Timeout | null = null
   private checking: Promise<void> | null = null
+  /** The installer that was downloaded. */
+  private file: string | null = null
+  private watching = new Set<(s: UpdateState) => void>()
+  private skipped: (() => void) | null = null
 
   constructor() {
     this.state = {
@@ -54,11 +95,15 @@ export class Updater {
       releaseUrl: null,
       progress: null,
       canInstall: canInstall(),
+      asksWindows: false,
       error: null,
       checkedAt: null
     }
+    void installedForAll().then((asksWindows) => asksWindows && this.set({ asksWindows }))
     autoUpdater.autoDownload = true
-    autoUpdater.autoInstallOnAppQuit = true
+    // Not when Switchboard quits: that can be because the computer is shutting down, which would stop
+    // the installer halfway. The next start does it.
+    autoUpdater.autoInstallOnAppQuit = false
     autoUpdater.logger = {
       info: (m: unknown) => log({ kind: 'info', summary: `Updater: ${String(m)}` }),
       warn: (m: unknown) => log({ kind: 'warn', summary: `Updater: ${String(m)}` }),
@@ -66,7 +111,10 @@ export class Updater {
       debug: () => {}
     }
     autoUpdater.on('download-progress', (p) => this.set({ status: 'downloading', progress: Math.round(p.percent) }))
-    autoUpdater.on('update-downloaded', (info) => this.set({ status: 'ready', progress: 100, latestVersion: info.version }))
+    autoUpdater.on('update-downloaded', (info) => {
+      this.file = info.downloadedFile
+      this.set({ status: 'ready', progress: 100, latestVersion: info.version })
+    })
     autoUpdater.on('error', (e) => this.set({ status: 'error', progress: null, error: e?.message ?? String(e) }))
   }
 
@@ -77,6 +125,7 @@ export class Updater {
   private set(patch: Partial<UpdateState>): void {
     this.state = { ...this.state, ...patch }
     emit({ type: 'update', state: this.state })
+    for (const look of [...this.watching]) look(this.state)
   }
 
   /** Start (or restart) the background checks, following the current settings. */
@@ -84,18 +133,20 @@ export class Updater {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     if (!store.data.settings.autoUpdate) return
+    const next = () => (this.state.status === 'not-ready' ? NOT_READY_MS : CHECK_EVERY_MS)
     const run = (delay: number) => {
       this.timer = setTimeout(() => {
-        this.check().finally(() => run(this.state.status === 'not-ready' ? NOT_READY_MS : CHECK_EVERY_MS))
+        this.check().finally(() => run(next()))
       }, delay)
       this.timer.unref()
     }
-    run(FIRST_CHECK_MS)
+    const justChecked = !!this.state.checkedAt && Date.now() - this.state.checkedAt < 60 * 1000
+    run(justChecked ? next() : FIRST_CHECK_MS)
   }
 
   /** The channel changed: forget what the old one found and look again. */
   setChannel(channel: UpdateChannel): void {
-    if (this.state.status === 'downloading' || this.state.status === 'ready') {
+    if (['downloading', 'ready', 'installing'].includes(this.state.status)) {
       // An update from the other channel is already on its way; keep it rather than throw it away.
       this.set({ channel })
       return
@@ -105,7 +156,7 @@ export class Updater {
   }
 
   check(): Promise<void> {
-    if (this.state.status === 'downloading' || this.state.status === 'ready') return Promise.resolve()
+    if (['downloading', 'ready', 'installing'].includes(this.state.status)) return Promise.resolve()
     this.checking ??= this.doCheck().finally(() => (this.checking = null))
     return this.checking
   }
@@ -148,7 +199,9 @@ export class Updater {
 
   private async latestRelease(channel: UpdateChannel): Promise<Release | null> {
     const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Switchboard-updater' }
-    const url = channel === 'stable' ? `${API}/repos/${REPO}/releases/latest` : `${API}/repos/${REPO}/releases?per_page=30`
+    // What GitHub calls the latest release is always the full edition's.
+    const latest = channel === 'stable' && !LITE
+    const url = latest ? `${API}/repos/${REPO}/releases/latest` : `${API}/repos/${REPO}/releases?per_page=50`
     const res = await fetch(url, { headers })
     if (res.status === 404) {
       // Either nothing is released yet, or the repository is private (GitHub hides it entirely).
@@ -158,19 +211,113 @@ export class Updater {
     }
     if (res.status === 403 || res.status === 429) throw new Error('GitHub is rate-limiting update checks. Try again later.')
     if (!res.ok) throw new Error(`GitHub answered ${res.status} when checking for updates.`)
-    if (channel === 'stable') return (await res.json()) as Release
-    const list = ((await res.json()) as Release[]).filter((r) => !r.draft && versionOf(r.tag_name))
+    if (latest) return (await res.json()) as Release
+    const list = ((await res.json()) as Release[]).filter((r) => !r.draft && versionOf(r.tag_name) && (channel === 'nightly' || !r.prerelease))
     list.sort((a, b) => semver.rcompare(versionOf(a.tag_name)!, versionOf(b.tag_name)!))
     return list[0] ?? null
   }
 
-  /** Restart into the downloaded update, or open the release page when this build can't install it. */
-  install(): void {
-    if (this.state.status === 'ready') {
-      log({ kind: 'info', summary: `Restarting to install ${this.state.latestVersion}` })
-      setImmediate(() => autoUpdater.quitAndInstall())
+  /**
+   * While Switchboard starts: when there's a newer version, install it before the window opens.
+   * `open` shows how far it is. Resolves to true when Switchboard is about to quit for it.
+   */
+  async atLaunch(open: () => BrowserWindow): Promise<boolean> {
+    // Right after an update there's nothing newer, and no reason to wait.
+    if (!store.data.settings.autoUpdate || !this.state.canInstall || process.argv.includes('--updated')) return false
+    await Promise.race([this.check(), sleep(LAUNCH_CHECK_MS)])
+    const { status, latestVersion } = this.state
+    if (!['available', 'downloading', 'ready'].includes(status)) return false
+    const tried = store.data.updateTried
+    if (tried?.version === latestVersion && Date.now() - tried!.at < RETRY_MS) {
+      log({ kind: 'warn', summary: `${latestVersion} didn’t install last time, so Switchboard starts without it` })
+      return false
+    }
+    const win = open()
+    const skipped = new Promise<false>((done) => (this.skipped = () => done(false)))
+    // Closing it closes Switchboard, whose own window hasn't opened yet.
+    win.once('closed', () => this.skipped && app.quit())
+    let going = false
+    try {
+      if (await Promise.race([this.downloaded(), skipped])) {
+        await this.install()
+        going = true
+      }
+    } catch (e) {
+      log({ kind: 'warn', summary: (e as Error).message })
+    }
+    this.skipped = null
+    if (!going && !win.isDestroyed()) win.destroy()
+    return going
+  }
+
+  /** Somebody would rather have the window now. The download carries on, and the button installs it. */
+  skip(): void {
+    this.skipped?.()
+  }
+
+  /** Whether the download that's under way gets here. */
+  private downloaded(): Promise<boolean> {
+    return new Promise((done) => {
+      let stalled: NodeJS.Timeout | undefined
+      const finish = (ok: boolean) => {
+        clearTimeout(stalled)
+        this.watching.delete(look)
+        done(ok)
+      }
+      const look = (s: UpdateState) => {
+        clearTimeout(stalled)
+        if (s.status === 'available' || s.status === 'downloading') stalled = setTimeout(() => finish(false), STALLED_MS)
+        else finish(s.status === 'ready')
+      }
+      this.watching.add(look)
+      look(this.state)
+    })
+  }
+
+  /**
+   * Quit, install the downloaded update without any windows, and start again. When this build can't do
+   * that, open the release page. Throws, with Switchboard still running, when the installer can't start.
+   */
+  async install(): Promise<void> {
+    if (this.state.status !== 'ready' || !this.file) {
+      if (this.state.releaseUrl) void shell.openExternal(this.state.releaseUrl)
       return
     }
-    if (this.state.releaseUrl) void shell.openExternal(this.state.releaseUrl)
+    const version = this.state.latestVersion!
+    log({ kind: 'info', summary: `Restarting to install ${version}` })
+    store.data.updateTried = { version, at: Date.now() }
+    store.flush()
+    this.set({ status: 'installing' })
+    try {
+      if (process.platform === 'win32') await this.runInstaller(this.file)
+    } catch (e) {
+      this.set({ status: 'ready' })
+      throw e
+    }
+    if (process.platform === 'win32') {
+      await sleep(HAND_OVER_MS)
+      return app.quit()
+    }
+    // The new AppImage starts before this one is gone.
+    app.releaseSingleInstanceLock()
+    autoUpdater.quitAndInstall(true, true)
+  }
+
+  private async runInstaller(file: string): Promise<void> {
+    const args = ['--updated', '/S', '--force-run']
+    if (await installedForAll()) {
+      // Ask for permission while Switchboard is still open, so it can stay open when the answer is no.
+      const allowed = await new Promise<boolean>((done) => execFile(join(process.resourcesPath, 'elevate.exe'), [file, ...args], { windowsHide: true }, (e) => done(!e)))
+      if (!allowed) throw new Error(`${APP_NAME} is installed for everyone on this computer, so Windows has to allow the update. It didn’t, so nothing changed.`)
+      return
+    }
+    await new Promise<void>((done, fail) => {
+      const p = spawn(file, args, { detached: true, stdio: 'ignore' })
+      p.once('error', (e) => fail(new Error(`The update couldn’t start: ${e.message}`)))
+      p.once('spawn', () => {
+        p.unref()
+        done()
+      })
+    })
   }
 }

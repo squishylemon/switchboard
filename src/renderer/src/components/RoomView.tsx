@@ -1,24 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AGENT_TOOLS, basename, doingOf, EDIT_TOOLS, editDelta, type Doing } from '../../../shared/tools'
 import type { AgentRun, MediaRef, SessionRuntime, TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
 import { RoomSim, type RoomFile, type Station } from '../room/sim'
 import { useApp } from '../state'
-import { AGENT_TOOLS, buildTurns, COMMAND_TOOLS, EDIT_TOOLS, editDelta, summarizeTurn, type TurnList } from '../turns'
-import { basename, toolSummary, usageByMessage, usageTotal } from '../util'
+import { buildTurns, summarizeTurn, type TurnList } from '../turns'
+import { statsTotal, usageByMessage, usageTotal } from '../util'
 
-/** Which corner of the room a tool belongs to, and what to call it. */
-function errand(name: string, input: any): { station: Station; label: string } {
-  const file = basename(String(input?.file_path ?? input?.notebook_path ?? ''))
-  if (name === 'Write') return { station: 'desk', label: `Writing ${file}` }
-  if (EDIT_TOOLS.has(name)) return { station: 'desk', label: `Editing ${file}` }
-  if (name === 'Read') return { station: 'shelf', label: `Reading ${file}` }
-  if (name === 'Grep' || name === 'Glob') return { station: 'shelf', label: `Looking for ${input?.pattern ?? 'files'}` }
-  if (name === 'TodoWrite' || /^Task(Create|Update|List|Get)$/.test(name)) return { station: 'board', label: 'Updating the plan' }
-  if (AGENT_TOOLS.has(name)) return { station: 'phone', label: `Calling a helper: ${input?.description ?? ''}` }
-  if (/screenshot|screen_?capture|record/i.test(name) || input?.action === 'screenshot') return { station: 'camera', label: 'Taking a screenshot' }
-  if (COMMAND_TOOLS.has(name)) return { station: 'bench', label: String(input?.description || input?.command || 'Running a command').split('\n')[0] }
-  if (name === 'WebFetch' || name === 'WebSearch' || /browser|navigate|chrome/i.test(name)) return { station: 'telescope', label: toolSummary(name, input) || 'Looking something up' }
-  return { station: 'chest', label: `Using ${name.split('__').pop()}` }
+/** The corner of the room for each kind of work. */
+const STATION: Partial<Record<Doing, Station>> = { write: 'desk', read: 'shelf', search: 'shelf', plan: 'board', call: 'phone', look: 'camera', run: 'bench', web: 'telescope' }
+
+function errand(name: string, input: unknown): { station: Station; label: string } {
+  const { doing, label } = doingOf(name, input)
+  return { station: STATION[doing] ?? 'chest', label }
+}
+
+const tokensOf = (items: TranscriptItem[] | undefined): number => {
+  let n = 0
+  for (const u of usageByMessage(items ?? []).values()) n += usageTotal(u)
+  return n
 }
 
 type Items = Record<string, TranscriptItem[]>
@@ -135,7 +135,7 @@ class Feed {
     let outside = 0
     for (const a of list) {
       if (a.status === 'running') outside += this.met.has(a.toolUseId) ? 0 : 1
-      else if (this.working.delete(a.toolUseId)) this.sim.helperEnd(a.toolUseId, a.status === 'completed')
+      else if (this.working.delete(a.toolUseId)) this.sim.helperEnd(a.toolUseId, a.status === 'completed', tokensOf(items[a.toolUseId]) || a.tokens)
     }
     this.sim.setCrowd(outside)
   }
@@ -165,7 +165,6 @@ export default function RoomView({ sessionId, items, runtime, accountId }: { ses
   const latest = useRef({ items, runtime, agentItems })
   latest.current = { items, runtime, agentItems }
   const built = useRef<TurnList | null>(null)
-  const account = useApp((s) => s.accounts.find((a) => a.id === accountId) ?? null)
 
   useEffect(() => {
     const s = new RoomSim(canvas.current!, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -182,16 +181,17 @@ export default function RoomView({ sessionId, items, runtime, accountId }: { ses
     }
   }, [])
 
-  const tokens = useMemo(() => {
-    let n = 0
-    for (const u of usageByMessage(items).values()) n += usageTotal(u)
-    return n
-  }, [items])
+  const tokens = useMemo(() => tokensOf(items), [items])
+  // The safe holds everything Switchboard has recorded, on every account.
+  const accounts = useApp((s) => s.accounts)
+  const recorded = useMemo(() => statsTotal(accounts), [accounts])
   const first = useRef(true)
   useEffect(() => {
     sim.current?.setTokens(tokens, first.current)
+    sim.current?.setVault(recorded, first.current)
     first.current = false
-  }, [tokens])
+  }, [tokens, recorded])
+  const account = accounts.find((a) => a.id === accountId)
   const used = account?.usage?.available ? account.usage.fiveHour?.utilization ?? null : null
   useEffect(() => sim.current?.setEnergy(used === null ? null : 100 - used), [used])
 
@@ -215,7 +215,7 @@ export default function RoomView({ sessionId, items, runtime, accountId }: { ses
 
   return (
     <div className="room" ref={wrap}>
-      <canvas ref={canvas} role="img" aria-label="A pixel-art room where a man, and a helper for each agent, act out what Claude is doing" onClick={() => sim.current?.dismiss()} />
+      <canvas ref={canvas} role="img" aria-label="A pixel-art room where a man, and a helper for each agent, act out what Claude is doing and put the tokens it uses in a safe" onClick={() => sim.current?.dismiss()} />
       <div className="visually-hidden" role="status">{doing}</div>
     </div>
   )

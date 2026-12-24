@@ -212,10 +212,13 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 
 | Class | What it is |
 | --- | --- |
-| `.sidebar` | The left column: new session, search, sessions, usage, settings. |
+| `.sidebar` | The left column: new session, search, projects, sessions, usage, settings. |
+| `.project-row`, `.project-row.active` | A project in the list, and the open one. |
 | `.session-row`, `.session-row.active` | A session in the list, and the open one. |
+| `.project-page` | A project's page. |
 | `.usage-widget` | Usage bars at the bottom of the sidebar. |
-| `.topbar` | The bar along the top: session title, status, command log button. |
+| `.topbar` | The bar along the top: session title, status, view switch, command log button. |
+| `.view-switch` | The buttons in it for conversation, room and office. |
 | `.transcript` | The scrolling conversation. |
 | `.msg.user .bubble` | Your messages. |
 | `.msg.assistant` | Claude's replies. |
@@ -225,9 +228,10 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.agent-card` | An agent Claude started. Also a `.tool-card`. |
 | `.usage-event`, `.usage-event.reset` | A special usage event, and free limit resets. |
 | `.room` | The area around the pixel-art room. |
+| `.office` | The office. Its wood and paper look the same in every theme. |
 | `.diff-add`, `.diff-del` | Added and removed lines in diffs. |
 | `.composer` | The message box. |
-| `.composer-foot` | The row under it: folder, account, mode, model, fast mode. |
+| `.composer-foot` | The row under it: folder, project, account, mode, model, fast mode. |
 | `.send-btn`, `.stop-btn` | Send and Stop. |
 | `.chip-btn` | The buttons under the message box. |
 | `.menu`, `.menu-item` | Dropdown menus and their items. |
@@ -238,6 +242,7 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.turn-usage` | The token count under each reply. |
 | `.topbar-tokens` | The session token total in the top bar. |
 | `.modal` | The settings window. |
+| `.dialog` | The window for adding or editing a project. |
 | `.btn`, `.btn.primary`, `.btn.danger` | Buttons. |
 | `.input`, `.select` | Text fields and dropdowns. |
 

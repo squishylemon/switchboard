@@ -1,30 +1,34 @@
-// Takes the README screenshots: seeds demo data, opens the built app against it with a fake
-// `claude`, drives the UI over the Chrome DevTools Protocol and saves PNGs to docs/screenshots.
-//   npm run screenshots
+// Takes the README's pictures: seeds demo data, opens the built app against it with a fake `claude`,
+// drives the UI over the Chrome DevTools Protocol and saves WebP files to docs/screenshots.
+//   npm run screenshots                  all of them
+//   npm run screenshots -- usage office  only these
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { animate, record } from './film.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
-const demoFolder = join(root, '.demo')
+const work = join(root, '.demo')
+const data = join(work, 'data')
 const outDir = join(root, 'docs', 'screenshots')
 const PORT = 9333
-const WIDTH = 1280
-const HEIGHT = 800
-const SCALE = 2
 
-rmSync(demoFolder, { recursive: true, force: true })
-mkdirSync(demoFolder, { recursive: true })
+const only = process.argv.slice(2)
+/** Whether any of these pictures is wanted. */
+const wants = (...names) => !only.length || names.some((n) => only.includes(n))
+
+rmSync(work, { recursive: true, force: true })
+mkdirSync(data, { recursive: true })
 mkdirSync(outDir, { recursive: true })
 
 // Paths show up in the UI. On Windows, map the demo folder to a spare drive letter so they read
 // "S:\.claude" instead of giving away the folder the repo happens to be cloned into.
-let demo = demoFolder
+let demo = data
 let drive = null
 if (process.platform === 'win32') {
   drive = ['S', 'W', 'X', 'Y', 'Z'].map((d) => `${d}:`).find((d) => !existsSync(`${d}\\`)) ?? null
   if (drive) {
-    execFileSync('subst', [drive, demoFolder])
+    execFileSync('subst', [drive, data])
     demo = `${drive}\\`
   }
 }
@@ -36,52 +40,81 @@ process.on('exit', unmap)
 
 execFileSync(process.execPath, [join(import.meta.dirname, 'seed.mjs'), demo], { stdio: 'inherit' })
 
-const electron = join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
-const env = { ...process.env, SWITCHBOARD_DATA_DIR: demo }
-delete env.ELECTRON_RUN_AS_NODE
-const app = spawn(electron, [root, `--remote-debugging-port=${PORT}`], { env, stdio: 'inherit' })
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function pageTarget() {
-  for (let i = 0; i < 100; i++) {
+// --- The app, and what to do with it ---------------------------------------------------------
+
+let app = null
+let ws = null
+let size = {}
+const waiting = new Map()
+
+/** Start the app that's in `folder` and connect to its window. */
+async function open(folder) {
+  const electron = join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
+  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env
+  // The two switches keep the office and the room moving while nobody can see the window.
+  const flags = ['--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', `--remote-debugging-port=${PORT}`]
+  app = spawn(electron, ['-r', join(import.meta.dirname, 'away.cjs'), folder, ...flags], { env: { ...env, SWITCHBOARD_DATA_DIR: demo }, stdio: 'inherit' })
+  let target
+  for (let i = 0; i < 100 && !target; i++) {
+    await sleep(200)
     try {
-      const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-      const page = list.find((t) => t.type === 'page' && !t.url.startsWith('devtools://'))
-      if (page) return page
+      target = (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('devtools://'))
     } catch {
       /* not up yet */
     }
-    await sleep(200)
   }
-  throw new Error('The app did not open a debuggable window')
+  if (!target) throw new Error('The app did not open a debuggable window')
+  ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((r, j) => {
+    ws.onopen = r
+    ws.onerror = j
+  })
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data)
+    const w = waiting.get(m.id)
+    waiting.delete(m.id)
+    clearTimeout(w?.late)
+    if (m.error) w?.reject(new Error(m.error.message))
+    else w?.resolve(m.result)
+  }
+  await resize(1280, 800)
+  await motion(false)
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
+  // Wait until every account has reported in through the fake CLI.
+  await waitFor(`document.querySelector('.usage-widget')?.textContent.includes('3 of 3')`, 'accounts to sign in')
 }
 
-const target = await pageTarget()
-const ws = new WebSocket(target.webSocketDebuggerUrl)
-await new Promise((r, j) => {
-  ws.onopen = r
-  ws.onerror = j
-})
-let nextId = 0
-const waiting = new Map()
-ws.onmessage = (e) => {
-  const m = JSON.parse(e.data)
-  if (m.id && waiting.has(m.id)) {
-    const { resolve, reject } = waiting.get(m.id)
-    waiting.delete(m.id)
-    m.error ? reject(new Error(m.error.message)) : resolve(m.result)
-  }
+async function close() {
+  if (!app) return
+  ws?.close()
+  app.kill()
+  await new Promise((r) => (app.exitCode !== null ? r() : app.once('exit', r)))
+  app = ws = null
+  await sleep(500) // let Windows release the folder
 }
-const cdp = (method, params = {}) =>
+
+let nextId = 0
+const cdp = (method, params = {}, patience = 30_000) =>
   new Promise((resolve, reject) => {
     const id = ++nextId
-    waiting.set(id, { resolve, reject })
+    // An app that crashed shows a message and doesn't answer any more.
+    const late = setTimeout(() => reject(new Error(`No answer to ${method}`)), patience)
+    waiting.set(id, { resolve, reject, late })
     ws.send(JSON.stringify({ id, method, params }))
   })
 
-async function evaluate(expression) {
-  const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+const resize = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { ...(size = { width, height }), deviceScaleFactor: 2, mobile: false })
+const motion = (on) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'no-preference' : 'reduce' }] })
+/** Move the app to where it's this hour now. The office gets dark in the evening. */
+async function clock(hour) {
+  const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12
+  await cdp('Emulation.setTimezoneOverride', { timezoneId: `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}` })
+}
+
+async function evaluate(expression, patience) {
+  const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, patience)
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
   return r.result.value
 }
@@ -90,98 +123,294 @@ async function waitFor(expression, what, timeout = 20000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
     if (await evaluate(`!!(${expression})`)) return
-    await sleep(150)
+    await sleep(100)
   }
   throw new Error(`Timed out waiting for ${what}`)
 }
 
 /** Click the first element matching `selector` whose text contains `text`. */
-async function click(selector, text = '') {
-  const js = `(() => {
-    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)}))
-    if (!el) return false
-    el.click()
-    return true
-  })()`
-  await waitFor(js, `${selector} "${text}"`)
-}
+const click = (selector, text = '') =>
+  waitFor(
+    `(() => {
+      const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => e.textContent.includes(${JSON.stringify(text)}) && !e.disabled)
+      el?.click()
+      return el
+    })()`,
+    `${selector} "${text}"`
+  )
 
-async function type(selector, value) {
-  await evaluate(`(() => {
+/** Fill in a text field the way typing does. */
+const type = (selector, value) =>
+  evaluate(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)})
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+    el.focus()
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(value)})
     el.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+
+const press = (key) => evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`)
+const gone = (selector) => waitFor(`!document.querySelector(${JSON.stringify(selector)})`, `${selector} to go`)
+const shown = (selector, count = 1) => waitFor(`document.querySelectorAll(${JSON.stringify(selector)}).length >= ${count}`, selector)
+const scrollTo = (selector, block = 'center') => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].at(-1).scrollIntoView({ block: '${block}' })`)
+
+function save(name, file) {
+  writeFileSync(join(outDir, name), file)
+  console.log(`docs/screenshots/${name}  ${Math.round(file.length / 1024)} kB`)
+}
+async function shot(name) {
+  if (!wants(name)) return
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: size.width - 4, y: size.height - 4 }) // nothing should light up under your mouse
+  await sleep(500) // let transitions and fonts settle
+  const { data } = await cdp('Page.captureScreenshot', { format: 'webp', quality: 90 })
+  save(`${name}.webp`, Buffer.from(data, 'base64'))
 }
 
-async function shot(name) {
-  await sleep(500) // let transitions and fonts settle
-  const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, 'base64'))
-  console.log(`saved docs/screenshots/${name}.png`)
+/**
+ * Record `secs` of a canvas that shows its pixel art `zoom` times as big. It plays back a little faster.
+ * The still is how it ends, for people who don't want things to move.
+ */
+async function film(name, selector, box, zoom, secs) {
+  const [every, scale] = [100, 2]
+  const watch = (count) =>
+    evaluate(`(${record})(document.querySelector(${JSON.stringify(selector)}), ${JSON.stringify(box)}, ${zoom}, ${every}, ${count})`, count * every + 30_000)
+  save(`${name}.png`, animate(await watch((secs * 1000) / every), scale, 70, 2500))
+  save(`${name}-still.png`, animate(await watch(1), scale, 70, 0))
 }
+
+async function session(title) {
+  await click('.session-row', title)
+  await waitFor(`document.querySelector('.topbar-title')?.textContent.includes(${JSON.stringify(title)})`, title)
+}
+async function send(text) {
+  await type('.composer textarea', text)
+  await click('.send-btn')
+}
+/** The command log starts open. */
+async function closeLog() {
+  if (await evaluate(`!!document.querySelector('.workspace.with-log')`)) await click('.topbar button[aria-label="Command log"]')
+  await gone('.workspace.with-log')
+}
+async function settings(tab) {
+  if (!(await evaluate(`!!document.querySelector('.modal')`))) await click('.sidebar-row', 'Settings')
+  await click('.modal-nav button', tab)
+}
+async function closeSettings() {
+  await click('.modal-close')
+  await gone('.modal')
+}
+
+// --- The pictures ------------------------------------------------------------------------------
 
 try {
-  await cdp('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: HEIGHT, deviceScaleFactor: SCALE, mobile: false })
-  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await open(root)
 
-  // Wait until every account has reported in through the fake CLI.
-  await waitFor(`document.querySelector('.usage-widget')?.textContent.includes('3 of 3')`, 'accounts to sign in')
-  // The command log starts open; close it for the first shots.
-  if (await evaluate(`!!document.querySelector('.workspace.with-log')`)) await click('.topbar button[aria-label="Command log"]')
+  // The list of changes opens by itself: seed.mjs says the last version was 0.2.1.
+  await shown('.whats-new[open]')
+  await closeLog()
+  await shot('whats-new')
+  await click('.whats-new .btn', 'Got it')
 
-  // 1. A finished session with tool calls and a Markdown answer.
-  await click('.session-row', 'Add CSV export')
-  // Finished turns are folded to a summary; open this one to show its steps.
-  await click('.turn-summary')
-  await waitFor(`document.querySelectorAll('.msg.assistant').length > 2`, 'the transcript')
-  await click('.tool-head', 'Edit')
-  await evaluate(`document.querySelector('.transcript').scrollTop = 1e6`)
-  await shot('session')
+  if (wants('session')) {
+    await session('Add CSV export')
+    // Finished turns are folded to a summary; open this one to show its steps.
+    await click('.turn-summary')
+    await waitFor(`document.querySelectorAll('.msg.assistant').length > 2`, 'the transcript')
+    await click('.tool-head', 'Edit')
+    await evaluate(`document.querySelector('.transcript').scrollTop = 1e6`)
+    await shot('session')
+  }
 
-  // 2. Settings: accounts and usage. Taken before the live turn so its popup isn't in the way.
-  await click('.sidebar-row', 'Settings')
-  await click('.modal-nav button', 'Accounts')
-  await waitFor(`document.querySelector('.acct-card-head')`, 'the accounts tab')
-  await shot('accounts')
-  await click('.modal-nav button', 'Usage')
-  await waitFor(`document.querySelector('.breakdown-row')`, 'the usage tab')
-  await shot('usage')
-  await click('.modal-close')
-  await waitFor(`!document.querySelector('.modal')`, 'settings to close')
+  if (wants('media')) {
+    await session('Dark mode for the invoices page')
+    await shown('.media-strip img', 3)
+    await sleep(1500) // the recording has to load
+    await shot('media')
+  }
 
-  // 3. A live turn waiting on a permission prompt, then the same moment with the command log.
-  await click('.session-row', 'Fix proration')
-  await waitFor(`document.querySelector('.topbar-title')?.textContent.includes('proration')`, 'the proration session')
-  await type('.composer textarea', 'Go ahead and run them.')
-  await click('.send-btn')
-  await waitFor(`document.querySelector('.perm-dock-wrap')`, 'the permission prompt')
-  await shot('permission')
-  await click('.topbar button[aria-label="Command log"]')
-  await waitFor(`document.querySelector('.workspace.with-log')`, 'the command log')
-  await shot('command-log')
-  await click('.topbar button[aria-label="Command log"]')
-  await waitFor(`!document.querySelector('.workspace.with-log')`, 'the command log to close')
+  if (wants('accounts', 'usage', 'permission-rules', 'connectors', 'plugins', 'themes', 'theme-editor')) {
+    await session('Add CSV export')
+    await settings('Accounts')
+    await shown('.acct-card-head')
+    await shot('accounts')
+    await settings('Usage')
+    await shown('.breakdown-row')
+    await shot('usage')
+    await settings('Permissions')
+    await sleep(300)
+    await shot('permission-rules')
+    await settings('Plugins')
+    await shown('.ext-row', 4)
+    await shot('connectors')
+    if (wants('plugins')) {
+      await evaluate(`document.querySelector('.ext-search input').focus()`)
+      await shown('.ext-offer')
+      await type('.ext-search input', 'test')
+      await scrollTo('.ext-offer', 'end')
+      await shot('plugins')
+    }
+    await settings('Themes')
+    await shown('.theme-card', 5)
+    await shot('themes')
+    if (wants('theme-editor')) {
+      await click('button[aria-label="Edit Harbour"]')
+      await shown('.theme-editor')
+      await shot('theme-editor')
+      await click('.theme-editor .btn', 'Done')
+      await click('.theme-pick[title="Use Dark"]')
+    }
+    await closeSettings()
+  }
 
-  // 4. The model menu, on a new session. Hide the other session's permission popup first.
-  await click('.new-session-btn')
-  await click('.perm-alert button[title^="Hide"]')
-  await waitFor(`document.querySelector('.new-session h1')`, 'the new session view')
-  await type('.composer textarea', 'Add a dark mode toggle to the settings page')
-  await click('.composer-foot .chip-btn', 'Opus 5.5')
-  await waitFor(`document.querySelector('.menu[aria-label="Model"]')`, 'the model menu')
-  await shot('composer')
-  await evaluate(`document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+  if (wants('commands', 'composer')) {
+    await click('.new-session-btn')
+    await shown('.new-session h1')
+    if (wants('commands')) {
+      await type('.composer textarea', '/re')
+      await shown('.slash-menu')
+      await shot('commands')
+    }
+    await type('.composer textarea', 'Add a dark mode toggle to the settings page')
+    await click('.composer-foot .chip-btn', 'Opus 5.6')
+    await shown('.menu[aria-label="Model"]')
+    await shot('composer')
+    await evaluate(`document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+    await type('.composer textarea', '')
+  }
 
-  // 5. Settings: themes.
-  await click('.sidebar-row', 'Settings')
-  await click('.modal-nav button', 'Themes')
-  await waitFor(`document.querySelectorAll('.theme-card').length >= 5`, 'the themes tab')
-  await shot('themes')
+  if (wants('limit')) {
+    // The account this session runs on has nothing left halfway. The next one finishes the job.
+    await session('Upgrade guide for version 3')
+    await send('Go ahead, a page for each.')
+    await waitFor(`document.querySelector('.transcript')?.textContent.includes('The upgrade guide is written')`, 'the other account to finish')
+    await shot('limit')
+  }
+
+  if (wants('question', 'plan')) {
+    await click('.new-session-btn')
+    await shown('.new-session h1')
+    await send('Let customers sign in and see their own invoices.')
+    await shown('.q-option', 3)
+    await click('.q-option', 'A link by email')
+    await shot('question')
+    await click('.perm-actions .btn.primary', 'Send')
+    await shown('.plan-body')
+    await shot('plan')
+    await click('.perm-actions .btn.primary')
+    await gone('.perm-dock-wrap')
+  }
+
+  if (wants('permission', 'command-log', 'agents', 'project', 'room')) {
+    await session('Fix proration')
+    await send('Go ahead and run them.')
+    await shown('.perm-dock-wrap')
+    await shot('permission')
+    await click('.topbar button[aria-label="Command log"]')
+    await shown('.workspace.with-log')
+    await resize(1440, 900)
+    await shot('command-log')
+    await resize(1280, 800)
+    await closeLog()
+
+    if (wants('agents', 'project', 'room')) {
+      await click('.new-session-btn')
+      await shown('.new-session h1')
+      await click('.perm-alert button[aria-label^="Hide"]')
+      await send('Make the whole app work with a keyboard and a screen reader. Split it up.')
+      await waitFor(`document.querySelector('.transcript')?.textContent.includes('real label')`, 'the agents')
+      await sleep(1500)
+      await shot('agents')
+
+      if (wants('room')) {
+        await motion(true)
+        await clock(18) // the sun is going down in the window
+        await click('.view-switch button[aria-label="Room"]')
+        await shown('.room canvas')
+        await sleep(9000)
+        await shot('room')
+        await motion(false)
+        await click('.view-switch button[aria-label="Conversation"]')
+      }
+      await click('.project-open', 'Spring launch')
+      await shown('.project-page')
+      await shot('project')
+    }
+    await session('Fix proration')
+    await click('.perm-actions .btn', 'Allow once')
+    await gone('.perm-dock-wrap')
+  }
+
+  if (wants('office', 'office-worker', 'office-thoughts', 'office-shop', 'office-hire', 'office-books', 'office-night')) {
+    await motion(true)
+    await resize(1440, 900)
+    await clock(11)
+    await click('.new-session-btn')
+    await click('.view-switch button[aria-label="Office"]')
+    await shown('.o-tools')
+    await send('Add a dark mode to the settings page, with a toggle, an icon and a help page.')
+    // By now the others are at work, and only Mia is still thinking out loud.
+    await waitFor(`document.querySelector('.o-team').textContent.includes('Run the settings tests')`, 'the team to get to work')
+    await shot('office')
+    await click('.o-team button', 'Mia')
+    await sleep(1500)
+    await shot('office-worker')
+    await click('.o-tabs button', 'Thoughts')
+    await shown('.o-paper')
+    await sleep(1500)
+    await shot('office-thoughts')
+    for (const [name, tool] of [['office-shop', 'Build'], ['office-hire', 'Hire'], ['office-books', 'Books']]) {
+      if (!wants(name)) continue
+      await click('.o-tools button', tool)
+      if (tool === 'Build') await click('.o-tabs button', 'Fun')
+      await sleep(1000)
+      await shot(name)
+    }
+    if (wants('office-night')) {
+      if (await evaluate(`!!document.querySelector('.o-panel')`)) await click('.o-panel button[aria-label="Close"]')
+      await clock(21)
+      await click('.o-zoom button[aria-label="Zoom out"]')
+      await sleep(2500)
+      await shot('office-night')
+    }
+  }
+  await close()
+
+  if (wants('office-arrive')) {
+    // Whoever had nothing to do for a while is at home. Then there's a job, and they all drive in.
+    const file = join(demo, 'office.json')
+    const studio = JSON.parse(readFileSync(file, 'utf8'))
+    for (const w of studio.workers) w.lastWorkAt = Date.now() - 3 * 3_600_000
+    writeFileSync(file, JSON.stringify(studio))
+    await open(root)
+    await motion(true)
+    await resize(1440, 900)
+    await clock(10)
+    await closeLog()
+    await click('.new-session-btn')
+    await click('.view-switch button[aria-label="Office"]')
+    await shown('.o-tools')
+    await click('.o-zoom button[aria-label="Zoom out"]')
+    await sleep(1000)
+    await send('Add a dark mode to the settings page, with a toggle, tests and a help page.')
+    await waitFor(`document.querySelector('.topbar').textContent.includes('5 agents')`, 'the jobs to be given out')
+    await film('office-arrive', '.o-world', { x: 270, y: 210, w: 690, h: 530 }, 2, 18)
+    await close()
+  }
+
+  if (wants('lite')) {
+    // The other edition, on the same data, with a light theme
+    const lite = join(work, 'lite')
+    execFileSync(process.execPath, [join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'build', '--mode', 'lite', '--outDir', join(lite, 'out')], { cwd: root, stdio: 'ignore' })
+    const { version, main } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    writeFileSync(join(lite, 'package.json'), JSON.stringify({ name: 'switchboard-lite', productName: 'Switchboard Lite', version, main }))
+    const state = join(demo, 'state.json')
+    const saved = JSON.parse(readFileSync(state, 'utf8'))
+    writeFileSync(state, JSON.stringify({ ...saved, settings: { ...saved.settings, theme: 'builtin:light' } }))
+    await open(lite)
+    await session('Add CSV export')
+    await closeLog()
+    await shot('lite')
+  }
 } finally {
-  ws.close()
-  app.kill()
-  await new Promise((r) => (app.exitCode !== null ? r() : app.once('exit', r)))
-  await sleep(500) // let Windows release the folder before the drive is unmapped
+  await close()
   unmap()
 }

@@ -1,5 +1,7 @@
 // Types shared by the Electron main process, the preload bridge and the React UI.
 
+import type { Live, OfficeState } from './office'
+
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -149,7 +151,7 @@ export interface Settings {
   keepAwake: boolean
   /** stable: tagged releases only. nightly: the newest build of main, released or not. */
   updateChannel: UpdateChannel
-  /** Check for updates at startup and every few hours, and download them in the background. */
+  /** Check for updates every few hours and download them in the background, and install one before the window opens. */
   autoUpdate: boolean
   /** Keep the Claude Code CLI up to date too. */
   autoUpdateClaude: boolean
@@ -158,7 +160,7 @@ export interface Settings {
 export type UpdateChannel = 'stable' | 'nightly'
 
 export interface UpdateState {
-  status: 'idle' | 'checking' | 'up-to-date' | 'not-ready' | 'available' | 'downloading' | 'ready' | 'error'
+  status: 'idle' | 'checking' | 'up-to-date' | 'not-ready' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   channel: UpdateChannel
   currentVersion: string
   /** Newest version on the channel, once checked. */
@@ -169,6 +171,8 @@ export interface UpdateState {
   progress: number | null
   /** False when this build can't replace itself (unsigned macOS, .deb, running from source): updates open the release page instead. */
   canInstall: boolean
+  /** Switchboard is installed for everyone on this computer, so Windows asks for permission before an update installs. */
+  asksWindows: boolean
   error: string | null
   checkedAt: number | null
 }
@@ -189,6 +193,30 @@ export interface SessionSummary {
   updatedAt: number
   file: string
   accountId: string | null
+}
+
+/**
+ * Sessions kept together, with instructions they all start with. Projects are Switchboard's own;
+ * one can link to a project on claude.ai, which other apps can't read.
+ */
+export interface Project {
+  id: string
+  name: string
+  /** What each new session in the project is told, on top of Claude Code's own instructions. */
+  instructions: string
+  /** Sessions in these folders, and in folders inside them, belong to the project. New ones start in the first. */
+  folders: string[]
+  /** The project's page on claude.ai, if it has one. */
+  url: string | null
+  createdAt: number
+}
+
+export type ProjectInput = Pick<Project, 'name' | 'instructions' | 'folders' | 'url'>
+
+export interface ProjectList {
+  projects: Project[]
+  /** Sessions put in a project by hand: session id → project id ('' = kept out of every project). */
+  assigned: Record<string, string>
 }
 
 export type Block =
@@ -252,7 +280,21 @@ export interface PermissionRequest {
   mcpServer: string | null
   /** The agent that asks, when it isn't Claude itself. */
   agent: string | null
+  /** A connector asks the user for something, instead of Claude asking to use a tool. */
+  elicit?: Elicitation
   createdAt: number
+}
+
+/** What a connector asks for: a form to fill in, or a page to open. */
+export interface Elicitation {
+  server: string
+  message: string
+  mode: 'form' | 'url'
+  url: string | null
+  /** JSON schema of the form: an object with simple properties. */
+  schema: { properties?: Record<string, any>; required?: string[] } | null
+  /** The order to show the fields in. */
+  order: string[]
 }
 
 export type PermissionDecision =
@@ -260,6 +302,85 @@ export type PermissionDecision =
   | { behavior: 'deny'; message?: string }
 
 export type RuntimeStatus = 'idle' | 'starting' | 'running' | 'waiting' | 'error'
+
+export type ConnectorStatus = 'connected' | 'pending' | 'needs-auth' | 'failed' | 'disabled'
+
+/** A connector (MCP server), as sessions in one folder see it on one account. */
+export interface Connector {
+  /** The CLI's name for it. */
+  name: string
+  status: ConnectorStatus
+  /**
+   * Where it was set up: on claude.ai, by a plugin, in regular Claude Code for every folder or for
+   * this one, in the folder's .mcp.json, or only in this account's own settings.
+   */
+  source: 'claude.ai' | 'plugin' | 'everywhere' | 'here' | 'folder' | 'account'
+  /** The command or address behind it. */
+  target: string
+  tools: { name: string; readOnly: boolean }[]
+  error: string | null
+  /** Its sign-in page is open in the browser. */
+  signingIn: boolean
+}
+
+export interface PluginInfo {
+  /** name@marketplace */
+  id: string
+  name: string
+  description: string
+  version: string
+  marketplace: string
+  enabled: boolean
+  /** Installed for every folder, so Switchboard can update and remove it. */
+  managed: boolean
+  /** What it adds: "2 commands, 1 connector". */
+  adds: string
+}
+
+/** A plugin that can be installed. */
+export interface PluginOffer {
+  id: string
+  name: string
+  description: string
+  version: string
+  marketplace: string
+  /** Its page, when the marketplace gives one. */
+  url: string | null
+  installed: boolean
+}
+
+/** Settings → Plugins & connectors: what sessions get in one folder on one account. */
+export interface ExtensionsState {
+  accountId: string | null
+  cwd: string
+  loading: boolean
+  error: string | null
+  connectors: Connector[]
+  plugins: PluginInfo[]
+  /** What's being installed, removed or changed right now. */
+  busy: string | null
+}
+
+/** A connector to add for every account. */
+export interface ConnectorInput {
+  name: string
+  kind: 'stdio' | 'http'
+  /** stdio: the program and its arguments, one line. */
+  command: string
+  /** http: its address. */
+  url: string
+  /** Environment variables (stdio) or request headers (http), one NAME=value or Name: value per line. */
+  extra: string
+  /** Only in this folder; otherwise in every folder. */
+  here: boolean
+}
+
+/** A command or skill a session can run with "/". */
+export interface SlashCommand {
+  name: string
+  description: string
+  argumentHint: string
+}
 
 /** A sub-agent Claude started with its Agent tool. */
 export interface AgentRun {
@@ -325,11 +446,15 @@ export interface SendRequest {
   accountId: string | null
   /** Fast mode (--settings fastMode), for models that support it. */
   fast: boolean
+  /** New sessions: the project to put it in ('' = none). Left out, its folder decides. */
+  projectId?: string
   /**
    * Send into the turn that's running instead of refusing: the CLI hands the message to
    * Claude at its next step, in the same turn.
    */
   interject?: boolean
+  /** Give this session to the studio's workers, each part by their main skill. It stays with them until it's taken away. */
+  office?: boolean
 }
 
 export interface ModelOption {
@@ -378,9 +503,12 @@ export interface InstallState {
 export type MainEvent =
   | { type: 'install'; state: InstallState }
   | { type: 'focusSession'; sessionId: string }
+  /** Something to say in the window, for a few seconds. */
+  | { type: 'notice'; text: string }
   | { type: 'info'; info: AppInfo }
   | { type: 'accounts'; accounts: AccountView[] }
   | { type: 'sessions'; sessions: SessionSummary[] }
+  | ({ type: 'projects' } & ProjectList)
   /** `agent`: the message belongs to that sub-agent (its Agent tool call's id), not the main conversation. */
   | { type: 'item'; sessionId: string; item: TranscriptItem; agent?: string }
   /** Final token counts for an assistant message, which arrive after its content. */
@@ -391,6 +519,10 @@ export type MainEvent =
   | { type: 'models'; models: ModelOption[] }
   | { type: 'themes'; themes: ThemeFileEntry[] }
   | { type: 'update'; state: UpdateState }
+  | { type: 'extensions'; state: ExtensionsState }
+  | { type: 'office'; state: OfficeState }
+  /** What everybody in the studio is doing, by worker id; the manager is 'manager'. */
+  | { type: 'officeLive'; live: Record<string, Live> }
 
 /** The newest models, and the first Claude Code version that has them. Older versions can't list or run them. */
 export const NEWEST_MODELS = { names: 'Opus 5.6 and Sonnet 5.6', since: '2.1.354' }
