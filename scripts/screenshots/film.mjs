@@ -72,7 +72,7 @@ function rows({ w, h, rgba }, scale) {
   for (let y = 0; y < h; y++) {
     const at = y * scale * row
     for (let x = 0; x < w * scale; x++) from.copy(out, at + 1 + x * 4, (y * w + Math.floor(x / scale)) * 4, (y * w + Math.floor(x / scale)) * 4 + 4)
-    for (let n = 1; n < scale; n++) out.copy(out, at + n * row, at, at + row)
+    for (let n = 1; n < scale; n++) out[at + n * row] = 2 // the same as the row above
   }
   return deflateSync(out, { level: 9, memLevel: 9 })
 }

@@ -132,6 +132,16 @@ export function summarize(m: any): string {
 }
 
 let procCounter = 0
+const running = new Set<ClaudeProcess>()
+
+/** End everything that runs on an account, and wait until it's gone. Until then Windows keeps its folder locked. */
+export async function endProcesses(accountId: string): Promise<void> {
+  await Promise.all([...running].filter((p) => p.spec.accountId === accountId).map((p) => new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 5000)
+    p.once('exit', () => (clearTimeout(timer), resolve()))
+    p.kill()
+  })))
+}
 
 /**
  * A running `claude -p --input-format stream-json --output-format stream-json` process.
@@ -155,7 +165,7 @@ export class ClaudeProcess extends EventEmitter {
     this.id = `p${++procCounter}`
     this.spec = spec
     const args = buildArgs(spec)
-    const { cmd, args: finalArgs } = launchCommand(claudePath, args)
+    const { cmd, args: finalArgs } = launchCommand(claudePath, args, spec.cwd)
     log({
       kind: 'spawn',
       procId: this.id,
@@ -180,6 +190,7 @@ export class ClaudeProcess extends EventEmitter {
       this.finish(null, null, err.message)
     })
     this.child.on('exit', (code, signal) => this.finish(code, signal, null))
+    running.add(this)
   }
 
   get stderr(): string {
@@ -189,6 +200,7 @@ export class ClaudeProcess extends EventEmitter {
   private finish(code: number | null, signal: string | null, error: string | null): void {
     if (!this.alive) return
     this.alive = false
+    running.delete(this)
     for (const [, p] of this.pending) {
       clearTimeout(p.timer)
       p.reject(new Error(error || `claude exited (${code ?? signal})`))

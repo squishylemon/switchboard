@@ -59,6 +59,7 @@ const ROWS = {
   books: ['.gggggggg....', '.gGgggggg....', '.gGgyyygg....', '.gGgyggyyyy..', '.gGgyyyYyyyo.', '.gGgggyyyyyo.', '.gGgggyYyyyo.', '.gGggg.oooo..', '.gpppppppp...', '.gggggggg....'],
   settings: ['....mm.mm...', '..m.mMmMm.m.', '.mMmMMMMMmMm', '..mMMnnnMMm.', '.mMMn...nMMm', '.mMMn...nMMm', '.mMMn...nMMm', '..mMMnnnMMm.', '.mMmMMMMMmMm', '..m.mMmMm.m.', '....mm.mm...'],
   chat: ['.pppppppp.', 'pppppppppp', 'ppiippiipp', 'pppppppppp', 'ppiiiiiipp', 'pppppppppp', '.pppppppp.', '..pp......', '.pp.......'],
+  talk: ['.bbbbbbb...', 'bbbbbbbbb..', 'bbibibibb..', 'bbbbbbbbb..', '.bbbppppppp', '..bbppppppp', '..b.ppipipp', '....ppppppp', '....ppppppp', '........pp.', '.........p.'],
   coin: ['..yyyy..', '.yYYyyy.', 'yYyyyyyo', 'yYyyoyyo', 'yyyyoyyo', 'yyyyyyyo', '.yyyyyo.', '..oooo..'],
   close: ['ii...ii', 'iii.iii', '.iiiii.', '..iii..', '.iiiii.', 'iii.iii', 'ii...ii'],
   plus: ['..ii..', '..ii..', 'iiiiii', 'iiiiii', '..ii..', '..ii..'],

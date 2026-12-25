@@ -1,8 +1,9 @@
 /** The parts of the furniture that move or shine: screens, fish, clock hands, water, lights. Drawn over the sprites each frame. */
-import type { Job, Placed, Worker } from '../../../shared/office'
+import type { Job, LookSpec, Placed, Worker } from '../../../shared/office'
 import { C } from '../room/art'
 import { drawText, fontText, textWidth, wrap } from '../room/font'
-import { TOPS } from './people'
+import { portrait, TOPS } from './people'
+import { drawModel } from './props'
 import type { Lamp } from './world'
 
 type G = CanvasRenderingContext2D
@@ -21,11 +22,19 @@ export interface Scene {
   workers: Worker[]
   /** Things somebody is using right now, by id. */
   used: Set<string>
+  /** Jobs whose card somebody took from the board. */
+  held: Set<string>
   /** People at work, for how fast the servers blink. */
   busy: number
   applause: number
   /** Hide what flickers. */
   still: boolean
+  /** The job board: 0 with the jobs, 1 with the awards, and in between while it turns over. */
+  flip: number
+  /** What the 3D printer makes, and how far it is. */
+  print: { k: number; seed: number } | null
+  /** `ports`: one for each cable, 2 with something going through. */
+  net: { router: boolean; switch: boolean; ports: number[] }
 }
 
 /** The studio's name on its neon sign. */
@@ -152,12 +161,81 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
       for (let i = 0; i < 5; i++) { const q = (k * 1.3 + i / 5) % 1; r(g, x + 9 + i * 4, y + 15 + q * 14, 1, 3, 'rgba(216,244,255,0.8)') }
       break
     }
+    case 'fireplace': {
+      // Flames of different heights, the brightest in the middle
+      for (let i = 0; i < 14; i++) {
+        const mid = 1 - Math.abs(i - 6.5) / 7.5
+        const wave = 0.62 + 0.24 * Math.sin(k * 7 + i * 1.9) + 0.14 * Math.sin(k * 12.3 + i * 3.1)
+        const n = Math.max(1, Math.round(15 * mid * wave))
+        r(g, x + 10 + i, y + 39 - n, 1, n, '#e0502c')
+        r(g, x + 10 + i, y + 39 - Math.round(n * 0.68), 1, Math.round(n * 0.68), '#ff9a3c')
+        if (mid > 0.35) r(g, x + 10 + i, y + 39 - Math.round(n * 0.36), 1, Math.round(n * 0.36), '#ffe08a')
+      }
+      for (let i = 0; i < 3; i++) { const q = (k * 0.8 + i / 3) % 1; if (q < 0.8) r(g, x + 13 + i * 3 + Math.sin(q * 9 + i) * 2, y + 34 - q * 12, 1, 1, '#ffd166') }
+      for (let i = 0; i < 4; i++) r(g, x + 12 + i * 3, y + 40, 2, 1, (Math.floor(k * 3) + i) % 3 ? '#ff7a3c' : '#c0402c')
+      break
+    }
+    case 'popcorn':
+      r(g, x + 5, y + 13, 7, 1, '#ffb35c')
+      for (let i = 0; i < (on ? 7 : 2); i++) { const q = (k * (on ? 1.5 : 0.5) + i / 7) % 1; r(g, x + 3 + ((i * 5 + Math.floor(k * 1.5 + i / 7) * 3) % 11), y + 19 - Math.sin(q * Math.PI) * 6, 1, 1, i % 2 ? '#ffffff' : '#fff2c0') }
+      break
+    case 'teatrolley':
+      for (let i = 0; i < 2; i++) { const q = (k * 0.6 + i / 2) % 1; g.globalAlpha = 0.5 * (1 - q); r(g, x + 11 + Math.sin(q * 6 + i) * 1.5, y + 3 - q * 7, 1, 2, '#ffffff'); g.globalAlpha = 1 }
+      break
+    case 'pinball': {
+      const f = Math.floor(k * (on ? 8 : 1.5))
+      for (const [i, bx, by, c] of [[0, 4, 22, '#ffd1e6'], [1, 10, 21, '#d4fff0'], [2, 7, 26, '#fff2c4']] as const) if ((f + i) % 3 === 0) r(g, x + bx, y + by, 3, 3, c)
+      for (let i = 0; i < 4; i++) r(g, x + 4 + i * 3, y + 14, 2, 1, on || (f + i) % 4 ? '#ff9a3c' : '#5a3a1c')
+      for (let i = 0; i < 4; i++) { const c = (f + i) % 2 ? '#fff2a8' : '#8f7434'; r(g, x + 1, y + 2 + i * 3, 1, 1, c); r(g, x + 15, y + 2 + i * 3, 1, 1, c) }
+      if (on) {
+        r(g, x + 8 + 5 * Math.sin(k * 3.1), y + 29 + 7 * Math.sin(k * 4.3 + 1), 2, 2, '#ffffff')
+        if (f % 5 === 0) r(g, x + 5, y + 35, 3, 1, '#fff6dc')
+      }
+      break
+    }
+    case 'foosball': {
+      // Rods with little players, which only move in a game
+      const long = p.turn ? 32 : 13
+      for (let i = 0; i < 6; i++) {
+        const a = p.turn ? 6 + i * 5 : 6 + i * 7
+        const slide = on ? Math.round(2 * Math.sin(k * (3 + (i % 3)) + i * 2)) : 0
+        const c = i % 2 ? '#3f6ea8' : '#e0533f'
+        const own = p.turn ? [6, 13, 20] : [7, 13]
+        if (p.turn) { r(g, x + 1, y + a, 30, 1, '#c4c9d4'); for (const q of own) { r(g, x + q + slide, y + a - 1, 3, 3, c); r(g, x + q + slide, y + a - 1, 3, 1, '#ffe0c0') } }
+        else { r(g, x + a, y + 3, 1, 17, '#c4c9d4'); for (const q of own) { r(g, x + a - 1, y + q - 1 + slide, 3, 3, c); r(g, x + a - 1, y + q - 1 + slide, 3, 1, '#ffe0c0') } r(g, x + a - 1, y + 21 + slide, 3, 3, '#30303a') }
+      }
+      if (on) { const [u, v] = [Math.sin(k * 2.3) * 0.5 + 0.5, Math.sin(k * 3.7 + 1) * 0.5 + 0.5]; r(g, x + (p.turn ? 5 + v * 20 : 5 + u * 36), y + (p.turn ? 5 + u * (long - 3) : 6 + v * 9), 2, 2, '#ffffff') }
+      break
+    }
+    case 'phonebooth':
+      if (s.dark > 0 || on) { r(g, x + 2, y + 5, 12, 1, '#ffffff'); r(g, x + 2, y + 12, 12, 1, '#fff2a8') }
+      break
     case 'printer3d': {
-      const q = (k * 0.05) % 1
-      const n = Math.floor(q * 8)
-      for (let i = 0; i < n; i++) r(g, x + 5 + (i > 5 ? 1 : 0), y + 13 - i, i > 5 ? 4 : 6, 1, i % 2 ? '#ff9f5a' : '#e58660')
-      const hx = 4 + ((k * 7) % 8 < 4 ? (k * 7) % 4 : 4 - ((k * 7) % 4))
+      const n = s.print ? Math.floor(s.print.k * 6) : 0
+      if (s.print) drawModel(g, x + 5, y + 14, s.print.seed, s.print.k, false)
+      const hx = !s.print ? 1 : 4 + ((k * 7) % 8 < 4 ? (k * 7) % 4 : 4 - ((k * 7) % 4))
       r(g, x + 2, y + 4, 12, 1, '#6b737d'); r(g, x + hx + 1, y + 4, 2, 9 - n, '#c4c9d4'); r(g, x + hx + 1, y + 13 - n, 1, 1, '#ffd166')
+      break
+    }
+    case 'network': {
+      const { router, switch: hub, ports } = s.net
+      if (router) {
+        for (const [dx, dy] of [[2, 0], [11, 0]]) { r(g, x + dx, y - 6 + dy, 2, 7, C.line); r(g, x + dx, y - 6 + dy, 1, 6, '#5a5e6a') }
+        r(g, x + 1, y, 13, 5, C.line); r(g, x + 2, y + 1, 11, 3, '#e8ecf0'); r(g, x + 2, y + 3, 11, 1, '#b7c0ca')
+        const busy = ports.includes(2)
+        r(g, x + 3, y + 2, 1, 1, '#4cb782')
+        for (let i = 0; i < 3; i++) r(g, x + 5 + i * 2, y + 2, 1, 1, busy && !s.still && Math.floor(k * 9 + i * 1.7) % 3 === 0 ? '#ffc94a' : '#5fe39a')
+      }
+      if (hub) {
+        r(g, x + 2, y + 9, 11, 8, '#2f5f8a'); r(g, x + 2, y + 9, 11, 1, '#5b8fbf')
+        // A light over each socket
+        for (let i = 0; i < 12; i++) {
+          const px = x + 3 + (i % 6) * 2 - (i % 6 > 4 ? 1 : 0)
+          const py = y + 11 + Math.floor(i / 6) * 3
+          r(g, px, py + 1, 1, 1, '#10141c')
+          if (ports[i]) r(g, px, py, 1, 1, ports[i] === 2 ? (s.still || Math.floor(k * 11 + i * 2.3) % 3 ? '#8dffc4' : '#ffc94a') : '#3f8f6a')
+        }
+      }
       break
     }
     case 'printer':
@@ -172,7 +250,8 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
         const cx = x + 4 + (i % 6) * 6 + (i % 2)
         const cy = y + 5 + Math.floor(i / 6) * 11
         const w = s.workers.find((q) => q.id === j.worker)
-        r(g, cx, cy, 5, 8, j.status === 'running' ? '#ffffff' : '#fff0c8'); r(g, cx, cy, 5, 2, w ? TOPS[w.look.top % TOPS.length].slice(0, 7) : '#9aa3ad')
+        if (s.held.has(j.id)) { r(g, cx, cy, 5, 8, '#a98148'); r(g, cx + 2, cy - 1, 1, 2, '#ffc94a'); return }
+        r(g, cx, cy, 5, 8, j.status === 'running' ? '#ffffff' : '#fff0c8'); r(g, cx, cy, 5, 2, ink(w))
         r(g, cx + 1, cy + 4, 3, 1, '#9c8a68'); r(g, cx + 1, cy + 6, 2, 1, '#9c8a68')
         r(g, cx + 2, cy - 1, 1, 2, j.status === 'running' ? (Math.floor(t * 2) % 2 ? '#ffc94a' : '#e5a02c') : j.status === 'done' ? '#3f8f3a' : '#c0392b')
       })
@@ -190,6 +269,39 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
   }
 }
 
+/** The colour a worker's cards have. */
+const ink = (w: Worker | undefined): string => (w ? TOPS[w.look.top % TOPS.length].slice(0, 7) : '#9aa3ad')
+
+const faces = new WeakMap<LookSpec, HTMLCanvasElement>()
+
+/** The job board. It turns over: jobs on one side, the employee of the hour on the other. (x, y) is its sprite's corner. */
+export function drawBoard(g: G, img: HTMLCanvasElement, p: Placed, x: number, y: number, s: Scene, w: Worker | null): void {
+  const PANEL = 34
+  const f = w ? s.flip : 0
+  const k = Math.abs(Math.cos(f * Math.PI))
+  if (k < 1) {
+    for (const dx of [5, 40]) { r(g, x + dx - 1, y + 16, 5, PANEL - 16, C.line); r(g, x + dx, y + 16, 3, PANEL - 16, C.woodD) }
+    g.drawImage(img, 0, PANEL, img.width, img.height - PANEL, x, y + PANEL, img.width, img.height - PANEL)
+    const h = Math.max(3, Math.round(PANEL * k))
+    g.drawImage(img, 0, 0, img.width, PANEL, x, y + ((PANEL - h) >> 1), img.width, h)
+    if (k < 0.97) return
+  } else g.drawImage(img, x, y)
+  if (f < 0.5 || !w) { drawLive(g, p, x + 1, y + 1, s); return }
+  r(g, x + 4, y + 4, 40, 26, '#6e2b3a'); r(g, x + 4, y + 4, 40, 1, '#8f4152'); r(g, x + 4, y + 29, 40, 1, '#4e1c28')
+  let face = faces.get(w.look)
+  if (!face) faces.set(w.look, (face = portrait(w.look, 'happy')))
+  r(g, x + 5, y + 4, 26, 26, '#c79a3e')
+  g.drawImage(face, 1, 1, 24, 24, x + 6, y + 5, 24, 24)
+  drawIcon(g, 'star', x + 34, y + 7)
+  const n = String(w.won)
+  drawText(g, n, x + 38 - textWidth(n) / 2, y + 17, '#ffe08a')
+}
+
+/** A job's card, in somebody's hand or on their desk. */
+export function drawCard(g: G, x: number, y: number, w: Worker | undefined): void {
+  r(g, x - 1, y - 1, 7, 9, C.line); r(g, x, y, 5, 7, '#ffffff'); r(g, x, y, 5, 2, ink(w)); r(g, x + 1, y + 3, 3, 1, '#9c8a68'); r(g, x + 1, y + 5, 2, 1, '#9c8a68')
+}
+
 /** The light something gives off at night, or null. (x, y) is the top-left corner of its sprite. */
 export function lampOf(p: Placed, x: number, y: number, s: Scene): Lamp | null {
   switch (p.item) {
@@ -202,6 +314,10 @@ export function lampOf(p: Placed, x: number, y: number, s: Scene): Lamp | null {
     case 'aquarium': return { x: x + 16, y: y + 10, r: 38, a: 0.75 }
     case 'vending': return { x: x + 8, y: y + 16, r: 32, a: 0.7 }
     case 'server': return { x: x + 8, y: y + 20, r: 22, a: 0.5 }
+    case 'fireplace': return { x: x + 17, y: y + 36, r: s.still ? 66 : 66 + 2 * Math.sin(s.t * 6), a: 0.9 }
+    case 'popcorn': return { x: x + 8, y: y + 16, r: 30, a: 0.65 }
+    case 'pinball': return { x: x + 8, y: y + 20, r: 36, a: 0.7 }
+    case 'phonebooth': return { x: x + 8, y: y + 18, r: 30, a: 0.65 }
   }
   return null
 }

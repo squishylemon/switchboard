@@ -45,7 +45,8 @@ export function cleanUserText(text: string): string | null {
     const out = t.replace(/<\/?local-command-stdout>/g, '').trim()
     return out ? out : null
   }
-  if (t.startsWith('<system-reminder>') || t.startsWith('Caveat:') || t.startsWith('<local-command-caveat>')) return null
+  // What Claude Code tells Claude, such as that an agent in the background is done, isn't from the user.
+  if (t.startsWith('<task-notification>') || t.startsWith('<system-reminder>') || t.startsWith('Caveat:') || t.startsWith('<local-command-caveat>')) return null
   return t
 }
 
@@ -237,6 +238,18 @@ function toolResultText(content: unknown): string {
 }
 
 /** Convert API content blocks into display blocks. */
+/** Electron can't pass a value to the window that is nested about 500 levels deep: all of it gets lost, without an error. */
+const MAX_DEPTH = 200
+export function tooDeep(v: unknown, left = MAX_DEPTH): boolean {
+  return !!v && typeof v === 'object' && (left <= 0 || Object.values(v).some((x) => tooDeep(x, left - 1)))
+}
+/** For the transcript only: the same value, with words in place of what's too deep in it. */
+function upToDepth(v: unknown, left = MAX_DEPTH): unknown {
+  if (!v || typeof v !== 'object') return v
+  if (left <= 0) return '(nested too deeply to show)'
+  return Array.isArray(v) ? v.map((x) => upToDepth(x, left - 1)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, upToDepth(x, left - 1)]))
+}
+
 export function normalizeContent(content: unknown, role: 'user' | 'assistant'): Block[] {
   const blocks: Block[] = []
   if (typeof content === 'string') {
@@ -257,7 +270,7 @@ export function normalizeContent(content: unknown, role: 'user' | 'assistant'): 
         break
       case 'tool_use':
       case 'server_tool_use':
-        blocks.push({ kind: 'tool_use', id: b.id, name: b.name, input: b.input })
+        blocks.push({ kind: 'tool_use', id: b.id, name: b.name, input: tooDeep(b.input) ? upToDepth(b.input) : b.input })
         break
       case 'tool_result': {
         const media = resultImages(b.content)

@@ -27,6 +27,9 @@ const TYPES: Record<string, string> = {
   '.webm': 'video/webm',
   '.mov': 'video/quicktime'
 }
+/** 3D models people in the office make. */
+export const MODEL_EXTS = ['glb', 'gltf', 'obj', 'fbx', 'stl', 'ply', 'dae', '3mf', 'usdz', 'blend']
+export const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif']
 const EXT_FOR: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif' }
 
 const files = new Map<string, string>()
@@ -103,8 +106,12 @@ export function imageUrl(mediaType: string, data: string): string {
   return `data:${mediaType};base64,${data}`
 }
 
-const QUOTED = /["'`]([^"'`\r\n]{1,400}?\.(?:png|jpe?g|webp|gif|mp4|webm|mov))["'`]/gi
-const BARE = /(?:[A-Za-z]:[\\/]|[\w.~@/\\-])[\w.~@/\\+-]*\.(?:png|jpe?g|webp|gif|mp4|webm|mov)\b/gi
+const MEDIA_EXTS = [...IMAGE_EXTS, 'mp4', 'webm', 'mov']
+const pathsWith = (exts: string[]): RegExp[] => [
+  new RegExp(`["'\`]([^"'\`\\r\\n]{1,400}?\\.(?:${exts.join('|')}))["'\`]`, 'gi'),
+  // Only from the start of a word: trying every letter of a long one takes seconds.
+  new RegExp(`((?:[A-Za-z]:[\\\\/]|(?<![\\w.~@/\\\\-])[\\w.~@/\\\\-])[\\w.~@/\\\\+-]*\\.(?:${exts.join('|')}))\\b`, 'gi')
+]
 /** Tools that only look at or edit files: paths they mention weren't produced by them. */
 const NOT_PRODUCERS = new Set(['Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'TodoWrite', 'WebSearch', 'WebFetch', 'Task', 'Agent'])
 
@@ -121,17 +128,16 @@ function localPath(p: string, cwd: string): string | null {
 }
 
 /**
- * Screenshots and recordings a tool call wrote to disk: media paths in its input or output whose
+ * Files with these extensions that a tool call wrote to disk: paths in its input or output whose
  * file changed while it ran. The time check keeps `ls assets/` from showing every image there.
  */
-export function producedMedia(tool: { name: string; input: unknown; ts: number }, output: string, endTs: number, cwd: string, videosOnly: boolean): MediaRef[] {
+export function producedFiles(tool: { name: string; input: unknown; ts: number }, output: string, endTs: number, cwd: string, exts: string[]): { file: string; mtimeMs: number }[] {
   if (NOT_PRODUCERS.has(tool.name) || !cwd || !tool.ts) return []
   const input = tool.input as any
   const text = `${typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? '')}\n${output}`.slice(0, 60_000)
   const candidates = new Set<string>()
-  for (const m of text.matchAll(QUOTED)) candidates.add(m[1])
-  for (const m of text.matchAll(BARE)) candidates.add(m[0])
-  const out: MediaRef[] = []
+  for (const re of pathsWith(exts)) for (const m of text.matchAll(re)) candidates.add(m[1])
+  const out: { file: string; mtimeMs: number }[] = []
   const seen = new Set<string>()
   let checked = 0
   for (const c of candidates) {
@@ -139,17 +145,32 @@ export function producedMedia(tool: { name: string; input: unknown; ts: number }
     const file = localPath(c.replace(/\\\\/g, '\\'), cwd)
     if (!file || seen.has(file)) continue
     seen.add(file)
-    const type = TYPES[extname(file).toLowerCase()]
-    if (!type || (videosOnly && !type.startsWith('video/'))) continue
     try {
       const st = statSync(file)
       if (!st.isFile() || !st.size || st.mtimeMs < tool.ts - 2000 || st.mtimeMs > endTs + 2000) continue
-      out.push({ kind: type.startsWith('video/') ? 'video' : 'image', src: register(file, String(st.mtimeMs)), name: basename(file) })
+      out.push({ file, mtimeMs: st.mtimeMs })
     } catch {
       /* not a real file */
     }
   }
   return out
+}
+
+/** Screenshots and recordings a tool call wrote to disk. */
+export function producedMedia(tool: { name: string; input: unknown; ts: number }, output: string, endTs: number, cwd: string, videosOnly: boolean): MediaRef[] {
+  return producedFiles(tool, output, endTs, cwd, videosOnly ? MEDIA_EXTS.filter((x) => !IMAGE_EXTS.includes(x)) : MEDIA_EXTS)
+    .map(({ file, mtimeMs }) => ({ kind: TYPES[extname(file).toLowerCase()].startsWith('video/') ? 'video' : 'image', src: register(file, String(mtimeMs)), name: basename(file) }))
+}
+
+/** An address for a file the caller has checked, or null when it's gone or isn't a picture or model. */
+export function fileUrl(file: string): string | null {
+  if (![...IMAGE_EXTS, ...MODEL_EXTS].includes(extname(file).slice(1).toLowerCase())) return null
+  try {
+    const st = statSync(file)
+    return st.isFile() && st.size ? register(file, String(st.mtimeMs)) : null
+  } catch {
+    return null
+  }
 }
 
 /** Line counts for files Claude edited (null when a file can't be read or is too big to matter). */

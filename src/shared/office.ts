@@ -1,4 +1,6 @@
 // The studio in the office view: what the main process keeps (money, people, jobs) and the view shows.
+// With .ts, so that plain Node can load this file for scripts/screenshots.
+import { LEGENDS } from './legends.ts'
 import type { Doing } from './tools'
 import type { Effort } from './types'
 
@@ -16,16 +18,16 @@ export interface Building {
   w: number
   h: number
   price: number
-  /** Rent and power, a day. */
+  /** Rent and power for a working day. */
   upkeep: number
   staff: number
 }
 
 export const BUILDINGS: Building[] = [
-  { name: 'Garage', w: 16, h: 9, price: 0, upkeep: 2e6, staff: 4 },
-  { name: 'Studio', w: 22, h: 11, price: 120e6, upkeep: 5e6, staff: 8 },
-  { name: 'Office floor', w: 30, h: 14, price: 400e6, upkeep: 12e6, staff: 12 },
-  { name: 'Headquarters', w: 40, h: 18, price: 1200e6, upkeep: 30e6, staff: 18 }
+  { name: 'Garage', w: 16, h: 9, price: 0, upkeep: 20e3, staff: 4 },
+  { name: 'Studio', w: 22, h: 11, price: 8e6, upkeep: 60e3, staff: 8 },
+  { name: 'Office floor', w: 30, h: 14, price: 35e6, upkeep: 200e3, staff: 12 },
+  { name: 'Headquarters', w: 40, h: 18, price: 110e6, upkeep: 500e3, staff: 18 }
 ]
 
 /** The floor of a building, in tiles. */
@@ -46,8 +48,10 @@ export interface Item {
   /** Tiles it takes up. */
   w: number
   h: number
-  /** Ways it can face: 1 (it can't be turned), 2 or 4. */
+  /** Ways it can face. None: it can't be turned. */
   turns?: 2 | 4
+  /** With two ways: the other one is a quarter turn, so its width and depth swap. Without this it's its back or its mirror image. */
+  quarter?: true
   /** Colours it comes in. */
   tints?: number
   /** What people get out of it. */
@@ -58,69 +62,84 @@ export interface Item {
 }
 
 const M = 1e6
+const K = 1e3
 
 export const ITEMS: Item[] = [
   // Work
-  { id: 'desk', name: 'Desk and chair', kind: 'work', price: 6 * M, w: 3, h: 2, turns: 2, tints: 5, note: 'One worker’s place. They fill it with their own things.' },
+  { id: 'desk', name: 'Desk and chair', kind: 'work', price: 150 * K, w: 3, h: 2, turns: 2, tints: 5, note: 'One worker’s place. They fill it with their own things.' },
   { id: 'safe', name: 'Safe', kind: 'work', price: 0, w: 3, h: 1, fixed: true, note: 'Where the studio’s tokens are.' },
   { id: 'manager', name: 'Manager’s desk', kind: 'work', price: 0, w: 4, h: 2, fixed: true, note: 'Claude plans here and hands out the jobs.' },
-  { id: 'board', name: 'Job board', kind: 'work', price: 4 * M, w: 3, h: 1, note: 'Shows who has which job.' },
-  { id: 'books', name: 'Bookshelf', kind: 'work', price: 5 * M, w: 2, h: 1, tints: 3, gives: { calm: 25 } },
-  { id: 'cabinet', name: 'Filing cabinet', kind: 'work', price: 3 * M, w: 1, h: 1, tints: 3, note: 'Finished papers go in here.' },
-  { id: 'printer', name: 'Printer', kind: 'work', price: 4 * M, w: 1, h: 1 },
-  { id: 'server', name: 'Server rack', kind: 'work', price: 30 * M, w: 1, h: 1, note: 'Blinks faster the more tokens go through.' },
-  { id: 'meeting', name: 'Meeting table', kind: 'work', price: 18 * M, w: 4, h: 2, tints: 3, gives: { chat: 30 } },
-  { id: 'easel', name: 'Easel', kind: 'work', price: 3 * M, w: 1, h: 1, gives: { calm: 20 } },
-  { id: 'printer3d', name: '3D printer', kind: 'work', price: 14 * M, w: 1, h: 1 },
+  { id: 'board', name: 'Job board', kind: 'work', price: 80 * K, w: 3, h: 1, note: 'Shows who has which job.' },
+  { id: 'books', name: 'Bookshelf', kind: 'work', price: 100 * K, w: 2, h: 1, tints: 3, gives: { calm: 25 } },
+  { id: 'cabinet', name: 'Filing cabinet', kind: 'work', price: 60 * K, w: 1, h: 1, tints: 3, note: 'Finished papers go in here.' },
+  { id: 'printer', name: 'Printer', kind: 'work', price: 80 * K, w: 1, h: 1 },
+  { id: 'server', name: 'Server rack', kind: 'work', price: 600 * K, w: 1, h: 1, note: 'Blinks faster the more tokens go through.' },
+  { id: 'network', name: 'Network rack', kind: 'work', price: 0, w: 1, h: 1, fixed: true, note: 'The router and the switch. Every desk has a cable to it.' },
+  { id: 'meeting', name: 'Meeting table', kind: 'work', price: 360 * K, w: 4, h: 2, turns: 2, quarter: true, tints: 3, gives: { chat: 30 } },
+  { id: 'easel', name: 'Easel', kind: 'work', price: 60 * K, w: 1, h: 1, gives: { calm: 20 } },
+  { id: 'printer3d', name: '3D printer', kind: 'work', price: 280 * K, w: 1, h: 1 },
   // Kitchen
-  { id: 'coffee', name: 'Coffee machine', kind: 'kitchen', price: 5 * M, w: 1, h: 1, gives: { drink: 70, rest: 10 } },
-  { id: 'cooler', name: 'Water cooler', kind: 'kitchen', price: 2 * M, w: 1, h: 1, gives: { drink: 80, chat: 10 } },
-  { id: 'fridge', name: 'Fridge', kind: 'kitchen', price: 7 * M, w: 1, h: 1, tints: 4, gives: { food: 80 } },
-  { id: 'vending', name: 'Vending machine', kind: 'kitchen', price: 9 * M, w: 1, h: 1, tints: 3, gives: { food: 45, drink: 45 } },
-  { id: 'counter', name: 'Kitchen counter', kind: 'kitchen', price: 8 * M, w: 3, h: 1, tints: 3, gives: { food: 60 } },
-  { id: 'table', name: 'Lunch table', kind: 'kitchen', price: 6 * M, w: 2, h: 2, tints: 3, gives: { food: 25, chat: 25 } },
-  { id: 'fruit', name: 'Fruit stand', kind: 'kitchen', price: 1.5 * M, w: 1, h: 1, gives: { food: 35 } },
+  { id: 'coffee', name: 'Coffee machine', kind: 'kitchen', price: 100 * K, w: 1, h: 1, gives: { drink: 70, rest: 10 } },
+  { id: 'cooler', name: 'Water cooler', kind: 'kitchen', price: 40 * K, w: 1, h: 1, gives: { drink: 80, chat: 10 } },
+  { id: 'fridge', name: 'Fridge', kind: 'kitchen', price: 140 * K, w: 1, h: 1, tints: 4, gives: { food: 80 } },
+  { id: 'vending', name: 'Vending machine', kind: 'kitchen', price: 180 * K, w: 1, h: 1, tints: 3, gives: { food: 45, drink: 45 } },
+  { id: 'counter', name: 'Kitchen counter', kind: 'kitchen', price: 160 * K, w: 3, h: 1, tints: 3, gives: { food: 60 } },
+  { id: 'table', name: 'Lunch table', kind: 'kitchen', price: 120 * K, w: 2, h: 2, tints: 3, gives: { food: 25, chat: 25 } },
+  { id: 'fruit', name: 'Fruit stand', kind: 'kitchen', price: 30 * K, w: 1, h: 1, gives: { food: 35 } },
   // Fun
-  { id: 'arcade', name: 'Arcade machine', kind: 'fun', price: 25 * M, w: 1, h: 1, tints: 4, gives: { fun: 60 } },
-  { id: 'pingpong', name: 'Ping-pong table', kind: 'fun', price: 22 * M, w: 4, h: 2, tints: 3, gives: { fun: 70, chat: 20 } },
-  { id: 'pool', name: 'Pool table', kind: 'fun', price: 45 * M, w: 4, h: 2, tints: 3, gives: { fun: 65, chat: 20 } },
-  { id: 'tv', name: 'TV and console', kind: 'fun', price: 20 * M, w: 2, h: 1, gives: { fun: 55, rest: 15 } },
-  { id: 'jukebox', name: 'Jukebox', kind: 'fun', price: 35 * M, w: 1, h: 1, gives: { fun: 45 } },
-  { id: 'aquarium', name: 'Aquarium', kind: 'fun', price: 28 * M, w: 2, h: 1, gives: { calm: 45, fun: 20 } },
-  { id: 'telescope', name: 'Telescope', kind: 'fun', price: 12 * M, w: 1, h: 1, gives: { calm: 25, fun: 15 } },
-  { id: 'piano', name: 'Piano', kind: 'fun', price: 60 * M, w: 2, h: 1, tints: 2, gives: { fun: 40, calm: 30 } },
-  { id: 'cattree', name: 'Cat tree', kind: 'fun', price: 4 * M, w: 1, h: 1, tints: 3, gives: { fun: 15 }, note: 'For the studio’s cat.' },
+  { id: 'arcade', name: 'Arcade machine', kind: 'fun', price: 600 * K, w: 1, h: 1, tints: 4, gives: { fun: 60 } },
+  { id: 'pingpong', name: 'Ping-pong table', kind: 'fun', price: 500 * K, w: 4, h: 2, turns: 2, quarter: true, tints: 3, gives: { fun: 70, chat: 20 } },
+  { id: 'pool', name: 'Pool table', kind: 'fun', price: 900 * K, w: 4, h: 2, turns: 2, quarter: true, tints: 3, gives: { fun: 65, chat: 20 } },
+  { id: 'tv', name: 'TV and console', kind: 'fun', price: 400 * K, w: 2, h: 1, gives: { fun: 55, rest: 15 } },
+  { id: 'jukebox', name: 'Jukebox', kind: 'fun', price: 700 * K, w: 1, h: 1, gives: { fun: 45 } },
+  { id: 'aquarium', name: 'Aquarium', kind: 'fun', price: 560 * K, w: 2, h: 1, gives: { calm: 45, fun: 20 } },
+  { id: 'telescope', name: 'Telescope', kind: 'fun', price: 240 * K, w: 1, h: 1, turns: 2, gives: { calm: 25, fun: 15 } },
+  { id: 'piano', name: 'Piano', kind: 'fun', price: 1.2 * M, w: 2, h: 1, tints: 2, gives: { fun: 40, calm: 30 } },
+  { id: 'cattree', name: 'Cat tree', kind: 'fun', price: 80 * K, w: 1, h: 1, tints: 3, gives: { fun: 15 }, note: 'For the studio’s cat.' },
   // Comfort
-  { id: 'sofa', name: 'Sofa', kind: 'comfort', price: 10 * M, w: 3, h: 1, turns: 2, tints: 6, gives: { rest: 50, chat: 15 } },
-  { id: 'armchair', name: 'Armchair', kind: 'comfort', price: 5 * M, w: 1, h: 1, turns: 2, tints: 6, gives: { rest: 35 } },
-  { id: 'beanbag', name: 'Beanbag', kind: 'comfort', price: 2 * M, w: 1, h: 1, tints: 6, gives: { rest: 30, fun: 10 } },
-  { id: 'coffeetable', name: 'Coffee table', kind: 'comfort', price: 3 * M, w: 2, h: 1, tints: 3 },
-  { id: 'lamp', name: 'Floor lamp', kind: 'comfort', price: 1.5 * M, w: 1, h: 1, tints: 4 },
-  { id: 'massage', name: 'Massage chair', kind: 'comfort', price: 40 * M, w: 1, h: 1, tints: 3, gives: { rest: 80 } },
+  { id: 'sofa', name: 'Sofa', kind: 'comfort', price: 200 * K, w: 3, h: 1, turns: 4, tints: 6, gives: { rest: 50, chat: 15 } },
+  { id: 'armchair', name: 'Armchair', kind: 'comfort', price: 100 * K, w: 1, h: 1, turns: 4, tints: 6, gives: { rest: 35 } },
+  { id: 'beanbag', name: 'Beanbag', kind: 'comfort', price: 40 * K, w: 1, h: 1, tints: 6, gives: { rest: 30, fun: 10 } },
+  { id: 'coffeetable', name: 'Coffee table', kind: 'comfort', price: 60 * K, w: 2, h: 1, turns: 2, quarter: true, tints: 3 },
+  { id: 'lamp', name: 'Floor lamp', kind: 'comfort', price: 30 * K, w: 1, h: 1, tints: 4 },
+  { id: 'massage', name: 'Massage chair', kind: 'comfort', price: 800 * K, w: 1, h: 1, tints: 3, gives: { rest: 80 } },
   // Decor
-  { id: 'plant', name: 'Potted plant', kind: 'decor', price: 0.8 * M, w: 1, h: 1, tints: 4 },
-  { id: 'palm', name: 'Palm', kind: 'decor', price: 3 * M, w: 1, h: 1, tints: 3 },
-  { id: 'cactus', name: 'Cactus', kind: 'decor', price: 1 * M, w: 1, h: 1, tints: 3 },
-  { id: 'planter', name: 'Planter', kind: 'decor', price: 2.5 * M, w: 2, h: 1, tints: 3, note: 'Good for separating corners.' },
-  { id: 'glass', name: 'Glass wall', kind: 'decor', price: 2 * M, w: 1, h: 1, note: 'Put several side by side.' },
-  { id: 'screen', name: 'Folding screen', kind: 'decor', price: 2 * M, w: 2, h: 1, tints: 4 },
-  { id: 'globe', name: 'Globe', kind: 'decor', price: 4 * M, w: 1, h: 1 },
-  { id: 'trophies', name: 'Trophy case', kind: 'decor', price: 15 * M, w: 2, h: 1, note: 'Shows a cup for every ten jobs you applauded.' },
-  { id: 'statue', name: 'Golden statue', kind: 'decor', price: 500 * M, w: 1, h: 1, note: 'Because you can.' },
-  { id: 'fountain', name: 'Indoor fountain', kind: 'decor', price: 180 * M, w: 2, h: 2, gives: { calm: 60 } },
+  { id: 'plant', name: 'Potted plant', kind: 'decor', price: 10 * K, w: 1, h: 1, tints: 4 },
+  { id: 'palm', name: 'Palm', kind: 'decor', price: 60 * K, w: 1, h: 1, tints: 3 },
+  { id: 'cactus', name: 'Cactus', kind: 'decor', price: 15 * K, w: 1, h: 1, tints: 3 },
+  { id: 'planter', name: 'Planter', kind: 'decor', price: 50 * K, w: 2, h: 1, turns: 2, quarter: true, tints: 3, note: 'Good for separating corners.' },
+  { id: 'glass', name: 'Glass wall', kind: 'decor', price: 40 * K, w: 1, h: 1, turns: 2, quarter: true, note: 'Put several side by side.' },
+  { id: 'screen', name: 'Folding screen', kind: 'decor', price: 40 * K, w: 2, h: 1, tints: 4 },
+  { id: 'globe', name: 'Globe', kind: 'decor', price: 80 * K, w: 1, h: 1 },
+  { id: 'trophies', name: 'Trophy case', kind: 'decor', price: 300 * K, w: 2, h: 1, note: 'Shows a cup for every ten jobs you applauded.' },
+  { id: 'statue', name: 'Golden statue', kind: 'decor', price: 25 * M, w: 1, h: 1, note: 'Because you can.' },
+  { id: 'fountain', name: 'Indoor fountain', kind: 'decor', price: 3.6 * M, w: 2, h: 2, gives: { calm: 60 } },
   // On the wall
-  { id: 'window', name: 'Window', kind: 'wall', price: 6 * M, w: 3, h: 1, tints: 4 },
-  { id: 'picture', name: 'Painting', kind: 'wall', price: 2 * M, w: 2, h: 1, tints: 6 },
-  { id: 'poster', name: 'Poster', kind: 'wall', price: 0.5 * M, w: 1, h: 1, tints: 6 },
-  { id: 'clock', name: 'Wall clock', kind: 'wall', price: 1 * M, w: 1, h: 1, tints: 3 },
-  { id: 'neon', name: 'Neon sign', kind: 'wall', price: 16 * M, w: 4, h: 1, tints: 5, note: 'Your studio’s name in lights.' },
-  { id: 'whiteboard', name: 'Whiteboard', kind: 'wall', price: 3 * M, w: 3, h: 1, gives: { calm: 10 } },
-  { id: 'lights', name: 'String lights', kind: 'wall', price: 2 * M, w: 4, h: 1, tints: 3 },
-  { id: 'dartboard', name: 'Dartboard', kind: 'wall', price: 2 * M, w: 1, h: 1, gives: { fun: 30 } },
+  { id: 'window', name: 'Window', kind: 'wall', price: 120 * K, w: 3, h: 1, tints: 4 },
+  { id: 'picture', name: 'Painting', kind: 'wall', price: 40 * K, w: 2, h: 1, tints: 6 },
+  { id: 'poster', name: 'Poster', kind: 'wall', price: 10 * K, w: 1, h: 1, tints: 6 },
+  { id: 'clock', name: 'Wall clock', kind: 'wall', price: 25 * K, w: 1, h: 1, tints: 3 },
+  { id: 'neon', name: 'Neon sign', kind: 'wall', price: 320 * K, w: 4, h: 1, tints: 5, note: 'Your studio’s name in lights.' },
+  { id: 'whiteboard', name: 'Whiteboard', kind: 'wall', price: 60 * K, w: 3, h: 1, gives: { calm: 10 } },
+  { id: 'lights', name: 'String lights', kind: 'wall', price: 40 * K, w: 4, h: 1, tints: 3 },
+  { id: 'dartboard', name: 'Dartboard', kind: 'wall', price: 40 * K, w: 1, h: 1, gives: { fun: 30 } },
   // On the floor
-  { id: 'rug', name: 'Round rug', kind: 'floor', price: 2 * M, w: 4, h: 3, tints: 6 },
-  { id: 'carpet', name: 'Carpet', kind: 'floor', price: 3 * M, w: 5, h: 3, tints: 6 },
-  { id: 'mat', name: 'Runner', kind: 'floor', price: 1 * M, w: 3, h: 1, tints: 6 }
+  { id: 'rug', name: 'Round rug', kind: 'floor', price: 40 * K, w: 4, h: 3, tints: 6 },
+  { id: 'carpet', name: 'Carpet', kind: 'floor', price: 60 * K, w: 5, h: 3, turns: 2, quarter: true, tints: 6 },
+  { id: 'mat', name: 'Runner', kind: 'floor', price: 20 * K, w: 3, h: 1, turns: 2, quarter: true, tints: 6 },
+  // More of everything
+  { id: 'phonebooth', name: 'Phone booth', kind: 'work', price: 320 * K, w: 1, h: 1, tints: 4, gives: { calm: 25 }, note: 'For calls nobody else has to hear.' },
+  { id: 'teatrolley', name: 'Tea trolley', kind: 'kitchen', price: 90 * K, w: 1, h: 1, tints: 3, gives: { drink: 60, calm: 10 } },
+  { id: 'popcorn', name: 'Popcorn machine', kind: 'kitchen', price: 220 * K, w: 1, h: 1, tints: 3, gives: { food: 40, fun: 10 } },
+  { id: 'foosball', name: 'Table football', kind: 'fun', price: 450 * K, w: 3, h: 2, turns: 2, quarter: true, tints: 3, gives: { fun: 65, chat: 20 } },
+  { id: 'pinball', name: 'Pinball machine', kind: 'fun', price: 750 * K, w: 1, h: 2, tints: 4, gives: { fun: 65 } },
+  { id: 'hammock', name: 'Hammock', kind: 'comfort', price: 160 * K, w: 3, h: 1, tints: 5, gives: { rest: 55, calm: 15 } },
+  { id: 'fireplace', name: 'Fireplace', kind: 'comfort', price: 1.5 * M, w: 2, h: 1, tints: 3, gives: { calm: 45, rest: 20 } },
+  { id: 'bonsai', name: 'Big bonsai', kind: 'decor', price: 140 * K, w: 1, h: 1, tints: 3, gives: { calm: 15 } },
+  { id: 'armour', name: 'Suit of armour', kind: 'decor', price: 1.1 * M, w: 1, h: 1, tints: 2, note: 'Has never missed a stand-up.' },
+  { id: 'shelf', name: 'Wall shelf', kind: 'wall', price: 50 * K, w: 2, h: 1, tints: 4 },
+  { id: 'pennants', name: 'Pennants', kind: 'wall', price: 20 * K, w: 3, h: 1, tints: 6 },
+  { id: 'starrug', name: 'Star rug', kind: 'floor', price: 70 * K, w: 3, h: 3, tints: 6 }
 ]
 
 export const ITEM: Record<string, Item> = Object.fromEntries(ITEMS.map((i) => [i.id, i]))
@@ -128,12 +147,17 @@ export const KINDS: [ItemKind, string][] = [['work', 'Work'], ['kitchen', 'Kitch
 
 /** Wallpapers and floors; the first of each is free. */
 export const WALLS = [
-  { name: 'Mint sprig', price: 0 }, { name: 'Plain cream', price: 4 * M }, { name: 'Brick', price: 12 * M }, { name: 'Night blue', price: 8 * M },
-  { name: 'Terracotta', price: 8 * M }, { name: 'Wood panels', price: 20 * M }, { name: 'Concrete', price: 14 * M }, { name: 'Sakura', price: 25 * M }
+  { name: 'Mint sprig', price: 0 }, { name: 'Plain cream', price: 80 * K }, { name: 'Brick', price: 240 * K }, { name: 'Night blue', price: 160 * K },
+  { name: 'Terracotta', price: 160 * K }, { name: 'Wood panels', price: 400 * K }, { name: 'Concrete', price: 280 * K }, { name: 'Sakura', price: 500 * K },
+  // Files keep a place in this list, so new ones go at the end. The same goes for the floors.
+  { name: 'Navy stripes', price: 180 * K }, { name: 'Sage panels', price: 320 * K }, { name: 'White brick', price: 260 * K }, { name: 'Jungle leaves', price: 450 * K },
+  { name: 'Pixel clouds', price: 380 * K }, { name: 'Art deco', price: 900 * K }, { name: 'Blueprint', price: 340 * K }, { name: 'Gold damask', price: 2 * M }
 ]
 export const FLOORS = [
-  { name: 'Oak boards', price: 0 }, { name: 'Dark walnut', price: 10 * M }, { name: 'Grey carpet tiles', price: 8 * M }, { name: 'Checkered tiles', price: 14 * M },
-  { name: 'Polished concrete', price: 12 * M }, { name: 'Parquet', price: 24 * M }, { name: 'Marble', price: 60 * M }, { name: 'Green carpet', price: 8 * M }
+  { name: 'Oak boards', price: 0 }, { name: 'Dark walnut', price: 200 * K }, { name: 'Grey carpet tiles', price: 160 * K }, { name: 'Checkered tiles', price: 280 * K },
+  { name: 'Polished concrete', price: 240 * K }, { name: 'Parquet', price: 480 * K }, { name: 'Marble', price: 1.2 * M }, { name: 'Green carpet', price: 160 * K },
+  { name: 'Whitewashed boards', price: 220 * K }, { name: 'Herringbone oak', price: 560 * K }, { name: 'Terrazzo', price: 420 * K }, { name: 'Terracotta tiles', price: 260 * K },
+  { name: 'Navy carpet', price: 180 * K }, { name: 'Tatami', price: 480 * K }, { name: 'Black marble', price: 1.8 * M }, { name: 'Retro arcade carpet', price: 640 * K }
 ]
 
 /** What selling something brings back. */
@@ -146,17 +170,31 @@ export interface Placed {
   /** Its top-left tile. Things on the wall only have a column. */
   x: number
   y: number
-  /** 0 as shown in the shop, then turned clockwise. */
+  /** 0 as shown in the shop, 1 the other way (its back, or a quarter turn). With four ways, 2 faces left and 3 right. */
   turn: number
   tint: number
-  /** A desk's owner. */
+  /** A desk's owner: a worker, or YOU. */
   worker?: string
 }
 
 /** Tiles something takes up as it stands. */
 export function sizeOf(p: Pick<Placed, 'item' | 'turn'>): { w: number; h: number } {
   const i = ITEM[p.item]
-  return i.turns === 4 && p.turn % 2 ? { w: i.h, h: i.w } : { w: i.w, h: i.h }
+  return sideways(p) ? { w: i.h, h: i.w } : { w: i.w, h: i.h }
+}
+
+/** Whether it stands a quarter turn from how the shop shows it. */
+export function sideways(p: Pick<Placed, 'item' | 'turn'>): boolean {
+  const i = ITEM[p.item]
+  return i.quarter ? p.turn === 1 : i.turns === 4 && p.turn > 1
+}
+
+/** Clockwise from the front: its left side, its back, its right side. */
+const ROUND = [0, 2, 1, 3]
+/** Turned to the right (1) or to the left (-1). The same when it can't be turned. */
+export function turned(item: string, turn: number, by: 1 | -1): number {
+  const n = ITEM[item].turns ?? 1
+  return n === 4 ? ROUND[(ROUND.indexOf(turn) + by + 4) % 4] : (turn + 1) % n
 }
 
 /** Why something can't stand here, or null when it can. */
@@ -185,7 +223,7 @@ function overlap(a: Omit<Placed, 'id'>, b: Placed): boolean {
   return a.x < b.x + t.w && b.x < a.x + s.w && a.y < b.y + t.h && b.y < a.y + s.h
 }
 
-/** A place where it fits: against the back wall if it's tall, else the first free spot with room around it. */
+/** A place where it fits: against the back wall if it's tall, else the first free spot with the most room around it. */
 export function findSpot(item: string, items: Placed[], tier: number, turn = 0): { x: number; y: number } | null {
   const f = floorOf(tier)
   const { w, h } = sizeOf({ item, turn })
@@ -195,31 +233,41 @@ export function findSpot(item: string, items: Placed[], tier: number, turn = 0):
     for (let x = f.x + 1; x + w <= f.x + f.w; x++) if (free(x, 0)) return { x, y: 0 }
     return null
   }
-  // Leave a tile on each side so people can walk around it.
-  const roomy = (x: number, y: number) => free(x, y) && !items.some((o) => {
+  // A tile on each side leaves room to walk around it: how many things are closer than that.
+  // Below a desk it takes two, or the screen covers the name plate.
+  const close = (x: number, y: number) => items.filter((o) => {
     if (['wall', 'floor'].includes(ITEM[o.item]?.kind)) return false
     const t = sizeOf(o)
-    return x - 1 < o.x + t.w && o.x < x + w + 1 && y - 1 < o.y + t.h && o.y < y + h + 1
-  })
+    const above = item === 'desk' && o.item === 'desk' ? 2 : 1
+    return x - 1 < o.x + t.w && o.x < x + w + 1 && y - above < o.y + t.h && o.y < y + h + 1
+  }).length
   const back = item !== 'desk' && !['comfort', 'floor'].includes(kind) && h === 1
   if (back) for (let x = f.x + f.w - w; x >= f.x; x--) if (free(x, f.y)) return { x, y: f.y }
-  for (const ok of [roomy, free]) for (let y = f.y + 2; y + h <= f.y + f.h; y++) for (let x = f.x + 1; x + w <= f.x + f.w; x++) if (ok(x, y)) return { x, y }
-  return null
+  let best: { x: number; y: number } | null = null
+  let least = Infinity
+  for (let y = f.y + 2; y + h <= f.y + f.h; y++) for (let x = f.x + 1; x + w <= f.x + f.w; x++) if (free(x, y)) {
+    const n = close(x, y)
+    if (!n) return { x, y }
+    if (n < least) { least = n; best = { x, y } }
+  }
+  return best
 }
 
 /** What the studio starts with. */
 export const STARTER: Omit<Placed, 'id'>[] = [
+  { item: 'network', x: 22, y: 19, turn: 0, tint: 0 },
   { item: 'manager', x: 23, y: 19, turn: 0, tint: 0 },
   { item: 'board', x: 27, y: 19, turn: 0, tint: 0 },
   { item: 'cooler', x: 31, y: 19, turn: 0, tint: 0 },
   { item: 'coffee', x: 32, y: 19, turn: 0, tint: 0 },
   { item: 'safe', x: 34, y: 19, turn: 0, tint: 0 },
-  { item: 'desk', x: 23, y: 23, turn: 0, tint: 0 },
-  { item: 'desk', x: 28, y: 23, turn: 0, tint: 0 },
-  { item: 'desk', x: 33, y: 23, turn: 0, tint: 0 },
+  { item: 'desk', x: 22, y: 23, turn: 0, tint: 0, worker: 'you' },
+  { item: 'desk', x: 26, y: 23, turn: 0, tint: 0 },
+  { item: 'desk', x: 30, y: 23, turn: 0, tint: 0 },
+  { item: 'desk', x: 34, y: 23, turn: 0, tint: 0 },
   { item: 'plant', x: 22, y: 26, turn: 0, tint: 0 },
   { item: 'plant', x: 37, y: 26, turn: 0, tint: 1 },
-  { item: 'armchair', x: 35, y: 26, turn: 0, tint: 0 },
+  { item: 'armchair', x: 33, y: 26, turn: 0, tint: 0 },
   { item: 'window', x: 23, y: 0, turn: 0, tint: 0 },
   { item: 'clock', x: 30, y: 0, turn: 0, tint: 0 },
   { item: 'mat', x: 28, y: 26, turn: 0, tint: 1 }
@@ -254,6 +302,12 @@ export const ROLES: Role[] = [
 ]
 
 export const ROLE = Object.fromEntries(ROLES.map((r) => [r.id, r])) as Record<RoleId, Role>
+/** Skills close enough to take over part of each other's work. */
+const NEAR: [RoleId, RoleId][] = [
+  ['programmer', 'ui'], ['programmer', 'devops'], ['programmer', 'data'], ['programmer', 'security'], ['programmer', 'tester'], ['devops', 'security'], ['ui', 'artist2d'], ['artist2d', 'artist3d'],
+  ['gamedesigner', 'writer'], ['writer', 'researcher'], ['researcher', 'data'], ['tester', 'security']
+]
+export const near = (a: RoleId, b: RoleId): boolean => NEAR.some(([x, y]) => (x === a && y === b) || (x === b && y === a))
 /** A main skill in the middle of a sentence: "programmer", but "UI designer". */
 export const roleName = (r: RoleId): string => ROLE[r].title.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())
 
@@ -275,12 +329,72 @@ export interface LookSpec {
   beard: boolean
 }
 
+/** The shape of a car. Several models share one. */
 export type CarKind = 'hatch' | 'sedan' | 'van' | 'pickup' | 'sport' | 'beetle'
 export interface CarSpec {
   kind: CarKind
   color: number
   /** Two wide stripes, a roof rack… */
   extra: 'none' | 'stripes' | 'rack' | 'taxi' | 'flowers'
+  /** Which one it is, from CARS. Cars that only pass by have none. */
+  model?: string
+  mods?: CarMods
+}
+
+export interface CarMods {
+  /** A colour, "#rrggbb". */
+  underglow: string | null
+  livery: 'none' | 'racing' | 'checker' | 'bolts' | 'flames' | 'galaxy'
+  tint: 'none' | 'light' | 'dark'
+  wheels: 'steel' | 'sport' | 'chrome' | 'gold'
+  spoiler: 'none' | 'lip' | 'wing'
+}
+export type CarMod = keyof CarMods
+export const NO_MODS: CarMods = { underglow: null, livery: 'none', tint: 'none', wheels: 'steel', spoiler: 'none' }
+
+export interface CarModel {
+  id: string
+  name: string
+  price: number
+  /** The closest shape there is. */
+  kind: CarKind
+  super?: true
+  note?: string
+}
+
+export const CARS: CarModel[] = [
+  { id: 'pebble', name: 'Pebble', price: 200 * K, kind: 'hatch' },
+  { id: 'bean', name: 'Jelly Bean', price: 240 * K, kind: 'beetle' },
+  { id: 'metro', name: 'Metronome', price: 320 * K, kind: 'sedan' },
+  { id: 'parcel', name: 'Parcel Van', price: 380 * K, kind: 'van' },
+  { id: 'hauler', name: 'Hauler', price: 450 * K, kind: 'pickup' },
+  { id: 'camper', name: 'Snail Camper', price: 520 * K, kind: 'van' },
+  { id: 'comet', name: 'Comet', price: 650 * K, kind: 'sedan' },
+  { id: 'dash', name: 'Dash GT', price: 900 * K, kind: 'sport' },
+  { id: 'voltra', name: 'Voltra Zap', price: 1.4 * M, kind: 'sedan', super: true, note: 'Silent, quick, and always at 4% battery.' },
+  { id: 'wedge', name: 'Cyberwedge', price: 1.8 * M, kind: 'pickup', super: true, note: 'Drawn with a ruler.' },
+  { id: 'porchetta', name: 'Porchetta 912', price: 2.2 * M, kind: 'sport', super: true, note: 'The engine is in the back. So is lunch.' },
+  { id: 'swoosh', name: 'McSwoosh', price: 3.2 * M, kind: 'sport', super: true, note: 'The doors open like wings.' },
+  { id: 'gatto', name: 'Furrari Gatto', price: 4 * M, kind: 'sport', super: true, note: 'It’s red. It purrs.' },
+  { id: 'lambada', name: 'Lambada Toro', price: 5 * M, kind: 'sport', super: true, note: 'Too low for the ramp.' },
+  { id: 'phantasm', name: 'Rolling Rice Phantasm', price: 6 * M, kind: 'sedan', super: true, note: 'There’s an umbrella in the door.' },
+  { id: 'boogatti', name: 'Boogatti Chirp', price: 8 * M, kind: 'sport', super: true, note: 'Sixteen cylinders and one cup holder.' }
+]
+export const CAR: Record<string, CarModel> = Object.fromEntries(CARS.map((c) => [c.id, c]))
+/** What somebody who came in a car of this shape drives. */
+export const modelOf = (c: CarSpec): CarModel => CAR[c.model ?? ''] ?? CARS.find((m) => m.kind === c.kind)!
+
+/** The choices for each extra; the first is what a car comes with. Any colour of underglow costs the same. */
+export const CAR_MODS: { [P in Exclude<CarMod, 'underglow'>]: { id: CarMods[P]; name: string; price: number }[] } = {
+  livery: [{ id: 'none', name: 'Plain paint', price: 0 }, { id: 'racing', name: 'Racing stripes', price: 40 * K }, { id: 'checker', name: 'Checkers', price: 60 * K }, { id: 'bolts', name: 'Lightning', price: 80 * K }, { id: 'flames', name: 'Flames', price: 100 * K }, { id: 'galaxy', name: 'Galaxy', price: 160 * K }],
+  tint: [{ id: 'none', name: 'Clear windows', price: 0 }, { id: 'light', name: 'Light tint', price: 10 * K }, { id: 'dark', name: 'Dark tint', price: 25 * K }],
+  wheels: [{ id: 'steel', name: 'Steel wheels', price: 0 }, { id: 'sport', name: 'Sport wheels', price: 40 * K }, { id: 'chrome', name: 'Chrome wheels', price: 90 * K }, { id: 'gold', name: 'Golden wheels', price: 200 * K }],
+  spoiler: [{ id: 'none', name: 'No spoiler', price: 0 }, { id: 'lip', name: 'Lip spoiler', price: 30 * K }, { id: 'wing', name: 'Big wing', price: 80 * K }]
+}
+export const UNDERGLOW_PRICE = 60 * K
+export function modPrice<P extends CarMod>(p: P, v: CarMods[P]): number {
+  if (p === 'underglow') return v ? UNDERGLOW_PRICE : 0
+  return CAR_MODS[p as Exclude<CarMod, 'underglow'>].find((m) => m.id === v)?.price ?? 0
 }
 
 export const TRAITS = {
@@ -292,6 +406,10 @@ export type Trait = keyof typeof TRAITS
 
 /** What a worker's place looks like. They choose it themselves, and buy it piece by piece from their pay. */
 export interface Workspace {
+  desk: { style: 'plain' | 'oak' | 'glass' | 'steel' | 'standing' | 'gaming'; color: string }
+  chair: { style: 'basic' | 'stool' | 'mesh' | 'ball' | 'leather' | 'gaming'; color: string }
+  controller: { style: 'pad' | 'retro' | 'stick'; color: string } | null
+  headset: { style: 'buds' | 'over' | 'gaming'; color: string } | null
   monitors: 'single' | 'dual' | 'stacked' | 'ultrawide' | 'portrait' | 'triple' | 'laptop' | 'crt'
   bezel: string
   /** Colours of their editor: background, text, and three for code. */
@@ -311,10 +429,48 @@ export interface Workspace {
 export type Toy = 'duck' | 'robot' | 'dino' | 'cube' | 'plush' | 'photo' | 'headphones' | 'globe' | 'rocket' | 'camera' | 'figure' | 'speaker'
 export const TOYS: Toy[] = ['duck', 'robot', 'dino', 'cube', 'plush', 'photo', 'headphones', 'globe', 'rocket', 'camera', 'figure', 'speaker']
 
-/** The pieces of a workspace, in the order they're bought, with what each costs a worker. */
-export const PIECES = ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'] as const
+/** The pieces of a workspace, in the order they're bought unless somebody's traits say otherwise. */
+export const PIECES = ['mug', 'pad', 'mouse', 'keyboard', 'plant', 'toys', 'lamp', 'chair', 'headset', 'monitors', 'desk', 'controller', 'strip'] as const
 export type Piece = (typeof PIECES)[number]
-export const PIECE_PRICE: Record<Piece, number> = { mug: 0.2 * M, pad: 0.6 * M, keyboard: 2 * M, mouse: 1.2 * M, plant: 0.5 * M, toys: 1 * M, lamp: 1.5 * M, monitors: 8 * M, strip: 3 * M }
+
+/** What there is to choose from for each piece, and its price. 'none' does without. */
+export const GEAR: Record<Exclude<Piece, 'mug' | 'toys' | 'strip'>, { id: string; name: string; price: number }[]> = {
+  desk: [{ id: 'plain', name: 'Plain desk', price: 0 }, { id: 'oak', name: 'Oak desk', price: 60 * K }, { id: 'steel', name: 'Steel desk', price: 70 * K }, { id: 'glass', name: 'Glass desk', price: 90 * K }, { id: 'gaming', name: 'Gaming desk', price: 110 * K }, { id: 'standing', name: 'Standing desk', price: 150 * K }],
+  chair: [{ id: 'basic', name: 'Office chair', price: 0 }, { id: 'stool', name: 'Stool', price: 15 * K }, { id: 'ball', name: 'Gym ball', price: 20 * K }, { id: 'mesh', name: 'Mesh chair', price: 60 * K }, { id: 'gaming', name: 'Gaming chair', price: 80 * K }, { id: 'leather', name: 'Leather chair', price: 120 * K }],
+  controller: [{ id: 'none', name: 'No controller', price: 0 }, { id: 'pad', name: 'Gamepad', price: 20 * K }, { id: 'retro', name: 'Retro pad', price: 15 * K }, { id: 'stick', name: 'Arcade stick', price: 45 * K }],
+  headset: [{ id: 'none', name: 'No headset', price: 0 }, { id: 'buds', name: 'Earbuds', price: 15 * K }, { id: 'over', name: 'Headphones', price: 35 * K }, { id: 'gaming', name: 'Gaming headset', price: 50 * K }],
+  monitors: [{ id: 'single', name: 'Better monitor', price: 40 * K }, { id: 'crt', name: 'Tube monitor', price: 45 * K }, { id: 'portrait', name: 'Upright monitor', price: 60 * K }, { id: 'laptop', name: 'Laptop', price: 70 * K }, { id: 'dual', name: 'Two monitors', price: 80 * K }, { id: 'stacked', name: 'Stacked monitors', price: 90 * K }, { id: 'ultrawide', name: 'Ultrawide monitor', price: 120 * K }, { id: 'triple', name: 'Three monitors', price: 150 * K }],
+  keyboard: [{ id: 'full', name: 'Full-size keyboard', price: 25 * K }, { id: 'compact', name: 'Compact keyboard', price: 35 * K }, { id: 'tiny', name: 'Tiny keyboard', price: 45 * K }, { id: 'split', name: 'Split keyboard', price: 60 * K }],
+  mouse: [{ id: 'classic', name: 'New mouse', price: 10 * K }, { id: 'ball', name: 'Trackball', price: 25 * K }, { id: 'vertical', name: 'Upright mouse', price: 25 * K }, { id: 'gaming', name: 'Gaming mouse', price: 35 * K }],
+  pad: [{ id: 'plain', name: 'Plain mousepad', price: 5 * K }, { id: 'stripes', name: 'Striped mousepad', price: 8 * K }, { id: 'checker', name: 'Checkered mousepad', price: 8 * K }, { id: 'dots', name: 'Dotted mousepad', price: 8 * K }, { id: 'waves', name: 'Mousepad with waves', price: 10 * K }, { id: 'sunset', name: 'Mousepad with a sunset', price: 12 * K }, { id: 'art', name: 'Mousepad of their own', price: 20 * K }],
+  lamp: [{ id: 'none', name: 'No lamp', price: 0 }, { id: 'arm', name: 'Desk lamp', price: 10 * K }, { id: 'banker', name: 'Banker’s lamp', price: 20 * K }, { id: 'lava', name: 'Lava lamp', price: 15 * K }, { id: 'moon', name: 'Moon lamp', price: 18 * K }],
+  plant: [{ id: 'none', name: 'No plant', price: 0 }, { id: 'cactus', name: 'Cactus', price: 5 * K }, { id: 'succulent', name: 'Succulent', price: 6 * K }, { id: 'flower', name: 'Flower', price: 8 * K }, { id: 'bonsai', name: 'Bonsai', price: 25 * K }]
+}
+
+/** Which choice of GEAR a workspace has for a piece. */
+export function choiceOf(p: keyof typeof GEAR, w: Workspace): string {
+  switch (p) {
+    case 'desk': return w.desk.style
+    case 'chair': return w.chair.style
+    case 'controller': return w.controller?.style ?? 'none'
+    case 'headset': return w.headset?.style ?? 'none'
+    case 'monitors': return w.monitors
+    case 'keyboard': return w.keyboard.size
+    case 'mouse': return w.mouse.shape
+    case 'pad': return w.pad.pattern
+    case 'lamp': return w.lamp
+    case 'plant': return w.plant
+  }
+}
+
+/** What a piece costs the way a workspace has it. */
+export function pieceCost(p: Piece, w: Workspace): number {
+  if (p === 'mug') return 5 * K
+  if (p === 'toys') return w.toys.length * 6 * K
+  if (p === 'strip') return w.strip ? 30 * K : 0
+  const extra = p === 'keyboard' && w.keyboard.glow ? 15 * K : p === 'pad' && w.pad.wide ? 5 * K : 0
+  return (GEAR[p].find((g) => g.id === choiceOf(p, w))?.price ?? 0) + extra
+}
 
 export interface Feedback {
   id: string
@@ -329,6 +485,26 @@ export interface Feedback {
   doing: string
   /** How it reached them. */
   reached: 'waiting' | 'now' | 'redo' | 'next'
+}
+
+export const MAX_AWARDS = 10
+/** Employee of the hour, and what for. */
+export interface Award {
+  /** When the hour began. */
+  at: number
+  /** Lines added and removed. */
+  changes: number
+  applause: number
+  tokens: number
+}
+
+export interface Raise {
+  at: number
+  /** The day rate they want. */
+  wants: number
+  why: 'fair' | 'awards'
+  /** Times it went back and forth. */
+  rounds: number
 }
 
 export interface Worker {
@@ -346,11 +522,27 @@ export interface Worker {
   wish: Workspace
   /** Claude thought it up, instead of the dice. */
   ownDesign: boolean
+  /** When they last had a whole new desk made. */
+  redoneAt?: number
   bought: Piece[]
   savings: number
-  /** Wages: tokens used since the last payday, and all that was ever paid. */
+  /** Pay for a working day. */
+  rate: number
+  /** Wages earned since the last payday, and all that was ever paid. */
   owed: number
   paid: number
+  /** They asked for more, and wait for an answer. */
+  raise: Raise | null
+  /** When they last asked, and how many awards they had by then. */
+  askedAt: number
+  askedWon: number
+  /** Something about their pay they're glad or cross about. It wears off. */
+  morale: { at: number; n: number; why: string } | null
+  /** Employee of the hour: the last ten times, oldest first, and how often in all. */
+  awards: Award[]
+  won: number
+  /** Kinds of files and tools they've worked with. */
+  range: string[]
   /** Everything they ever did. */
   tokens: number
   jobs: number
@@ -373,6 +565,8 @@ export interface Worker {
   feedback: Feedback[]
   /** Names Claude Code knew them by. */
   agents: string[]
+  /** Somebody from LEGENDS (shared/legends.ts), which has their title, story and lines. */
+  legend?: string
 }
 
 export type JobStatus = 'running' | 'done' | 'failed' | 'stopped'
@@ -397,6 +591,9 @@ export interface Job {
   /** Times it was picked up again. */
   rounds: number
   files: { path: string; added: number; removed: number; edits: number }[]
+  /** 3D models and pictures it made: whole paths. */
+  models: string[]
+  images: string[]
   report: string
   verdict: 'applause' | 'criticism' | null
   /** Share of the context window it had used at the end. */
@@ -432,6 +629,15 @@ export interface Live {
   doing: Doing
   /** In words: "Editing main.lua". */
   label: string
+  /** A tool call that has started and has no result yet; the newest one when there are several. */
+  waiting: { label: string; since: number } | null
+  /** Consoles and other devices they're working with: a DeviceId (shared/devices.ts) each, until the job ends. */
+  devices: string[]
+  /**
+   * Something they're using the network for right now, besides talking to Claude, which everybody at
+   * work does all the time. `host` is '' when it isn't known.
+   */
+  online: { host: string; what: string; at: number } | null
   /** Newest first, one for each monitor. */
   screens: Screen[]
   thought: string
@@ -443,28 +649,205 @@ export interface Live {
   tokens: number
 }
 
-export const NOBODY: Live = { working: false, jobId: null, job: '', sessionId: null, since: 0, doing: 'idle', label: '', screens: [], thought: '', thoughtAt: 0, context: null, asking: false, tokens: 0 }
+export const NOBODY: Live = { working: false, jobId: null, job: '', sessionId: null, since: 0, doing: 'idle', label: '', waiting: null, devices: [], online: null, screens: [], thought: '', thoughtAt: 0, context: null, asking: false, tokens: 0 }
 
-/* ---------- Money ---------- */
+/* ---------- The network ---------- */
 
-/** Tokens a safe holds. Any more pile up outside it. */
+/** One use of the network that really happened. What isn't known is null, or '' for the host. */
+export interface NetEntry {
+  at: number
+  /** claude: an answer from Claude. device: a phone, a board or another computer. */
+  kind: 'claude' | 'web' | 'search' | 'connector' | 'git' | 'packages' | 'download' | 'device'
+  /** An address, or a connector's name. Never with a login, a query or a token in it. */
+  host: string
+  what: string
+  /** How long it took. Null while it's running, and when the command did more than this. */
+  ms: number | null
+  bytes: number | null
+  /** To and from Claude. */
+  tokens: number | null
+  /** Null while it's running, and when it isn't clear. */
+  ok: boolean | null
+}
+
+/** What has been plugged in. `wired`: the desks (ids of their items) that have their cable. */
+export interface Network {
+  router: boolean
+  switch: boolean
+  wired: string[]
+}
+
+/* ---------- Between colleagues ---------- */
+
+/** Something somebody wrote down for a colleague while they worked. Claude Code really passes it on. */
+export interface SharedNote {
+  id: string
+  /** Worker ids. */
+  from: string
+  to: string
+  text: string
+  at: number
+  /** The job it was written in. */
+  jobId: string
+  /** When the colleague got it; null until then. */
+  read: number | null
+}
+
+/** How two people get on. */
+export interface Bond {
+  points: number
+  talks: number
+  lastAt: number
+  /** What one told the other. `used`: when it came up again. */
+  facts: { id: string; teller: string; at: number; used: number | null }[]
+}
+/** Where two people's bond is in OfficeState.bonds. */
+export const bondKey = (a: string, b: string): string => [a, b].sort().join('|')
+
+/** What people write to the manager. Each is a key of CHAT in renderer/src/office/lines.ts. */
+export const CHAT_KINDS = ['started', 'bigChange', 'testsPass', 'testsFail', 'error', 'stuck', 'waiting', 'finished', 'failed', 'stopped', 'raise'] as const
+export type ChatKind = (typeof CHAT_KINDS)[number]
+export interface ChatMsg {
+  id: string
+  at: number
+  /** Worker id. */
+  from: string
+  kind: ChatKind
+  /** For the gaps in the text: job, file and n. */
+  values: Record<string, string>
+}
+
+/* ---------- The studio's work ----------
+ * Switchboard's own record of what its people edited, told the way a code host would. It isn't git:
+ * nothing here reads or changes commits. */
+
+/** One change to a file. */
+export interface RepoEdit {
+  at: number
+  /** Worker id, or MANAGER, and the name they had. */
+  who: string
+  name: string
+  /** The commit it's in. */
+  commit: string
+  added: number
+  removed: number
+  /** Its lines, starting with + or -, for recent ones; cut off when it's long. */
+  lines?: string[]
+}
+
+export interface RepoFile {
+  /** From the folder, with forward slashes. */
+  path: string
+  /** Everybody who changed it, the last one first. Empty when the studio never touched it. */
+  by: { who: string; name: string; edits: number; added: number; removed: number; at: number }[]
+  /** Not there any more. */
+  gone?: true
+}
+
+export interface RepoFolder {
+  /** The whole path. `${path}/${file.path}` is what repoFile() takes. */
+  path: string
+  name: string
+  git: boolean
+  /** Sorted by path. */
+  files: RepoFile[]
+  /** There are more files than these. */
+  more: boolean
+}
+
+/** What one job changed. */
+export interface RepoCommit {
+  id: string
+  who: string
+  name: string
+  title: string
+  at: number
+  /** The job is still running. */
+  open: boolean
+  added: number
+  removed: number
+  /** `folder`: a RepoFolder's path. */
+  files: { folder: string; path: string; added: number; removed: number }[]
+}
+
+export interface Repo {
+  folders: RepoFolder[]
+  /** Newest first. */
+  commits: RepoCommit[]
+  /** The most lines first. */
+  people: { who: string; name: string; commits: number; edits: number; files: number; added: number; removed: number }[]
+  /** By day ("2026-12-24"): changes and lines, and the changes of each person. */
+  days: Record<string, { edits: number; added: number; removed: number; by: Record<string, number> }>
+}
+
+export interface RepoText {
+  path: string
+  size: number
+  /** Null when it can't be shown; `why` says so. */
+  text: string | null
+  why: string | null
+  /** Newest first. */
+  edits: RepoEdit[]
+}
+
+/** A picture or 3D model that's still there. */
+export interface Made {
+  /** An sb-media address the window can load. */
+  src: string
+  name: string
+  path: string
+  jobId: string
+  job: string
+  at: number
+}
+
+export interface Portfolio {
+  who: string
+  /** The finished ones, newest first. Their briefs and reports are cut short. */
+  jobs: Job[]
+  /** The most lines first. */
+  languages: { name: string; files: { path: string; added: number; removed: number; edits: number }[]; added: number; removed: number }[]
+  totals: { jobs: number; failed: number; files: number; added: number; removed: number; tokens: number; workMs: number; applause: number; awards: number }
+  /** What the user said when they applauded. */
+  quotes: { text: string; job: string; at: number }[]
+  images: Made[]
+  models: Made[]
+  awards: Award[]
+  days: Record<string, { jobs: number; edits: number; added: number; removed: number }>
+}
+
+/* ---------- Money ----------
+ * Everything is counted in tokens. The ones Claude and its agents use are the studio's revenue: they
+ * collect over the working time between two paydays and are delivered on payday. A million is decent,
+ * ten million is a lot, a hundred million is very rich. */
+
+/** Tokens the room's safe holds. Any more pile up outside it. */
 export const SAFE_FULL = 600 * M
 
-/** Tokens a plan allows in a week, roughly, until Switchboard has measured it. Cache reads count. */
-export const PLAN_WEEK: Record<string, number> = { free: 30 * M, pro: 400 * M, team: 600 * M, enterprise: 900 * M, max: 2500 * M }
-export const PLAN_WEEK_UNKNOWN = 300 * M
+/** What the office's safe is filled with. When it's full, the tokens can be pressed into the next. */
+export const SAFE_LEVELS = [
+  { name: 'cash', full: 100 * M },
+  { name: 'silver', full: 500 * M },
+  { name: 'gold', full: 1000 * M },
+  { name: 'diamonds', full: 10_000 * M }
+] as const
+export const safeFull = (s: Pick<OfficeState, 'level'>): number => SAFE_LEVELS[s.level].full
+/** Whether the tokens can be compacted: the safe is full, and there's something denser. */
+export const canCompact = (s: Pick<OfficeState, 'level' | 'funds'>): boolean => s.level < SAFE_LEVELS.length - 1 && s.funds >= safeFull(s)
 
-/** What clients pay for a finished job, as a share of the tokens it took, and what applause adds. */
-export const JOB_PAY = 0.1
-export const APPLAUSE_PAY = 0.2
-/** What a new hire costs. */
-export const HIRE_FEE = 2 * M
+/** What a new hire costs. The first is free, so that a studio can start with nothing. */
+export const HIRE_FEE = 50 * K
+export function hireCost(s: Pick<OfficeState, 'hired' | 'items'>): { fee: number; desk: number } {
+  const desk = s.items.some((i) => i.item === 'desk' && !i.worker) ? 0 : ITEM.desk.price
+  return s.hired ? { fee: HIRE_FEE, desk } : { fee: 0, desk: 0 }
+}
 
-/** They go home after this long without work. */
-export const HOME_MS = 8 * 60_000
+export const MIN_PAYDAY = 60_000
+export const PAYDAY = 5 * 60_000
 
 export interface Day {
   income: number
+  /** Only in days from before tokens were the income, like `overhead`. */
   clients: number
   wages: number
   overhead: number
@@ -475,37 +858,164 @@ export interface Day {
 export const dayOf = (t: number): string => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 export const NO_DAY: Day = { income: 0, clients: 0, wages: 0, overhead: 0, upkeep: 0, shop: 0 }
 
+/* ---------- Working hours ---------- */
+
+export interface Hours {
+  /** Days of the week, 0 for Sunday. */
+  days: number[]
+  /** Minutes after midnight, where the computer is. When `to` comes before `from`, the shift ends the next morning. */
+  from: number
+  to: number
+}
+export const NINE_TO_FIVE: Hours = { days: [1, 2, 3, 4, 5], from: 9 * 60, to: 17 * 60 }
+
+/** Whether the studio is open. It never holds up a job: work outside these hours is overtime. */
+export function isWorkTime(s: { hours: Hours }, now: number): boolean {
+  const { days, from, to } = s.hours
+  const d = new Date(now)
+  const min = d.getHours() * 60 + d.getMinutes()
+  const day = d.getDay()
+  if (from < to) return days.includes(day) && min >= from && min < to
+  return (days.includes(day) && min >= from) || (days.includes((day + 6) % 7) && min < to)
+}
+/** How long a working day is. A day rate pays for this much. */
+export const workdayMs = (h: Hours): number => (h.to > h.from ? h.to - h.from : h.to + 1440 - h.from) * 60_000
+export const OVERTIME = 1.5
+
+/* ---------- Pay ---------- */
+
+/** Day rates go from somebody new to somebody very experienced. */
+export const RATE_MIN = 80 * K
+export const RATE_MAX = 1 * M
+/** Where a legend starts instead of at RATE_MIN: about what others get after ten good jobs. */
+export const LEGEND_RATE = 300 * K
+const baseOf = (p: { legend?: string }): number => (p.legend ? LEGEND_RATE : RATE_MIN)
+const toRate = (n: number): number => Math.round(Math.max(RATE_MIN, Math.min(RATE_MAX, n)) / 5000) * 5000
+
+/**
+ * What somebody's work is worth for a day.
+ *
+ * Skill, from 0 to 1, decides where between RATE_MIN and RATE_MAX they are: 55% is their level (full
+ * at level 10), 25% the jobs they've finished (full at 120) and 20% breadth (full at 12 kinds of
+ * files and tools).
+ * Quality then moves that share by 40% down to 25% up: applause adds and criticism takes away, and
+ * so do failed jobs, and errors past the one step in twenty that goes wrong for everybody.
+ * So somebody new gets RATE_MIN whatever they do, and experience only pays in full when it's good.
+ * A legend starts at LEGEND_RATE instead.
+ */
+export function fairRate(w: Pick<Worker, 'jobs' | 'failed' | 'feedback' | 'errors' | 'tools' | 'range' | 'legend'>): number {
+  const full = (n: number, at: number) => Math.min(1, n / at)
+  const skill = 0.55 * full(levelOf(w) - 1, 9) + 0.25 * full(w.jobs, 120) + 0.2 * full(w.range.length, 12)
+  const praise = w.feedback.filter((f) => f.kind === 'applause').length
+  const wrong = w.feedback.length - praise
+  const opinion = (praise - wrong) / (praise + wrong + 3)
+  const failed = w.failed / (w.jobs + w.failed + 2)
+  const errors = Math.max(0, w.errors / (w.tools + 20) - 0.05)
+  const quality = Math.max(0.6, Math.min(1.25, 1 + 0.25 * opinion - 0.5 * failed - 0.5 * errors))
+  return toRate(baseOf(w) + (RATE_MAX - baseOf(w)) * Math.min(1, skill * quality))
+}
+
+/** Claude's own day rate: a manager's, and more with every session run. */
+export const managerRate = (m: { jobs: number }): number => toRate(200 * K + m.jobs * 2 * K)
+
+/** The day rate an applicant asks for. */
+export const askOf = (c: Pick<Candidate, 'seed' | 'legend'>): number => toRate(baseOf(c) + dice(c.seed ^ 0x2f6e2b1).next() * 45 * K)
+
+export interface Answer {
+  /** no: that's an insult, and the talk is over. less: they come down to `wants`. */
+  answer: 'yes' | 'less' | 'no'
+  wants: number
+}
+/**
+ * What somebody says to an offer below what they want. The happier they are, the further below the
+ * fair rate they settle: up to 30%. A bit under that they meet halfway, and under that they've heard
+ * enough. The same offer always gets the same answer.
+ */
+export function answerTo(o: { offer: number; wants: number; fair: number; mood: number; now?: number }): Answer {
+  const least = Math.min(o.wants, Math.max(RATE_MIN, (o.now ?? 0) * 1.03, o.fair * (1 - (0.3 * o.mood) / 100)))
+  if (o.offer >= least) return { answer: 'yes', wants: o.offer }
+  if (o.offer >= least * 0.85) return { answer: 'less', wants: Math.max(Math.ceil(least / 5000) * 5000, toRate((o.offer + o.wants) / 2)) }
+  return { answer: 'no', wants: o.wants }
+}
+/** What an applicant says; they're in good spirits. */
+export const applicantAnswer = (c: Pick<Candidate, 'seed' | 'legend'>, offer: number): Answer => answerTo({ offer, wants: askOf(c), fair: askOf(c), mood: 60 })
+
+/** Why somebody would ask for a raise now, or null. Not more than once a day. */
+export function wantsRaise(w: Worker, all: Worker[], now: number): Pick<Raise, 'wants' | 'why'> | null {
+  if (w.raise || now - w.askedAt < 86_400_000 || w.rate >= RATE_MAX) return null
+  const fair = fairRate(w)
+  if (w.rate < fair * 0.85) return { why: 'fair', wants: fair }
+  const most = w.awards.length >= 3 && w.won > w.askedWon && all.every((o) => o === w || o.awards.length < w.awards.length)
+  return most ? { why: 'awards', wants: toRate(Math.max(w.rate * 1.1, w.rate + 5000)) } : null
+}
+
+/** Somebody's score for an hour: what they changed and the applause for it, against the tokens it took. */
+export const hourScore = (h: Omit<Award, 'at'>): number => (Math.min(h.changes, 3000) / 10 + h.applause * 40) / Math.sqrt(1 + h.tokens / (2 * M))
+
 /** Something that happened in the studio. */
 export interface News {
   id: string
   at: number
-  kind: 'hire' | 'leave' | 'job' | 'shop' | 'desk' | 'pay' | 'praise' | 'criticism' | 'money'
+  kind: 'hire' | 'leave' | 'job' | 'shop' | 'desk' | 'pay' | 'praise' | 'criticism' | 'money' | 'raise' | 'award' | 'car'
   text: string
   worker: string | null
 }
 
-/** What an account brings in. */
-export interface Income {
-  accountId: string
-  label: string
-  week: number
-  /** Measured from recorded tokens and the plan's own percentage, or the plan's usual allowance. */
-  measured: boolean
+/* ---------- Offices ---------- */
+
+/** separate: each project has an office, and so has each session without one. shared: one for everything. */
+export type OfficeMode = 'separate' | 'shared'
+
+/** The shared office. It's also the one from before there were several. */
+export const MAIN = 'main'
+/** Opened for a session that hasn't started yet: its first message from the office moves it in. */
+export const DRAFT = 'draft'
+export const OFFICE_ID = /^(main|draft|[ps]-[\w-]{1,80})$/
+
+/** Which sessions stay where, whatever the rules say: sessions from before, and ones that are working right now. */
+export interface OfficeList {
+  mode: OfficeMode
+  homes: Record<string, string>
+  /** Offices that have been opened. */
+  offices: { id: string; name: string; founded: number; people: number; working: number }[]
 }
 
+/** The office of a session. Null for a session that hasn't started; `projectId` when it's in a project. */
+export function officeOf(o: Pick<OfficeList, 'mode' | 'homes'>, sessionId: string | null, projectId: string | null | undefined): string {
+  if (sessionId && Object.hasOwn(o.homes, sessionId)) return o.homes[sessionId]
+  if (o.mode === 'shared') return MAIN
+  return projectId ? `p-${projectId}` : sessionId ? `s-${sessionId}` : DRAFT
+}
+
+/** A place, a car, and what they have of their own: the player's and Claude's. */
+export interface Own {
+  /** The desk they'd like, and the pieces of it they have. */
+  wish: Workspace
+  bought: Piece[]
+  car: CarSpec
+}
+
+export interface Manager extends Own, Pick<Worker, 'feedback' | 'papers' | 'thoughts' | 'tokens' | 'jobs' | 'savings' | 'rate' | 'owed' | 'paid'> {}
+
 export interface OfficeState {
+  /** Which office this is; every call about it takes this first. */
+  id: string
   /** When the studio was founded; 0 until then. */
   founded: number
   name: string
   /** Tokens in the safe, and the ones delivered to the door. */
   funds: number
   delivery: number
-  /** Tokens the manager and every other session used since the last payday, and rent. */
-  overhead: number
+  /** What the safe is filled with: a place in SAFE_LEVELS. */
+  level: number
+  /** Tokens its sessions used since the last delivery. They come on the next one, at `incomeAt`. */
+  earned: number
+  incomeAt: number
   rent: number
   /** What the safe couldn't pay on paydays. */
   loan: number
   payday: { every: number; next: number }
+  hours: Hours
   /** Who moves the player: they do, or the game. */
   control: 'auto' | 'manual'
   tier: number
@@ -516,25 +1026,37 @@ export interface OfficeState {
   ownFloors: number[]
   items: Placed[]
   workers: Worker[]
-  /** The player's looks. */
+  /** People hired so far, with the ones who left. */
+  hired: number
+  /** The player's looks, and their things. */
   you: LookSpec
-  /** The manager's record. */
-  manager: Pick<Worker, 'feedback' | 'papers' | 'thoughts' | 'tokens' | 'jobs'>
+  mine: Own
+  /** Claude's record. */
+  manager: Manager
   /** Oldest first. In events their briefs and reports are cut short. */
   jobs: Job[]
   news: News[]
   days: Record<string, Day>
-  incomes: Income[]
   /** Workers think up their desks with Claude (a little of the plan) instead of rolling dice. */
   ownDesks: boolean
   /** Sessions whose messages go to the team, whichever way they're looked at. */
   sessions: string[]
+  /** What people wrote down for each other, oldest first: the last 40. */
+  notes: SharedNote[]
+  /** By bondKey(). */
+  bonds: Record<string, Bond>
+  /** What people wrote to the manager, oldest first: the last 100. */
+  chat: ChatMsg[]
+  network: Network
+  /** Every legend who ever worked here: they only come once. */
+  legends: string[]
 }
 
 export const MANAGER = 'manager'
+/** The player's id, where people have one. */
+export const YOU = 'you'
 
-export const owed = (s: Pick<OfficeState, 'workers' | 'overhead' | 'rent' | 'loan'>): number => s.loan + s.overhead + s.rent + s.workers.reduce((n, w) => n + w.owed, 0)
-export const incomeAnHour = (s: Pick<OfficeState, 'incomes'>): number => s.incomes.reduce((n, i) => n + i.week, 0) / 168
+export const owed = (s: Pick<OfficeState, 'workers' | 'manager' | 'rent' | 'loan'>): number => s.loan + s.rent + s.manager.owed + s.workers.reduce((n, w) => n + w.owed, 0)
 
 const clamp = (v: number, a = 0, b = 100) => Math.max(a, Math.min(b, v))
 
@@ -551,6 +1073,10 @@ export function moodOf(w: Worker, s: Pick<OfficeState, 'items' | 'payday'>, now:
   if (praise) add(Math.min(24, praise * 9), 'applause')
   if (recent.length > praise) add(-Math.min(18, (recent.length - praise) * 6), 'criticism')
   if (now > s.payday.next + 10 * 60_000 && w.owed > 0) add(-15, 'waiting for pay')
+  const left = w.morale ? 1 - (now - w.morale.at) / (2 * 86_400_000) : 0
+  if (left > 0) add(w.morale!.n * left, w.morale!.why)
+  if (w.rate < fairRate(w) * 0.85) add(-8, 'paid less than they’re worth')
+  if (w.awards.length) add(Math.min(8, w.awards.length * 2), 'employee of the hour')
   if (w.hunger > 75) add(-8, 'hungry')
   if (w.thirst > 80) add(-5, 'thirsty')
   if (w.energy < 25) add(-14, 'overworked')
@@ -583,7 +1109,6 @@ export function dice(seed: number): { next: () => number; int: (n: number) => nu
 const NAMES = ['Mia', 'Noah', 'Aiko', 'Omar', 'Zoe', 'Luca', 'Priya', 'Felix', 'Nia', 'Theo', 'Ines', 'Kofi', 'Hana', 'Milo', 'Sana', 'Otto', 'Lena', 'Ravi', 'Juno', 'Emil', 'Tara', 'Hugo', 'Yuki', 'Amir', 'Cleo', 'Finn', 'Rosa', 'Sven', 'Dina', 'Kai', 'Vera', 'Bruno', 'Ayla', 'Jonas', 'Mei', 'Rafa', 'Ivy', 'Tomas', 'Zara', 'Leo', 'Nora', 'Dev', 'Elsa', 'Marlon', 'Gwen', 'Idris', 'Paz', 'Rune', 'Suki', 'Vito', 'Wren', 'Xavi', 'Asha', 'Bodhi', 'Coco', 'Dante', 'Esme', 'Gus', 'Kira', 'Lars']
 const STYLES: HairStyle[] = ['short', 'long', 'bun', 'curly', 'spiky', 'bald', 'ponytail', 'bob', 'short', 'long']
 const OUTFITS: Outfit[] = ['overalls', 'tee', 'hoodie', 'blazer', 'dress', 'stripes', 'tee', 'hoodie']
-const CARS: CarKind[] = ['hatch', 'sedan', 'van', 'pickup', 'sport', 'beetle']
 
 /** Somebody who applied for a job. */
 export interface Candidate {
@@ -593,7 +1118,12 @@ export interface Candidate {
   car: CarSpec
   traits: Trait[]
   seed: number
+  /** A legend: see Worker.legend. */
+  legend?: string
 }
+
+/** One applicant in this many is a legend, while there's one for the job who hasn't worked here. */
+const LEGEND_ODDS = 25
 
 export function rollLook(d: ReturnType<typeof dice>): LookSpec {
   const style = d.pick(STYLES)
@@ -603,7 +1133,21 @@ export function rollLook(d: ReturnType<typeof dice>): LookSpec {
   }
 }
 
-export function rollCandidate(seed: number, role: RoleId, taken: string[] = []): Candidate {
+/** The car somebody comes with: one of the cheaper ones. */
+export function firstCar(d: ReturnType<typeof dice>): CarSpec {
+  const kind = d.pick(['hatch', 'sedan', 'van', 'pickup', 'beetle'] as const)
+  return { kind, color: d.int(9), extra: d.pick(['none', 'none', 'none', 'stripes', 'rack', 'flowers'] as const), model: CARS.find((m) => m.kind === kind)!.id, mods: NO_MODS }
+}
+
+/** `known`: the legends who can't apply (OfficeState.legends, and any who are applying already). */
+export function rollCandidate(seed: number, role: RoleId, taken: string[] = [], known: string[] = []): Candidate {
+  // Dice of their own, so that everybody else stays who their seed always made them.
+  const l = dice(seed ^ 0x1b873593)
+  const legends = l.chance(1 / LEGEND_ODDS) ? LEGENDS.filter((x) => x.role === role && !known.includes(x.id)) : []
+  if (legends.length) {
+    const { id, name, look, traits } = l.pick(legends)
+    return { name, role, look, traits, car: firstCar(dice(seed)), seed, legend: id }
+  }
   const d = dice(seed)
   const free = NAMES.filter((n) => !taken.includes(n))
   const traits = new Set<Trait>()
@@ -611,7 +1155,7 @@ export function rollCandidate(seed: number, role: RoleId, taken: string[] = []):
   if (traits.has('neat')) traits.delete('messy')
   return {
     name: d.pick(free.length ? free : NAMES), role, look: rollLook(d),
-    car: { kind: d.pick(CARS), color: d.int(9), extra: d.pick(['none', 'none', 'none', 'stripes', 'rack', 'flowers'] as const) }, traits: [...traits], seed
+    car: firstCar(d), traits: [...traits], seed
   }
 }
 
@@ -645,7 +1189,13 @@ export function rollWorkspace(seed: number, role: RoleId, traits: Trait[]): Work
   if (role === 'artist2d' || role === 'artist3d') toys.add('camera')
   const want = has('minimal') ? 1 : has('collector') || has('messy') ? 5 : 3
   while (toys.size < want) toys.add(d.pick(TOYS))
+  // Rolled apart, so that the rest of a seed's desk stays what it always was.
+  const e = dice(seed ^ 0x3c6ef372)
   return {
+    desk: { style: has('minimal') ? 'glass' : has('gamer') ? 'gaming' : has('sporty') ? 'standing' : e.pick(['oak', 'glass', 'steel', 'standing', 'oak', 'plain'] as const), color: e.pick([mid, light, '#a9693f', '#c49a62']) },
+    chair: { style: has('gamer') ? 'gaming' : has('sporty') ? 'ball' : has('minimal') ? 'stool' : e.pick(['mesh', 'leather', 'mesh', 'gaming', 'basic'] as const), color: e.pick([dark, mid, accent]) },
+    controller: has('gamer') ? { style: e.pick(['pad', 'stick'] as const), color: accent } : has('retro') ? { style: 'retro', color: light } : e.chance(0.2) ? { style: 'pad', color: mid } : null,
+    headset: has('gamer') ? { style: 'gaming', color: accent } : has('music') || has('quiet') ? { style: 'over', color: mid } : e.chance(0.45) ? { style: e.pick(['buds', 'over'] as const), color: light } : null,
     monitors: has('retro') ? 'crt' : has('minimal') ? d.pick(['laptop', 'ultrawide'] as const) : role === 'programmer' ? d.pick(['dual', 'portrait', 'stacked', 'triple'] as const) : role === 'writer' ? d.pick(['single', 'portrait', 'laptop'] as const) : d.pick(['single', 'dual', 'ultrawide', 'stacked', 'portrait', 'triple'] as const),
     bezel: d.pick(['#22252b', '#e8e2d4', '#4a4f5c', dark]),
     editor: d.pick([['#12231f', '#c8e6d4', '#5fd38a', '#8fd3ff', '#f0c75e'], ['#1b1d2b', '#cdd3f0', '#ff7ab8', '#7ad3ff', '#ffd166'], ['#fbf3dd', '#5b3320', '#3f8f3a', '#3f6ea8', '#c0392b'], ['#101418', '#d5dce3', '#ff9f5a', '#6cf0c0', '#b79cff'], ['#0d1b2a', '#d8e8ff', '#7cc4ea', '#f6c945', '#ef6f6c']] as Workspace['editor'][]),
@@ -661,17 +1211,29 @@ export function rollWorkspace(seed: number, role: RoleId, traits: Trait[]): Work
   }
 }
 
+/** The desk Claude would like. */
+export const CLAUDES_DESK: Workspace = {
+  desk: { style: 'oak', color: '#a9693f' }, chair: { style: 'leather', color: '#c96442' }, controller: null, headset: null,
+  monitors: 'triple', bezel: '#30303a', editor: ['#2b211d', '#f7e6d8', '#e58660', '#f0c75e', '#8fd3b0'], keyboard: { size: 'compact', case: '#f7e6d8', keys: '#c96442', accent: '#3a1c14', glow: null }, mouse: { shape: 'vertical', color: '#f7e6d8', accent: '#c96442' },
+  pad: { wide: true, pattern: 'sunset', colors: ['#9d4530', '#c96442', '#f0c75e'], art: null }, mug: '#c96442', lamp: 'banker', plant: 'bonsai', toys: ['globe', 'cube', 'photo', 'rocket'], strip: '#e58660', motto: 'Who does what?'
+}
+
 /** What a new desk has before its owner has bought anything. */
 export const PLAIN: Workspace = {
+  desk: { style: 'plain', color: '#c49a62' }, chair: { style: 'basic', color: '#5d5b66' }, controller: null, headset: null,
   monitors: 'single', bezel: '#d9cfb8', editor: ['#12231f', '#c8e6d4', '#5fd38a', '#8fd3ff', '#f0c75e'], keyboard: { size: 'full', case: '#e6dfcc', keys: '#c4bba4', accent: '#a9a08a', glow: null },
   mouse: { shape: 'classic', color: '#e6dfcc', accent: '#a9a08a' }, pad: { wide: false, pattern: 'plain', colors: ['#5d5b66', '#5d5b66', '#5d5b66'], art: null }, mug: '#f7f3ea', lamp: 'none', plant: 'none', toys: [], strip: null, motto: ''
 }
 
 /** A worker's desk as it is today: the pieces they've bought, the rest plain. */
-export function workspaceOf(w: Pick<Worker, 'wish' | 'bought'>): Workspace {
+export function workspaceOf(w: Pick<Own, 'wish' | 'bought'>): Workspace {
   const has = (p: Piece) => w.bought.includes(p)
   const { wish } = w
   return {
+    desk: has('desk') ? wish.desk : PLAIN.desk,
+    chair: has('chair') ? wish.chair : PLAIN.chair,
+    controller: has('controller') ? wish.controller : null,
+    headset: has('headset') ? wish.headset : null,
     monitors: has('monitors') ? wish.monitors : 'single',
     bezel: has('monitors') ? wish.bezel : PLAIN.bezel,
     editor: wish.editor,
@@ -699,5 +1261,52 @@ export function pieceName(p: Piece, w: Workspace): string {
     case 'lamp': return w.lamp === 'none' ? 'no lamp after all' : `a ${w.lamp === 'arm' ? 'desk' : w.lamp} lamp`
     case 'monitors': return { single: 'a better monitor', dual: 'a second monitor', stacked: 'a monitor to put on top', ultrawide: 'an ultrawide monitor', portrait: 'an upright monitor', triple: 'two more monitors', laptop: 'a laptop', crt: 'an old tube monitor' }[w.monitors]
     case 'strip': return w.strip ? 'a light strip' : 'curtains'
+    case 'desk': return { plain: 'a plain desk', oak: 'an oak desk', glass: 'a glass desk', steel: 'a steel desk', standing: 'a standing desk', gaming: 'a gaming desk' }[w.desk.style]
+    case 'chair': return { basic: 'an office chair', stool: 'a stool', mesh: 'a mesh chair', ball: 'a gym ball to sit on', leather: 'a leather chair', gaming: 'a gaming chair' }[w.chair.style]
+    case 'controller': return w.controller ? { pad: 'a gamepad', retro: 'a retro gamepad', stick: 'an arcade stick' }[w.controller.style] : 'no controller after all'
+    case 'headset': return w.headset ? { buds: 'earbuds', over: 'headphones', gaming: 'a gaming headset' }[w.headset.style] : 'no headset after all'
   }
 }
+
+/* ---------- What people save for ---------- */
+
+export type Want =
+  | { kind: 'piece'; piece: Piece; name: string; price: number }
+  | { kind: 'car'; model: string; name: string; price: number }
+  | { kind: 'mod'; mods: Partial<CarMods>; name: string; price: number }
+
+const FIRST_FOR: Partial<Record<Trait, Piece[]>> = {
+  gamer: ['headset', 'mouse', 'controller'], music: ['headset'], plants: ['plant'], coffee: ['mug'], tea: ['mug'], collector: ['toys'], retro: ['controller', 'monitors'], sporty: ['desk', 'chair'], books: ['lamp'], neat: ['desk']
+}
+
+/**
+ * What somebody wants to buy next: first their desk, piece by piece with what they care for most in
+ * front, then a better car, something for it, and in the end the car of their dreams. People who own
+ * three things stop at the desk.
+ */
+export function nextWant(w: Own & { id: string; traits: Trait[] }): Want | null {
+  const first = w.traits.flatMap((t) => FIRST_FOR[t] ?? [])
+  const piece = [...first, ...PIECES].find((p) => !w.bought.includes(p) && pieceCost(p, w.wish) > 0)
+  if (piece) return { kind: 'piece', piece, name: pieceName(piece, w.wish), price: pieceCost(piece, w.wish) }
+  if (w.traits.includes('minimal')) return null
+  const d = dice([...w.id].reduce((n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0, 7))
+  const step = d.pick(CARS.filter((c) => !c.super && c.price >= 380 * K))
+  const dream = d.pick(CARS.filter((c) => c.super))
+  const mods: Partial<CarMods>[] = [{ wheels: d.pick(['sport', 'chrome', 'gold'] as const) }, { tint: d.pick(['light', 'dark'] as const) }]
+  if (w.traits.some((t) => ['gamer', 'night', 'music'].includes(t))) mods.push({ underglow: d.pick(['#6cf0c0', '#ff7ab8', '#7aa2f7', '#f6c945']) })
+  if (w.traits.some((t) => ['joker', 'collector', 'social'].includes(t))) mods.push({ livery: d.pick(['racing', 'checker', 'bolts', 'flames', 'galaxy'] as const) })
+  if (w.traits.includes('sporty')) mods.push({ spoiler: d.pick(['lip', 'wing'] as const) })
+  const now = modelOf(w.car)
+  const car = (c: CarModel): Want => ({ kind: 'car', model: c.id, name: `a ${c.name}`, price: c.price })
+  if (now.price < step.price) return car(step)
+  if (!now.super) return car(dream)
+  const has = w.car.mods ?? NO_MODS
+  const mod = mods.find((m) => Object.entries(m).some(([k]) => has[k as CarMod] === NO_MODS[k as CarMod]))
+  if (!mod) return null
+  const [k, v] = Object.entries(mod)[0] as [CarMod, never]
+  const name = k === 'underglow' ? 'lights under the car' : CAR_MODS[k].find((m) => m.id === v)!.name.toLowerCase()
+  return { kind: 'mod', mods: mod, name, price: modPrice(k, v) }
+}
+
+/** What people keep back whatever they'd like: half a day's pay, and more for the careful ones. */
+export const reserveOf = (w: { rate: number; traits: Trait[] }): number => w.rate * (w.traits.some((t) => ['neat', 'minimal', 'books'].includes(t)) ? 1 : w.traits.some((t) => ['gamer', 'collector', 'messy'].includes(t)) ? 0.25 : 0.5)

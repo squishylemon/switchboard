@@ -1,29 +1,55 @@
-import { useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { ExternalLink, MessageCircleQuestion, ShieldQuestion, SlidersHorizontal, X } from 'lucide-react'
 import { connectorLabel } from '../../../shared/connectors'
 import type { Elicitation, PermissionDecision, PermissionRequest } from '../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
-import { basename, toolSummary } from '../util'
+import { forgetDraft, useAnswering, useDraft } from './answering'
+import { basename, own, toolSummary } from '../util'
+import { CodeBlock } from './Code'
+import { Guard, Plain, UNSHOWABLE } from './Guard'
+import { fieldText, fitsPopup, jsonOf, leftOut, visible, visibleIn } from './requests'
 import { Markdown } from './Markdown'
 import { ToolInput } from './Transcript'
 
 function respond(req: PermissionRequest, decision: PermissionDecision) {
-  api.permission(req.sessionId, req.requestId, decision).catch((e) => useApp.getState().showToast(e.message))
+  api.permission(req.sessionId, req.requestId, decision).then(() => forgetDraft(req.requestId), (e) => useApp.getState().showToast(e.message))
 }
 
-const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion' || !!r.elicit
+/**
+ * For what holds the buttons that answer a request. Right after it has come up they do nothing: whoever
+ * clicks then meant what was in that place before. The same goes for the second half of a double click.
+ */
+function useCalm(id: string) {
+  const since = useRef(Infinity)
+  useLayoutEffect(() => {
+    since.current = Infinity
+    let t: ReturnType<typeof setTimeout>
+    // From when it can be seen, however long it takes to draw.
+    const f = requestAnimationFrame(() => { t = setTimeout(() => { since.current = performance.now() }) })
+    return () => { cancelAnimationFrame(f); clearTimeout(t) }
+  }, [id])
+  return (e: MouseEvent) => {
+    if (!(e.target as Element).closest('.perm-actions button')) return
+    if (e.timeStamp - since.current >= 500 && e.detail < 2) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+
+export const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion' || !!r.elicit
 const isPlan = (r: PermissionRequest) => r.toolName === 'ExitPlanMode'
 
 /** Which agent is asking, when it isn't Claude itself. */
 function AskedBy({ req }: { req: PermissionRequest }) {
   const agent = useApp((s) => s.runtimes[req.sessionId]?.agents.find((a) => a.taskId === req.agent))
   if (!req.agent) return null
-  return <div className="perm-desc">Asked by an agent{agent ? `: ${agent.description}` : ''}</div>
+  return <div className="perm-desc">Asked by an agent{agent ? `: ${jsonOf(agent.description)}` : ''}</div>
 }
 
 /** "Allow Claude to …?" in plain words for the common tools. */
-export function headline(r: PermissionRequest): string {
+export const headline = (r: PermissionRequest): string => visible(headlineOf(r))
+function headlineOf(r: PermissionRequest): string {
   if (r.elicit) return `${connectorLabel(r.elicit.server)} ${r.elicit.mode === 'url' ? 'wants you to open a page' : 'has a question for you'}`
   if (isQuestion(r)) return 'Claude has a question for you'
   if (isPlan(r)) return 'Claude is ready to start on this plan'
@@ -58,7 +84,7 @@ export function headline(r: PermissionRequest): string {
   }
   const mcp = /^mcp__(.+?)__(.+)$/.exec(r.toolName)
   if (mcp) return `Allow Claude to use “${mcp[2].replace(/_+/g, ' ')}” from ${connectorLabel(r.mcpServer ?? mcp[1])}?`
-  return `Allow Claude to use ${r.displayName ?? r.toolName}?`
+  return `Allow Claude to use ${jsonOf(r.displayName ?? r.toolName)}?`
 }
 
 interface Question {
@@ -70,33 +96,29 @@ interface Question {
 
 function AskQuestions({ req }: { req: PermissionRequest }) {
   const questions = (req.input.questions as Question[] | undefined) ?? []
-  const [picked, setPicked] = useState<Record<string, string[]>>({})
-  const [other, setOther] = useState<Record<string, string>>({})
+  const [picked, setPicked] = useDraft<Record<string, string[]>>(req.requestId, 'picked', {})
+  const [other, setOther] = useDraft<Record<string, string>>(req.requestId, 'other', {})
   const toggle = (q: Question, label: string) =>
     setPicked((p) => {
-      const cur = p[q.question] ?? []
+      const cur = own(p, q.question) ?? []
       if (q.multiSelect) return { ...p, [q.question]: cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label] }
       return { ...p, [q.question]: [label] }
     })
-  const answers: Record<string, string> = {}
-  for (const q of questions) {
-    const vals = [...(picked[q.question] ?? [])]
-    if (other[q.question]?.trim()) vals.push(other[q.question].trim())
-    if (vals.length) answers[q.question] = vals.join(', ')
-  }
-  const complete = questions.every((q) => answers[q.question])
+  const given = questions.map((q) => [q.question, [...(own(picked, q.question) ?? []), own(other, q.question)?.trim()].filter(Boolean).join(', ')])
+  const answers: Record<string, string> = Object.fromEntries(given.filter(([, a]) => a))
+  const complete = given.every(([, a]) => a)
   return (
     <>
       {questions.map((q) => (
         <fieldset key={q.question} className="q">
-          <legend>{q.question}</legend>
+          <legend>{visible(q.question)}</legend>
           <div className="q-options">
             {q.options.map((o) => {
-              const on = (picked[q.question] ?? []).includes(o.label)
+              const on = (own(picked, q.question) ?? []).includes(o.label)
               return (
                 <button key={o.label} className={`q-option ${on ? 'on' : ''}`} onClick={() => toggle(q, o.label)} aria-pressed={on}>
-                  <span className="q-label">{o.label}</span>
-                  {o.description && <span className="q-desc">{o.description}</span>}
+                  <span className="q-label">{visible(o.label)}</span>
+                  {o.description && <span className="q-desc">{visible(o.description)}</span>}
                 </button>
               )
             })}
@@ -105,7 +127,7 @@ function AskQuestions({ req }: { req: PermissionRequest }) {
             className="input"
             placeholder="Other answer (optional)"
             aria-label={`Other answer for: ${q.question}`}
-            value={other[q.question] ?? ''}
+            value={own(other, q.question) ?? ''}
             onChange={(e) => setOther((x) => ({ ...x, [q.question]: e.target.value }))}
           />
         </fieldset>
@@ -135,16 +157,16 @@ const INPUT_TYPE: Record<string, string> = { email: 'email', uri: 'url', date: '
 /** A connector asks for something: fill in its form. */
 function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation }) {
   const props = ask.schema?.properties ?? {}
-  const names = [...new Set([...ask.order.filter((n) => n in props), ...Object.keys(props)])]
+  const names = [...new Set([...ask.order.filter((n) => Object.hasOwn(props, n)), ...Object.keys(props)])]
   const required = new Set(ask.schema?.required ?? [])
-  const [values, setValues] = useState<Record<string, any>>(() => Object.fromEntries(names.map((n) => [n, props[n].default ?? (props[n].type === 'boolean' ? false : props[n].type === 'array' ? [] : '')])))
+  const [values, setValues] = useDraft<Record<string, any>>(req.requestId, 'values', Object.fromEntries(names.map((n) => [n, props[n].default ?? (props[n].type === 'boolean' ? false : props[n].type === 'array' ? [] : '')])))
   const [problem, setProblem] = useState('')
   const set = (n: string, v: unknown) => {
     setValues((all) => ({ ...all, [n]: v }))
     setProblem('')
   }
   const send = () => {
-    const out: Record<string, unknown> = {}
+    const out: [string, unknown][] = []
     for (const n of names) {
       const p = props[n]
       const label = p.title ?? n
@@ -159,10 +181,10 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
         if ((p.minimum != null && x < p.minimum) || (p.maximum != null && x > p.maximum)) {
           return setProblem(`${label} has to be ${p.minimum == null ? `at most ${p.maximum}` : p.maximum == null ? `at least ${p.minimum}` : `from ${p.minimum} to ${p.maximum}`}.`)
         }
-        out[n] = x
-      } else out[n] = p.format === 'date-time' && typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : v
+        out.push([n, x])
+      } else out.push([n, p.format === 'date-time' && typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : v])
     }
-    respond(req, { behavior: 'allow', updatedInput: out })
+    respond(req, { behavior: 'allow', updatedInput: Object.fromEntries(out) })
   }
   return (
     <form
@@ -173,18 +195,18 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
         send()
       }}
     >
-      <div className="perm-desc">{ask.message}</div>
+      <div className="perm-desc">{jsonOf(ask.message)}</div>
       {names.map((n) => {
         const p = props[n]
         const id = `ask-${req.requestId}-${n}`
         const many = p.type === 'array' ? choices(p.items) : null
         const one = choices(p)
-        const label = `${p.title ?? n}${required.has(n) || p.type === 'boolean' ? '' : ' (optional)'}`
+        const label = `${jsonOf(p.title ?? n)}${required.has(n) || p.type === 'boolean' ? '' : ' (optional)'}`
         if (p.type === 'boolean') {
           return (
             <label key={n} className="check">
               <input type="checkbox" checked={!!values[n]} onChange={(e) => set(n, e.target.checked)} /> {label}
-              {p.description && <span className="hint">{p.description}</span>}
+              {p.description && <span className="hint">{jsonOf(p.description)}</span>}
             </label>
           )
         }
@@ -194,7 +216,7 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
             {many ? (
               many.map((o) => (
                 <label key={o.value} className="check">
-                  <input type="checkbox" checked={values[n].includes(o.value)} onChange={(e) => set(n, e.target.checked ? [...values[n], o.value] : values[n].filter((x: string) => x !== o.value))} /> {o.label}
+                  <input type="checkbox" checked={values[n].includes(o.value)} onChange={(e) => set(n, e.target.checked ? [...values[n], o.value] : values[n].filter((x: string) => x !== o.value))} /> {visible(o.label)}
                 </label>
               ))
             ) : one ? (
@@ -202,7 +224,7 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
                 <option value="">Choose…</option>
                 {one.map((o) => (
                   <option key={o.value} value={o.value}>
-                    {o.label}
+                    {visible(o.label)}
                   </option>
                 ))}
               </select>
@@ -210,7 +232,7 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
               <input
                 id={id}
                 className="input"
-                type={p.type === 'number' || p.type === 'integer' ? 'number' : INPUT_TYPE[p.format] ?? 'text'}
+                type={p.type === 'number' || p.type === 'integer' ? 'number' : own(INPUT_TYPE, p.format) ?? 'text'}
                 step={p.type === 'number' ? 'any' : undefined}
                 min={p.minimum}
                 max={p.maximum}
@@ -219,7 +241,7 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
                 onChange={(e) => set(n, e.target.value)}
               />
             )}
-            {p.description && <span className="hint">{p.description}</span>}
+            {p.description && <span className="hint">{jsonOf(p.description)}</span>}
           </div>
         )
       })}
@@ -245,8 +267,8 @@ function ConnectorForm({ req, ask }: { req: PermissionRequest; ask: Elicitation 
 function ConnectorPage({ req, ask }: { req: PermissionRequest; ask: Elicitation }) {
   return (
     <>
-      <div className="perm-desc">{ask.message}</div>
-      <div className="perm-path ask-url">{ask.url}</div>
+      <div className="perm-desc">{jsonOf(ask.message)}</div>
+      <div className="perm-path ask-url">{jsonOf(ask.url)}</div>
       <div className="perm-actions">
         <button
           className="btn primary"
@@ -266,13 +288,15 @@ function ConnectorPage({ req, ask }: { req: PermissionRequest; ask: Elicitation 
 }
 
 function PlanApproval({ req }: { req: PermissionRequest }) {
-  const plan = String(req.input.plan ?? '')
+  const seen = useMemo(() => visibleIn(req), [req])
+  const rest = leftOut('ExitPlanMode', req.input)
   const [feedback, setFeedback] = useState('')
   return (
     <>
       <div className="plan-body">
-        <Markdown text={plan || '(no plan text)'} />
+        {rest ? <Markdown text={String(seen.input.plan) || '(no plan text)'} whole /> : <Plain text={jsonOf(req.input)} />}
       </div>
+      <Rest fields={rest} />
       <div className="perm-actions">
         <button className="btn primary" onClick={() => respond(req, { behavior: 'allow' })}>
           Approve plan
@@ -310,10 +334,36 @@ function alwaysLabel(req: PermissionRequest): { label: string; title: string } {
   return { label: 'Always allow', title: 'Saves the rule Claude Code suggests, so it won’t ask again for this.' }
 }
 
+/** What a request says besides what its view shows. */
+function Rest({ fields }: { fields: [string, unknown][] | null }) {
+  if (!fields?.length) return null
+  return (
+    <ul className="perm-rest" aria-label="Also in this request">
+      {fields.map(([k, v]) => {
+        const f = fieldText(k, v)
+        return <li key={k} className={f.warn ? 'warn' : ''}>{f.text}</li>
+      })}
+    </ul>
+  )
+}
+
+/** Why it asks, and where. */
+function Why({ req }: { req: PermissionRequest }) {
+  return (
+    <>
+      {req.reason && <div className="perm-reason">{jsonOf(req.reason)}</div>}
+      {req.blockedPath && <div className="perm-reason">Outside the session’s folder: {jsonOf(req.blockedPath)}</div>}
+    </>
+  )
+}
+
 function ToolApproval({ req }: { req: PermissionRequest }) {
   const [feedback, setFeedback] = useState('')
   const [showRaw, setShowRaw] = useState(false)
-  const file = String((req.input as any).file_path ?? (req.input as any).notebook_path ?? '')
+  const seen = useMemo(() => visibleIn(req), [req])
+  const fields = useMemo(() => leftOut(req.toolName, req.input), [req])
+  const { file_path, notebook_path, description: about } = seen.input as Record<string, unknown>
+  const file = fields ? String(file_path ?? notebook_path ?? '') : ''
   const deny = () =>
     respond(req, { behavior: 'deny', message: feedback.trim() ? `The user denied this and said: ${feedback.trim()}` : undefined })
   const always = alwaysLabel(req)
@@ -324,17 +374,19 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
     if (mode) useApp.getState().setPrefs(req.sessionId, { permissionMode: mode })
   }
   // The CLI often repeats the file name as the description; skip it then.
-  const description = req.description && !(file && file.endsWith(req.description)) ? req.description : null
+  const said = seen.description ?? (fields && typeof about === 'string' ? about : null)
+  const description = said && !(file && file.endsWith(said)) ? said : null
+  const rest = fields && fields.filter(([k]) => !(k === 'description' && description === about))
   return (
     <>
       {description && <div className="perm-desc">{description}</div>}
       {file && <div className="perm-path" title={file}>{file}</div>}
       <div className="perm-body">
-        <ToolInput name={req.toolName} input={req.input} />
+        {fields ? <ToolInput name={req.toolName} input={seen.input} /> : <CodeBlock code={jsonOf(req.input)} lang="json" first={null} wrap />}
       </div>
-      {req.reason && <div className="perm-reason">{req.reason}</div>}
-      {req.blockedPath && <div className="perm-reason">Outside the session’s folder: {req.blockedPath}</div>}
-      {showRaw && <pre className="tool-pre">{JSON.stringify(req.input, null, 2)}</pre>}
+      <Rest fields={rest} />
+      <Why req={req} />
+      {showRaw && <pre className="tool-pre">{jsonOf(req.input)}</pre>}
       <div className="perm-actions">
         <button className="btn primary" onClick={() => respond(req, { behavior: 'allow' })}>
           Allow once
@@ -368,21 +420,83 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
   )
 }
 
+/** What answers a question, from Claude or from a connector. Also on the player's computer in the office. */
+export function QuestionAnswer({ req }: { req: PermissionRequest }) {
+  const calm = useCalm(req.requestId)
+  return (
+    <div className="ask" onClickCapture={calm}>
+      {!req.elicit ? <AskQuestions req={req} /> : req.elicit.mode === 'url' ? <ConnectorPage req={req} ask={req.elicit} /> : <ConnectorForm req={req} ask={req.elicit} />}
+    </div>
+  )
+}
+
 /** The approval popup docked above the message box for the session on screen. */
 export function PermissionDock({ pending }: { pending: PermissionRequest[] }) {
   const req = pending[0]
-  if (!req) return null
-  const kind = isQuestion(req) ? 'question' : isPlan(req) ? 'plan' : 'tool'
+  return req ? <Guard key={req.requestId} fallback={() => <PlainRequest req={req} />}><Dock pending={pending} /></Guard> : null
+}
+
+/** A request that can't be drawn still has to be answered: what it is as plain text, and the buttons. */
+function PlainRequest({ req }: { req: PermissionRequest }) {
+  const question = isQuestion(req)
+  const calm = useCalm(req.requestId)
+  const shown = jsonOf(req.elicit ?? req.input)
+  // Nobody should allow what they can't see.
+  const allow = !question && typeof req.toolName === 'string' && !!req.input && typeof req.input === 'object' && shown !== UNSHOWABLE
   return (
     <div className="perm-dock-wrap">
-      <section className={`perm-dock ${kind}`} role="region" aria-label="Permission request" aria-live="assertive" key={req.requestId}>
+      <section className="perm-dock tool" onClickCapture={calm} role="region" aria-label="Permission request" aria-live="assertive">
+        <div className="perm-head">
+          <ShieldQuestion size={16} />
+          <span className="perm-headline">{question ? 'Claude has a question for you' : `Allow Claude to use ${jsonOf(req.toolName)}?`}</span>
+        </div>
+        <div className="perm-desc">This request can’t be shown properly. {shown === UNSHOWABLE ? 'So it can’t be allowed.' : 'Here it is as plain text.'}</div>
+        <AskedBy req={req} />
+        <Plain text={shown} />
+        <Why req={req} />
+        <div className="perm-actions">
+          {allow && <button className="btn primary" onClick={() => respond(req, { behavior: 'allow' })}>Allow once</button>}
+          <button className={`btn ${question ? '' : 'danger'}`} onClick={() => respond(req, { behavior: 'deny', message: question && !req.elicit ? 'The question could not be shown to the user. Ask it in a message instead.' : undefined })}>{question ? 'Skip' : 'Deny'}</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function Dock({ pending }: { pending: PermissionRequest[] }) {
+  const req = pending[0]
+  const elsewhere = useAnswering((s) => !!req && s.ids.includes(req.requestId))
+  const view = useApp((s) => s.view)
+  /** The question that's answered here all the same, and in which view. */
+  const [here, setHere] = useState('')
+  const mine = `${req.requestId} ${view}`
+  const folded = elsewhere && here !== mine && isQuestion(req)
+  const kind = isQuestion(req) ? 'question' : isPlan(req) ? 'plan' : 'tool'
+  const calm = useCalm(`${req?.requestId} ${folded}`)
+  return (
+    <div className="perm-dock-wrap">
+      <section
+        className={`perm-dock ${kind}`}
+        role="region"
+        aria-label="Permission request"
+        aria-live="assertive"
+        key={req.requestId}
+        onClickCapture={calm}
+        // Whoever has begun here isn't interrupted when it opens in the office too.
+        onFocus={() => kind === 'question' && !folded && setHere(mine)}
+      >
         <div className="perm-head">
           {kind === 'question' ? <MessageCircleQuestion size={16} /> : <ShieldQuestion size={16} />}
           <span className="perm-headline">{headline(req)}</span>
           {pending.length > 1 && <span className="pill plain muted">1 of {pending.length}</span>}
         </div>
-        <AskedBy req={req} />
-        {req.elicit ? req.elicit.mode === 'url' ? <ConnectorPage req={req} ask={req.elicit} /> : <ConnectorForm req={req} ask={req.elicit} /> : kind === 'question' ? <AskQuestions req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
+        {folded ? (
+          <div className="perm-actions">
+            <span className="perm-desc">It’s open on your computer in the office.</span>
+            <button className="btn small" onClick={() => setHere(mine)}>Answer it here</button>
+          </div>
+        ) : <AskedBy req={req} />}
+        {folded ? null : kind === 'question' ? <QuestionAnswer req={req} /> : kind === 'plan' ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
       </section>
     </div>
   )
@@ -400,8 +514,10 @@ export function PermissionAlerts() {
     .flatMap((rt) => rt.pending)
     .filter((p) => (settingsOpen || p.sessionId !== activeId) && !hidden[p.requestId])
     .sort((a, b) => a.createdAt - b.createdAt)
-  if (!waiting.length) return null
   const shown = waiting.slice(0, 3)
+  // When one goes or comes, the others move.
+  const calm = useCalm(shown.map((p) => p.requestId).join(' '))
+  if (!waiting.length) return null
 
   const open = (p: PermissionRequest) => {
     useApp.setState({ settingsOpen: false })
@@ -409,43 +525,50 @@ export function PermissionAlerts() {
   }
 
   return (
-    <div className="perm-alerts" role="region" aria-label="Requests from other sessions">
+    <div className="perm-alerts" onClickCapture={calm} role="region" aria-label="Requests from other sessions">
       {shown.map((p) => {
-        const title = sessions.find((s) => s.id === p.sessionId)?.title ?? 'New session'
-        const summary = toolSummary(p.toolName, p.input)
-        const needsView = isQuestion(p) || isPlan(p)
-        return (
-          <div key={p.requestId} className="perm-alert" role="alert">
-            <div className="perm-alert-head">
-              <ShieldQuestion size={14} />
-              <span className="perm-alert-session" title={title}>
-                {title}
-              </span>
-              <button className="icon-btn" aria-label="Hide this popup (the request keeps waiting)" title="Hide (the request keeps waiting)" onClick={() => setHidden((h) => ({ ...h, [p.requestId]: true }))}>
-                <X size={13} />
-              </button>
-            </div>
-            <div className="perm-alert-title">{headline(p)}</div>
-            {summary && !needsView && <pre className="perm-alert-summary">{summary}</pre>}
-            <div className="perm-actions">
-              {!needsView && (
-                <>
-                  <button className="btn primary small" onClick={() => respond(p, { behavior: 'allow' })}>
-                    Allow once
-                  </button>
-                  <button className="btn danger small" onClick={() => respond(p, { behavior: 'deny' })}>
-                    Deny
-                  </button>
-                </>
-              )}
-              <button className={`btn small ${needsView ? 'primary' : ''}`} onClick={() => open(p)}>
-                <ExternalLink size={12} /> {needsView ? 'Open to answer' : 'Open'}
-              </button>
-            </div>
-          </div>
-        )
+        const alert = { p, title: sessions.find((s) => s.id === p.sessionId)?.title ?? 'New session', onHide: () => setHidden((h) => ({ ...h, [p.requestId]: true })), onOpen: () => open(p) }
+        return <Guard key={p.requestId} fallback={() => <Alert {...alert} plain />}><Alert {...alert} /></Guard>
       })}
       {waiting.length > shown.length && <div className="perm-alert-more">{waiting.length - shown.length} more waiting</div>}
+    </div>
+  )
+}
+
+/** One of the popups. `plain` is for a request that can't be drawn: it can only be opened. */
+function Alert({ p, title, plain, onHide, onOpen }: { p: PermissionRequest; title: string; plain?: boolean; onHide: () => void; onOpen: () => void }) {
+  const needsView = plain || !fitsPopup(p.toolName, p.input)
+  const summary = plain || isQuestion(p) || isPlan(p) ? '' : visible(toolSummary(p.toolName, p.input))
+  return (
+    <div className="perm-alert" role="alert">
+      <div className="perm-alert-head">
+        <ShieldQuestion size={14} />
+        <span className="perm-alert-session" title={title}>
+          {title}
+        </span>
+        <button className="icon-btn" aria-label="Hide this popup (the request keeps waiting)" title="Hide (the request keeps waiting)" onClick={onHide}>
+          <X size={13} />
+        </button>
+      </div>
+      <div className="perm-alert-title">{plain ? 'Claude is waiting for your answer' : headline(p)}</div>
+      {!plain && <AskedBy req={p} />}
+      {summary && <pre className={`perm-alert-summary ${needsView ? '' : 'whole'}`}>{summary}</pre>}
+      {!needsView && <Why req={p} />}
+      <div className="perm-actions">
+        {!needsView && (
+          <>
+            <button className="btn primary small" onClick={() => respond(p, { behavior: 'allow' })}>
+              Allow once
+            </button>
+            <button className="btn danger small" onClick={() => respond(p, { behavior: 'deny' })}>
+              Deny
+            </button>
+          </>
+        )}
+        <button className={`btn small ${needsView ? 'primary' : ''}`} onClick={onOpen}>
+          <ExternalLink size={12} /> {needsView ? 'Open to answer' : 'Open'}
+        </button>
+      </div>
     </div>
   )
 }

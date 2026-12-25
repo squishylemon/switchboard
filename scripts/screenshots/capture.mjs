@@ -13,6 +13,17 @@ const data = join(work, 'data')
 const outDir = join(root, 'docs', 'screenshots')
 const PORT = 9333
 
+/** The version the pictures show: the latest in the changelog, also when package.json is still behind. */
+const version = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').match(/^## (\d+\.\d+\.\d+)/m)[1]
+/** It's always eleven in the morning, wherever and whenever this runs. */
+const zoneAt = (hour) => {
+  const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12
+  return `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`
+}
+process.env.TZ = zoneAt(11)
+// Nothing of yours gets in: not your settings for Claude Code, and not your home folder.
+for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC|MCP)/i.test(k)) delete process.env[k]
+
 const only = process.argv.slice(2)
 /** Whether any of these pictures is wanted. */
 const wants = (...names) => !only.length || names.some((n) => only.includes(n))
@@ -20,6 +31,10 @@ const wants = (...names) => !only.length || names.some((n) => only.includes(n))
 rmSync(work, { recursive: true, force: true })
 mkdirSync(data, { recursive: true })
 mkdirSync(outDir, { recursive: true })
+// What's in out/, as the version in the changelog
+const demoApp = join(work, 'app')
+mkdirSync(demoApp, { recursive: true })
+writeFileSync(join(demoApp, 'package.json'), JSON.stringify({ name: 'switchboard', productName: 'Switchboard', version, main: '../../out/main/index.js' }))
 
 // Paths show up in the UI. On Windows, map the demo folder to a spare drive letter so they read
 // "S:\.claude" instead of giving away the folder the repo happens to be cloned into.
@@ -53,6 +68,7 @@ const waiting = new Map()
 async function open(folder) {
   const electron = join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env
+  if (drive) Object.assign(env, { USERPROFILE: demo, HOME: demo })
   // The two switches keep the office and the room moving while nobody can see the window.
   const flags = ['--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', `--remote-debugging-port=${PORT}`]
   app = spawn(electron, ['-r', join(import.meta.dirname, 'away.cjs'), folder, ...flags], { env: { ...env, SWITCHBOARD_DATA_DIR: demo }, stdio: 'inherit' })
@@ -80,6 +96,7 @@ async function open(folder) {
     else w?.resolve(m.result)
   }
   await resize(1280, 800)
+  await clock(11)
   await motion(false)
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
   // Wait until every account has reported in through the fake CLI.
@@ -109,8 +126,7 @@ const resize = (width, height) => cdp('Emulation.setDeviceMetricsOverride', { ..
 const motion = (on) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'no-preference' : 'reduce' }] })
 /** Move the app to where it's this hour now. The office gets dark in the evening. */
 async function clock(hour) {
-  const east = ((hour - new Date().getUTCHours() + 36) % 24) - 12
-  await cdp('Emulation.setTimezoneOverride', { timezoneId: `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}` })
+  await cdp('Emulation.setTimezoneOverride', { timezoneId: zoneAt(hour) })
 }
 
 async function evaluate(expression, patience) {
@@ -159,6 +175,7 @@ function save(name, file) {
 }
 async function shot(name) {
   if (!wants(name)) return
+  if (await evaluate(`!!document.querySelector('.office')`)) await evaluate(`document.activeElement.blur()`) // no cursor in the message box
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: size.width - 4, y: size.height - 4 }) // nothing should light up under your mouse
   await sleep(500) // let transitions and fonts settle
   const { data } = await cdp('Page.captureScreenshot', { format: 'webp', quality: 90 })
@@ -170,11 +187,11 @@ async function shot(name) {
  * The still is how it ends, for people who don't want things to move.
  */
 async function film(name, selector, box, zoom, secs) {
-  const [every, scale] = [100, 2]
+  const [every, scale] = [120, 2]
   const watch = (count) =>
     evaluate(`(${record})(document.querySelector(${JSON.stringify(selector)}), ${JSON.stringify(box)}, ${zoom}, ${every}, ${count})`, count * every + 30_000)
-  save(`${name}.png`, animate(await watch((secs * 1000) / every), scale, 70, 2500))
-  save(`${name}-still.png`, animate(await watch(1), scale, 70, 0))
+  save(`${name}.png`, animate(await watch((secs * 1000) / every), scale, 84, 2500))
+  save(`${name}-still.png`, animate(await watch(1), scale, 84, 0))
 }
 
 async function session(title) {
@@ -190,6 +207,10 @@ async function closeLog() {
   if (await evaluate(`!!document.querySelector('.workspace.with-log')`)) await click('.topbar button[aria-label="Command log"]')
   await gone('.workspace.with-log')
 }
+/** The office's panel, with room for more. */
+async function larger() {
+  if (await evaluate(`!!document.querySelector('.o-panel button[aria-label="Larger"][aria-pressed="false"]')`)) await click('.o-panel button[aria-label="Larger"]')
+}
 async function settings(tab) {
   if (!(await evaluate(`!!document.querySelector('.modal')`))) await click('.sidebar-row', 'Settings')
   await click('.modal-nav button', tab)
@@ -202,9 +223,9 @@ async function closeSettings() {
 // --- The pictures ------------------------------------------------------------------------------
 
 try {
-  await open(root)
+  await open(demoApp)
 
-  // The list of changes opens by itself: seed.mjs says the last version was 0.2.1.
+  // The list of changes opens by itself: seed.mjs says the last version was 0.3.0.
   await shown('.whats-new[open]')
   await closeLog()
   await shot('whats-new')
@@ -216,7 +237,12 @@ try {
     await click('.turn-summary')
     await waitFor(`document.querySelectorAll('.msg.assistant').length > 2`, 'the transcript')
     await click('.tool-head', 'Edit')
-    await evaluate(`document.querySelector('.transcript').scrollTop = 1e6`)
+    // From the edit down to the answer
+    await sleep(300)
+    await evaluate(`(() => {
+      const [box, edit] = [document.querySelector('.transcript'), document.querySelector('.transcript .code-count').closest('.code')]
+      box.scrollTop += edit.getBoundingClientRect().top - box.getBoundingClientRect().top - 72
+    })()`)
     await shot('session')
   }
 
@@ -339,7 +365,7 @@ try {
     await gone('.perm-dock-wrap')
   }
 
-  if (wants('office', 'office-worker', 'office-thoughts', 'office-shop', 'office-hire', 'office-books', 'office-night')) {
+  if (wants('office', 'office-worker', 'office-thoughts', 'office-shop', 'office-hire', 'office-books', 'office-files', 'office-chat', 'office-night')) {
     await motion(true)
     await resize(1440, 900)
     await clock(11)
@@ -357,10 +383,21 @@ try {
     await shown('.o-paper')
     await sleep(1500)
     await shot('office-thoughts')
-    for (const [name, tool] of [['office-shop', 'Build'], ['office-hire', 'Hire'], ['office-books', 'Books']]) {
+    for (const [name, tool] of [['office-shop', 'Build'], ['office-hire', 'Hire'], ['office-books', 'Books'], ['office-files', 'Files']]) {
       if (!wants(name)) continue
       await click('.o-tools button', tool)
       if (tool === 'Build') await click('.o-tabs button', 'Fun')
+      // Three new names: no legends, who are often real people, and nobody called like a colleague
+      for (let n = 0; tool === 'Hire' && n < 30; n++) {
+        await shown('.o-people button', 3)
+        if (!(await evaluate(`[...document.querySelectorAll('.o-people button')].some((e) => /^(Legend|Mia|Noor|L[eé]o|Tom[aá]s|Ines|Ada)/.test(e.textContent))`))) break
+        await click('.o-panel button', 'Others')
+        await sleep(100)
+      }
+      if (tool === 'Files') {
+        await larger()
+        for (const folder of ['src', 'pages', 'lib', 'components']) await click('.rp-row[aria-expanded="false"]', folder)
+      }
       await sleep(1000)
       await shot(name)
     }
@@ -370,20 +407,34 @@ try {
       await click('.o-zoom button[aria-label="Zoom out"]')
       await sleep(2500)
       await shot('office-night')
+      await click('.o-zoom button[aria-label="Show the whole office"]')
+      await clock(11)
+    }
+    if (wants('office-chat')) {
+      // Claude has a question, and it's on the monitor of your own desk.
+      await click('.new-session-btn')
+      await shown('.composer textarea')
+      await send('Make a page where customers sign in to pay their invoices.')
+      await shown('.o-dot.asking')
+      if (!(await evaluate(`!!document.querySelector('.hw')`))) await click('.o-tools button', 'Chat')
+      await shown('.hw .q-option', 3)
+      await larger()
+      await sleep(1500)
+      await shot('office-chat')
     }
   }
   await close()
 
   if (wants('office-arrive')) {
-    // Whoever had nothing to do for a while is at home. Then there's a job, and they all drive in.
+    // It's before nine, so everybody is at home. There's a job already, and when the studio opens they all drive in.
     const file = join(demo, 'office.json')
     const studio = JSON.parse(readFileSync(file, 'utf8'))
     for (const w of studio.workers) w.lastWorkAt = Date.now() - 3 * 3_600_000
     writeFileSync(file, JSON.stringify(studio))
-    await open(root)
+    await open(demoApp)
     await motion(true)
     await resize(1440, 900)
-    await clock(10)
+    await clock(8)
     await closeLog()
     await click('.new-session-btn')
     await click('.view-switch button[aria-label="Office"]')
@@ -392,6 +443,7 @@ try {
     await sleep(1000)
     await send('Add a dark mode to the settings page, with a toggle, tests and a help page.')
     await waitFor(`document.querySelector('.topbar').textContent.includes('5 agents')`, 'the jobs to be given out')
+    await clock(10)
     await film('office-arrive', '.o-world', { x: 270, y: 210, w: 690, h: 530 }, 2, 18)
     await close()
   }
@@ -400,7 +452,7 @@ try {
     // The other edition, on the same data, with a light theme
     const lite = join(work, 'lite')
     execFileSync(process.execPath, [join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'build', '--mode', 'lite', '--outDir', join(lite, 'out')], { cwd: root, stdio: 'ignore' })
-    const { version, main } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    const { main } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
     writeFileSync(join(lite, 'package.json'), JSON.stringify({ name: 'switchboard-lite', productName: 'Switchboard Lite', version, main }))
     const state = join(demo, 'state.json')
     const saved = JSON.parse(readFileSync(state, 'utf8'))

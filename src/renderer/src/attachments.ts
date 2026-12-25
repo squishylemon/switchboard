@@ -29,7 +29,7 @@ const MIME_BY_EXT: Record<string, string> = {
 function mimeFor(name: string, type: string): string {
   if (type) return type
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
-  return MIME_BY_EXT[ext] ?? ''
+  return Object.hasOwn(MIME_BY_EXT, ext) ? MIME_BY_EXT[ext] : ''
 }
 
 export function fmtBytes(n: number): string {

@@ -1,8 +1,11 @@
 // Building blocks for the office's panels: pictures in whole pixels, wooden buttons, meters, the desk cam.
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 import { MANAGER, PLAIN, roleName, ROLE, type CarSpec, type Item, type LookSpec, type OfficeState } from '../../../shared/office'
+import { fitColours } from '../code/highlight'
+import { backstageOf } from '../office/backstage'
 import { drawCar } from '../office/cars'
 import { CAM_H, CAM_W, drawCam, drawDesk, type Cam } from '../office/desk'
+import { Desktop } from '../office/desktop'
 import { FLOOR_ART, sprite, WALL_ART } from '../office/furniture'
 import { NEON } from '../office/overlay'
 import { drawPerson, portrait } from '../office/people'
@@ -11,6 +14,9 @@ import { icon, type IconName } from '../office/skin'
 import { paint } from '../room/art'
 import { drawText, textWidth } from '../room/font'
 import { drawSafe, SAFE_H, SAFE_W } from '../room/safe'
+
+// The office's own styles arrive with this code: from now on code in there can be coloured for its paper.
+setTimeout(fitColours)
 
 /** A canvas shown in whole screen pixels: `scale` times the panels' pixel, or as large as fits in `box`. */
 export function Pic({ img, box, scale = 1, className = '' }: { img: HTMLCanvasElement; box?: [number, number]; scale?: number; className?: string }) {
@@ -54,7 +60,7 @@ export function Figure({ look, box }: { look: LookSpec; box: [number, number] })
 }
 
 export function CarPic({ car, box }: { car: CarSpec; box: [number, number] }) {
-  const img = picture(`car ${JSON.stringify(car)}`, () => paint(60, 32, (_, g) => drawCar(g, 30, 29, 'left', car)))
+  const img = picture(`car ${JSON.stringify(car)}`, () => paint(60, 40, (_, g) => drawCar(g, 30, 37, 'left', car)))
   return <Pic img={img} box={box} />
 }
 
@@ -71,10 +77,13 @@ export function ItemPic({ item, tint, turn, box }: { item: Item; tint: number; t
 
 /** A piece of wallpaper or floor. */
 export function Swatch({ what, n, box }: { what: 'wall' | 'floor'; n: number; box: [number, number] }) {
-  const img = picture(`${what} ${n}`, () => paint(44, what === 'wall' ? 40 : 32, (px) => {
+  const art = (what === 'wall' ? WALL_ART : FLOOR_ART)[n]
+  const img = picture(`${what} ${n} ${!!art}`, () => paint(44, what === 'wall' ? 40 : 32, (px) => {
     let s = 7
     const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647
-    ;(what === 'wall' ? WALL_ART : FLOOR_ART)[n](px, 0, 0, 44, what === 'wall' ? 40 : 32, rnd)
+    // One that hasn't been drawn yet: its colour, without a pattern
+    if (!art) px(0, 0, 44, 40, what === 'wall' ? wallOf(n)[0] : '#b98a5a')
+    else art(px, 0, 0, 44, what === 'wall' ? 40 : 32, rnd)
   }))
   return <Pic img={img} box={box} />
 }
@@ -133,32 +142,56 @@ export function Stepper({ label, value, onStep }: { label: string; value: ReactN
 /** A question before something that can't be undone. */
 export function Sure({ ask, yes, onYes, children, disabled }: { ask: string; yes: string; onYes: () => void; children: (open: () => void) => ReactNode; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
-  if (!open) return <>{children(() => !disabled && setOpen(true))}</>
+  const mark = useRef<HTMLSpanElement>(null)
+  const back = useRef(false)
+  // After Cancel, the keyboard is back on the button that asked.
+  useEffect(() => {
+    if (open || !back.current) return
+    back.current = false
+    const e = mark.current?.previousElementSibling
+    ;(e?.matches('button') ? (e as HTMLElement) : e?.querySelector('button'))?.focus()
+  }, [open])
+  const cancel = () => { back.current = true; setOpen(false) }
+  if (!open) return <>{children(() => !disabled && setOpen(true))}<span ref={mark} hidden /></>
   return (
-    <div className="o-sure" role="alertdialog" aria-label={ask}>
+    <div className="o-sure" role="alertdialog" aria-label={ask} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel() } }}>
       <p>{ask}</p>
       <div className="o-row">
         <Btn look="bad" autoFocus onClick={() => { setOpen(false); onYes() }}>{yes}</Btn>
-        <Btn onClick={() => setOpen(false)}>Cancel</Btn>
+        <Btn onClick={cancel}>Cancel</Btn>
       </div>
     </div>
   )
 }
 
 /** The two colours of each wallpaper behind the desk in the close-up. */
-const WALL: [string, string][] = [['#7fa99b', '#78a294'], ['#efe2c4', '#e9dab8'], ['#a8573f', '#9d4f3a'], ['#2c3a66', '#283560'], ['#d08a68', '#c98260'], ['#8f5a38', '#865232'], ['#b4b5ba', '#adaeb4'], ['#f4d5dc', '#efcbd4']]
+const WALL: [string, string][] = [['#7fa99b', '#78a294'], ['#efe2c4', '#e9dab8'], ['#a8573f', '#9d4f3a'], ['#2c3a66', '#283560'], ['#d08a68', '#c98260'], ['#8f5a38', '#865232'], ['#b4b5ba', '#adaeb4'], ['#f4d5dc', '#efcbd4'],
+  ['#2b3f66', '#34507f'], ['#a9bd9a', '#a0b491'], ['#e6e2d8', '#dbd6ca'], ['#2f6b4f', '#38795a'], ['#a9d3ee', '#b6dbf2'], ['#2a4a4c', '#315558'], ['#2f5f9e', '#3869a8'], ['#b8913f', '#c29b49']]
+
+export const wallOf = (n: number): [string, string] => WALL[n] ?? WALL[0]
+
+/** Everybody's computer, as long as the office is open. It remembers which windows they have. */
+const desktops = new WeakMap<OfficeSim, Map<string, Desktop>>()
+function desktopOf(sim: OfficeSim, id: string): Desktop {
+  let all = desktops.get(sim)
+  if (!all) desktops.set(sim, (all = new Map()))
+  let d = all.get(id)
+  if (!d) {
+    // People leave; whoever comes to see the rest gets a fresh one.
+    if (all.size > 40) all.clear()
+    all.set(id, (d = new Desktop(id, id === MANAGER ? ['coffee', 'books'] : sim.state.workers.find((w) => w.id === id)?.traits ?? [])))
+  }
+  return d
+}
 
 function camOf(sim: OfficeSim, id: string): Cam {
-  const l = sim.liveOf(id)
+  const live = sim.liveOf(id)
   const a = sim.actors.get(id)
   const seated = sim.seated(id)
-  const pose = a?.arms ?? 'down'
-  const hands: Cam['hands'] = !seated ? 'away' : l.working
-    ? l.doing === 'think' ? 'write' : ['read', 'search', 'web', 'look'].includes(l.doing) ? 'mouse' : l.doing === 'call' ? 'rest' : 'type'
-    : pose.startsWith('mouse') ? 'mouse' : pose.startsWith('type') ? 'type' : 'rest'
   return {
-    ws: sim.workspace(id), look: lookOf(id, sim.state), tint: sim.deskOf(id)?.tint ?? 0, papers: sim.papersOf(id), thought: l.thought, hands,
-    state: a?.where !== 'here' ? 'off' : l.working && seated ? 'on' : 'rest', screens: l.screens, wall: WALL[sim.state.wall] ?? WALL[0]
+    ws: sim.workspace(id), look: lookOf(id, sim.state), tint: sim.deskOf(id)?.tint ?? 0, papers: sim.papersOf(id), live, seated, playing: seated && !live.working && !!a?.arms.startsWith('mouse'),
+    state: a?.where !== 'here' ? 'off' : live.working && seated ? 'on' : 'rest', wall: wallOf(sim.state.wall), desktop: desktopOf(sim, id), still: sim.still,
+    office: id === MANAGER ? backstageOf(sim.state, Date.now()) : undefined
   }
 }
 
@@ -171,7 +204,7 @@ export function DeskCam({ sim, id, width, label }: { sim: OfficeSim; id: string;
     let last = -1e9
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop)
-      if (now - last < (sim.still ? 500 : 66)) return
+      if (now - last < (sim.still ? 500 : 48)) return
       last = now
       drawCam(g, camOf(sim, id), sim.still ? 0 : now / 1000, Date.now())
     }

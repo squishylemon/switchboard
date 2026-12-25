@@ -106,7 +106,8 @@ export const AgentCard = memo(function AgentCard({ block, result, live }: { bloc
               <AgentSteps items={items} live={running} />
             </>
           ) : null}
-          {result?.content && !(run?.background && running) && (
+          {/* An agent in the background answers this with a note for Claude at once; its report is its last step. */}
+          {result?.content && !(run?.background && running) && !/^Async agent launched/.test(result.content) && (
             <>
               <div className="tool-section-label">{result.isError ? 'Error' : 'Report to Claude'}</div>
               <div className="agent-report"><Markdown text={result.content} /></div>

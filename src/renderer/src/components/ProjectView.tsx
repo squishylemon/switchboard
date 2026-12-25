@@ -17,9 +17,10 @@ const noop = () => {}
 const GROUPS = [
   { label: 'Waiting on you', has: (rt?: SessionRuntime) => needsYou(rt) },
   { label: 'Working', has: (rt?: SessionRuntime) => !needsYou(rt) && works(rt) },
-  { label: 'Idle', has: (rt?: SessionRuntime) => !needsYou(rt) && !works(rt) }
+  { label: 'Waiting for the limit', has: (rt?: SessionRuntime) => !needsYou(rt) && !works(rt) && !!rt?.continuing },
+  { label: 'Idle', has: (rt?: SessionRuntime) => !needsYou(rt) && !works(rt) && !rt?.continuing }
 ]
-const needsYou = (rt?: SessionRuntime) => !!rt && (rt.pending.length > 0 || rt.status === 'waiting' || rt.status === 'error')
+const needsYou = (rt?: SessionRuntime) => !!rt && (rt.pending.length > 0 || rt.status === 'waiting' || (rt.status === 'error' && !rt.continuing))
 const works = (rt?: SessionRuntime) => !!rt && (rt.status === 'running' || rt.status === 'starting' || rt.backgroundTasks > 0)
 
 export function ProjectView({ project }: { project: Project }) {

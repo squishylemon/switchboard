@@ -1,6 +1,6 @@
-import type { Candidate, Feedback, Item, Job, Live, LookSpec, OfficeState, Placed, Thought, Worker } from '../../shared/office'
+import type { Answer, Candidate, CarMods, CarSpec, Feedback, Hours, Item, Job, Live, LookSpec, NetEntry, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
 import type {
-  AccountView, AppInfo, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, SendRequest, SessionRuntime, SessionSummary, Settings, SlashCommand, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AppInfo, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, SendRequest, SessionPrefs, SessionRuntime, SessionSummary, Settings, SlashCommand, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -44,6 +44,11 @@ export const api = {
   stopAgent: (id: string, toolUseId: string) => call<void>('sessions:stopAgent', id, toolUseId),
   send: (req: SendRequest) => call<string>('sessions:send', req),
   interrupt: (id: string) => call<void>('sessions:interrupt', id),
+  /** Something was changed in the message box: what Claude Code goes on with by itself has to know. */
+  setPrefs: (sessionId: string, patch: Partial<SessionPrefs>) => call<void>('sessions:prefs', sessionId, patch),
+  /** For a session that waits for a usage limit (SessionRuntime.continuing): carry on now, or not at all. */
+  continueNow: (sessionId: string) => call<void>('sessions:continueNow', sessionId),
+  cancelContinue: (sessionId: string) => call<void>('sessions:cancelContinue', sessionId),
   permission: (sessionId: string, requestId: string, decision: PermissionDecision) => call<void>('sessions:permission', sessionId, requestId, decision),
   runtimes: () => call<SessionRuntime[]>('sessions:runtimes'),
 
@@ -69,37 +74,65 @@ export const api = {
   /** What "/" offers in a folder. */
   commands: (accountId: string | null, cwd: string) => call<SlashCommand[]>('extensions:commands', accountId, cwd),
 
-  /** The studio of the office view. What changes comes back as `office` and `officeLive` events. */
+  /** Which offices there are. `officeOf` in shared/office.ts says which one a session has. Changes come as `offices` events. */
+  offices: () => call<OfficeList>('offices:list'),
+  /**
+   * A studio of the office view. The first argument is always the office's id (OfficeState.id), except
+   * for `assign`. What changes comes back as `office` and `officeLive` events, which carry the id.
+   */
   office: {
-    state: () => call<OfficeState>('office:state'),
-    live: () => call<Record<string, Live>>('office:live'),
-    found: (name: string) => call<void>('office:found', name),
-    reset: () => call<void>('office:reset'),
-    change: (patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; you?: LookSpec }) => call<void>('office:change', patch),
-    /** Give a session to the team, or take it away. */
+    state: (office: string) => call<OfficeState>('office:state', office),
+    live: (office: string) => call<Record<string, Live>>('office:live', office),
+    /** Takes a moment for sessions that exist already: their tokens so far go in the safe. */
+    found: (office: string, name: string) => call<void>('office:found', office, name),
+    reset: (office: string) => call<void>('office:reset', office),
+    change: (office: string, patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; you?: LookSpec; hours?: Hours }) => call<void>('office:change', office, patch),
+    /** Give a session to the team of its office, or take it away. */
     assign: (sessionId: string, on: boolean) => call<void>('office:assign', sessionId, on),
-    /** While the office is on screen its people carry the money themselves. */
-    watch: (on: boolean) => call<void>('office:watch', on),
-    buy: (p: Pick<Placed, 'item' | 'x' | 'y' | 'turn' | 'tint'>) => call<Placed>('office:buy', p),
-    move: (id: string, x: number, y: number, turn: number, tint: number) => call<void>('office:move', id, x, y, turn, tint),
-    sell: (id: string) => call<void>('office:sell', id),
-    decorate: (what: 'wall' | 'floor', n: number) => call<void>('office:decorate', what, n),
-    expand: () => call<void>('office:expand'),
-    hire: (c: Candidate, o: { model: string; effort: Effort }) => call<string>('office:hire', c, o),
-    worker: (id: string, patch: Partial<Pick<Worker, 'name' | 'role' | 'model' | 'effort' | 'look' | 'car'>>) => call<void>('office:worker', id, patch),
-    letGo: (id: string) => call<void>('office:letGo', id),
+    /** While an office is on screen its people carry the money themselves. */
+    watch: (office: string, on: boolean) => call<void>('office:watch', office, on),
+    /** Press a full safe's tokens into silver, gold, diamonds. See canCompact. */
+    compact: (office: string) => call<void>('office:compact', office),
+    buy: (office: string, p: Pick<Placed, 'item' | 'x' | 'y' | 'turn' | 'tint'>) => call<Placed>('office:buy', office, p),
+    move: (office: string, id: string, x: number, y: number, turn: number, tint: number) => call<void>('office:move', office, id, x, y, turn, tint),
+    sell: (office: string, id: string) => call<void>('office:sell', office, id),
+    decorate: (office: string, what: 'wall' | 'floor', n: number) => call<void>('office:decorate', office, what, n),
+    expand: (office: string) => call<void>('office:expand', office),
+    /** A piece for the player's desk or Claude's, the way `look` has it, for pieceCost(piece, look). New colours are free. */
+    gear: (office: string, who: 'you' | 'manager', piece: Piece, look: Partial<Workspace>) => call<void>('office:gear', office, who, piece, look),
+    /** Another car (its price in CARS), or the same one in another colour. */
+    car: (office: string, who: 'you' | 'manager', car: Pick<CarSpec, 'model' | 'color'>) => call<void>('office:car', office, who, car),
+    /** Extras for that car, at modPrice each. */
+    tune: (office: string, who: 'you' | 'manager', mods: Partial<CarMods>) => call<void>('office:tune', office, who, mods),
+    /** `pay`: the day rate that was agreed on (see applicantAnswer). Left out, it's what they ask. */
+    hire: (office: string, c: Candidate, o: { model: string; effort: Effort; pay?: number }) => call<string>('office:hire', office, c, o),
+    worker: (office: string, id: string, patch: Partial<Pick<Worker, 'name' | 'role' | 'model' | 'effort' | 'look'>>) => call<void>('office:worker', office, id, patch),
+    /** Answer somebody who asked for a raise (Worker.raise). Says what they think of it, and their day rate now. */
+    raise: (office: string, id: string, answer: 'accept' | 'refuse' | 'counter', offer?: number) => call<Answer & { rate: number }>('office:raise', office, id, answer, offer),
+    letGo: (office: string, id: string) => call<void>('office:letGo', office, id),
     /** Says how it gets to them. `redo`: about a finished job that will be picked up again right away. */
-    feedback: (id: string, kind: Feedback['kind'], text: string, jobId: string | null, redo = false) => call<Feedback['reached']>('office:feedback', id, kind, text, jobId, redo),
-    forget: (id: string, feedbackId: string) => call<void>('office:forget', id, feedbackId),
-    thoughts: (id: string) => call<Thought[]>('office:thoughts', id),
+    feedback: (office: string, id: string, kind: Feedback['kind'], text: string, jobId: string | null, redo = false) => call<Feedback['reached']>('office:feedback', office, id, kind, text, jobId, redo),
+    forget: (office: string, id: string, feedbackId: string) => call<void>('office:forget', office, id, feedbackId),
+    thoughts: (office: string, id: string) => call<Thought[]>('office:thoughts', office, id),
     /** Clear the papers off somebody's desk. */
-    papers: (id: string) => call<void>('office:papers', id),
+    papers: (office: string, id: string) => call<void>('office:papers', office, id),
     /** A job with its whole brief and report. */
-    job: (id: string) => call<Job | null>('office:job', id),
-    did: (id: string, gives: NonNullable<Item['gives']>) => call<void>('office:did', id, gives),
-    collect: () => call<number>('office:collect'),
-    pay: (id: string) => call<number>('office:pay', id),
-    bills: () => call<number>('office:bills')
+    job: (office: string, id: string) => call<Job | null>('office:job', office, id),
+    did: (office: string, id: string, gives: NonNullable<Item['gives']>) => call<void>('office:did', office, id, gives),
+    collect: (office: string) => call<number>('office:collect', office),
+    pay: (office: string, id: string) => call<number>('office:pay', office, id),
+    bills: (office: string) => call<number>('office:bills', office),
+    /** What somebody used the network for since Switchboard started, newest first. `who`: a worker or MANAGER. */
+    net: (office: string, who: string) => call<NetEntry[]>('office:net', office, who),
+    /** Two people had a chat. `fact`: what one of them told the other. `used`: the id of a fact that came up again. */
+    talked: (office: string, a: string, b: string, o: { points: number; fact?: { id: string; teller: string }; used?: string }) => call<void>('office:talked', office, a, b, o),
+    /** Plug in the router, the switch or a desk (the id of its item). */
+    wire: (office: string, what: string) => call<void>('office:wire', office, what),
+    /** What the studio did in its folders. `officeRepo` events, and state's officeEdits, say when it changed. */
+    repo: (office: string) => call<Repo>('office:repo', office),
+    /** One file of it: `${folder.path}/${file.path}`. */
+    repoFile: (office: string, path: string) => call<RepoText>('office:repoFile', office, path),
+    portfolio: (office: string, who: string) => call<Portfolio>('office:portfolio', office, who)
   },
 
   lineCounts: (paths: string[]) => call<(number | null)[]>('files:lineCounts', paths),

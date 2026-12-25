@@ -1,6 +1,6 @@
 // What Claude's tools do, in words: shared by the command log, the transcript, the room and the office.
 // And when a limit resets, for the notices and the usage bars.
-import { toolLabel } from './connectors'
+import { toolLabel } from './connectors.ts'
 
 export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 export const AGENT_TOOLS = new Set(['Agent', 'Task'])
@@ -47,19 +47,42 @@ export function toolSummary(name: string, input: any): string {
 
 const lines = (s: unknown) => (typeof s === 'string' && s ? s.replace(/\n$/, '').split('\n') : [])
 
-/** The lines each part of an edit removes and adds, without the unchanged ones around them. */
+/**
+ * The places where two texts differ, in order: the same rows the transcript's diff shows
+ * (renderer/src/code/lines.ts), without the lines they share.
+ */
+function changes(a: string[], b: string[]): { removed: string[]; added: string[] }[] {
+  let head = 0
+  while (head < a.length && head < b.length && a[head] === b[head]) head++
+  let tail = 0
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+  const x = a.slice(head, a.length - tail)
+  const y = b.slice(head, b.length - tail)
+  const [n, m] = [x.length, y.length]
+  // Two long texts with little in common aren't worth the time.
+  if (!n || !m || n * m > 1_000_000) return n || m ? [{ removed: x, added: y }] : []
+  // Longest common subsequence, from the end
+  const w = m + 1
+  const len = new Uint16Array((n + 1) * w)
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) len[i * w + j] = x[i] === y[j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1])
+  const out: { removed: string[]; added: string[] }[] = []
+  let part: { removed: string[]; added: string[] } | null = null
+  const open = () => { if (!part) out.push((part = { removed: [], added: [] })); return part }
+  let i = 0
+  let j = 0
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { part = null; i++; j++ }
+    else if (j >= m || (i < n && len[(i + 1) * w + j] >= len[i * w + j + 1])) open().removed.push(x[i++])
+    else open().added.push(y[j++])
+  }
+  return out
+}
+
+/** The lines each part of an edit really removes and adds. */
 export function editLines(name: string, input: any): { removed: string[]; added: string[] }[] {
   if (name === 'Write') return [{ removed: [], added: lines(input?.content) }]
   if (name === 'NotebookEdit') return [{ removed: [], added: lines(input?.new_source) }]
-  return (Array.isArray(input?.edits) ? input.edits : [input]).map((e: any) => {
-    const a = lines(e?.old_string)
-    const b = lines(e?.new_string)
-    let head = 0
-    while (head < a.length && head < b.length && a[head] === b[head]) head++
-    let tail = 0
-    while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
-    return { removed: a.slice(head, a.length - tail), added: b.slice(head, b.length - tail) }
-  })
+  return (Array.isArray(input?.edits) ? input.edits : [input]).flatMap((e: any) => changes(lines(e?.old_string), lines(e?.new_string)))
 }
 
 /** Lines an edit added and removed. */

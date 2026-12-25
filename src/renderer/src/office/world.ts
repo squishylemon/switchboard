@@ -1,12 +1,11 @@
 /** The ground everything stands on: building, garden, car park and road, where people can walk, and the light. */
-import { DOOR_X, floorOf, FRONT, ITEM, sizeOf, TILE, WORLD, type Placed } from '../../../shared/office'
+import { DOOR_X, floorOf, FRONT, ITEM, sideways, sizeOf, TILE, WORLD, YOU, type Placed } from '../../../shared/office'
 import { C, outline, paint } from '../room/art'
 import { drawText, fit, fontText, textWidth } from '../room/font'
 import { FLOOR_ART, oval, WALL_ART } from './furniture'
 
 export const T = TILE
-/** The player's id among the people. */
-export const YOU = 'you'
+export { YOU }
 export const WW = WORLD.w * T
 export const WH = WORLD.h * T
 /** How high the back wall is. */
@@ -114,6 +113,16 @@ export function route(blocked: Uint8Array, from: Point, to: Point): Point[] | nu
   for (let n = goal; n !== start; n = came[n]) path.unshift(spot(n % W, Math.floor(n / W)))
   // Keep only the corners
   return path.filter((p, i) => i === path.length - 1 || !((path[i + 1].x === p.x && (i ? path[i - 1].x : spot(from.x, from.y).x) === p.x) || (path[i + 1].y === p.y && (i ? path[i - 1].y : spot(from.x, from.y).y) === p.y)))
+}
+
+/** Where people sit on soft things: [x, y] from the top-left corner of the tiles, for their feet. */
+export const SEATS: Record<string, [number, number][]> = { sofa: [[12, 10], [35, 10]], armchair: [[8, 10]], beanbag: [[8, 13]], massage: [[8, 9]], hammock: [[24, 9]] }
+/** The same when it faces left. */
+const SEATS_LEFT: Record<string, [number, number][]> = { sofa: [[5, 21], [5, 39]], armchair: [[5, 12]] }
+/** A place on something, the way it stands, and where whoever sits there looks. */
+export function seatOn(p: Placed, slot: number): { x: number; y: number; dir: 'down' | 'up' | 'left' | 'right' } {
+  const [x, y] = (sideways(p) ? SEATS_LEFT : SEATS)[p.item][slot]
+  return { x: p.x * T + (p.turn === 3 ? T - x : x), y: p.y * T + y, dir: (['down', 'up', 'left', 'right'] as const)[p.turn] ?? 'down' }
 }
 
 /* ---------- Painting it ---------- */

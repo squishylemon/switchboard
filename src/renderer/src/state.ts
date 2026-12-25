@@ -4,7 +4,8 @@ import type {
 } from '../../shared/types'
 import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
 import { APP_NAME, LITE } from '../../shared/edition'
-import type { Live, OfficeState } from '../../shared/office'
+import { officeOf, type Live, type OfficeList, type OfficeState } from '../../shared/office'
+import { projectFinder } from '../../shared/projects'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
 import { newChanges } from './changelog'
@@ -48,6 +49,15 @@ export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 
 /** Whether the model (or the model an alias resolves to) offers fast mode. */
 export function supportsFast(models: ModelOption[], value: string): boolean {
   return !!models.find((m) => m.value === value)?.fast
+}
+
+/** The message box shows what a session goes on with: the mode it changed to, and what it's going to continue with after a limit. */
+function followMode(s: Pick<State, 'prefs' | 'prefsFor' | 'runtimes'>, rt: SessionRuntime): State['prefs'] {
+  const before = s.runtimes[rt.sessionId]
+  const c = !before?.continuing && rt.continuing
+  if (!c && (!rt.mode || rt.mode === before?.mode)) return s.prefs
+  const { model, effort, permissionMode, fast } = c || { ...s.prefsFor(rt.sessionId), permissionMode: rt.mode! }
+  return { ...s.prefs, [rt.sessionId]: { ...s.prefsFor(rt.sessionId), model, effort, permissionMode, fast } }
 }
 
 interface State {
@@ -98,9 +108,14 @@ interface State {
   settingsTab: SettingsTab
   logOpen: boolean
   view: View
+  offices: OfficeList | null
+  /** The office of what's open: the session, the project's page or the new session. Kept up to date by `followOffice`. */
+  officeId: string | null
   office: OfficeState | null
   /** What everybody in the office is doing: worker → now. */
   officeLive: Record<string, Live>
+  /** Goes up whenever somebody in this office changes a file: time to ask for the repo again. */
+  officeEdits: number
   toast: { text: string; level: 'error' | 'info' } | null
 
   init(): Promise<void>
@@ -167,14 +182,17 @@ export const useApp = create<State>((set, get) => ({
   settingsTab: 'accounts',
   logOpen: true,
   view: 'chat',
+  offices: null,
+  officeId: null,
   office: null,
   officeLive: {},
+  officeEdits: 0,
   toast: null,
 
   async init() {
     api.onEvent((ev: MainEvent) => handleEvent(ev))
-    const [info, install, settings, accounts, sessions, projects, models, runtimes, logs, themes, update, office, officeLive] = await Promise.all([
-      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.projects(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState(), LITE ? null : api.office.state(), LITE ? {} : api.office.live()
+    const [info, install, settings, accounts, sessions, projects, models, runtimes, logs, themes, update, offices] = await Promise.all([
+      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.projects(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState(), LITE ? null : api.offices()
     ])
     const rt: Record<string, SessionRuntime> = {}
     const agentRuns: State['agentRuns'] = {}
@@ -182,7 +200,8 @@ export const useApp = create<State>((set, get) => ({
       rt[r.sessionId] = r
       agentRuns[r.sessionId] = mergeRuns(undefined, r.agents)
     }
-    set({ info, install, settings, accounts, sessions, projects: projects.projects, sessionProjects: projects.assigned, models, themes, update, office, officeLive, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    set({ info, install, settings, accounts, sessions, projects: projects.projects, sessionProjects: projects.assigned, models, themes, update, offices, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
+    for (const r of runtimes) set((s) => ({ prefs: followMode({ ...s, runtimes: {} }, r) }))
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
     const from = await api.updatedFrom()
@@ -197,7 +216,8 @@ export const useApp = create<State>((set, get) => ({
     set((s) => ({ loading: { ...s.loading, [id]: true } }))
     try {
       const items = await api.load(id)
-      set((s) => ({ transcripts: { ...s.transcripts, [id]: items } }))
+      set((s) => ({ transcripts: { ...s.transcripts, [id]: [...items, ...(unopened.get(id) ?? [])] } }))
+      unopened.delete(id)
     } catch (e) {
       get().showToast((e as Error).message)
     } finally {
@@ -261,6 +281,9 @@ export const useApp = create<State>((set, get) => ({
 
   setPrefs(key, patch) {
     set((s) => ({ prefs: { ...s.prefs, [key]: { ...s.prefsFor(key), ...patch } } }))
+    if (key.startsWith(NEW_SESSION)) return
+    const p = get().prefsFor(key)
+    void api.setPrefs(key, { ...patch, ...('model' in patch || 'fast' in patch ? { fast: p.fast && supportsFast(get().models, p.model) } : {}) }).catch((e) => get().showToast(e.message))
   },
 
   setDraft(key, patch) {
@@ -357,6 +380,25 @@ export const useApp = create<State>((set, get) => ({
   }
 }))
 
+/** Show the office that belongs to what's open. */
+function followOffice(s: State): void {
+  if (!s.offices) return
+  const cwd = s.activeId ? s.sessions.find((x) => x.id === s.activeId)?.cwd ?? s.draftCwd : s.draftCwd
+  const project = s.activeId ? s.sessionProjects[s.activeId] : s.projectPage ?? s.draftProject
+  const id = officeOf(s.offices, s.activeId, projectFinder(s.projects)(project, cwd)?.id)
+  if (id === s.officeId) return
+  useApp.setState({ officeId: id, office: null, officeLive: {} })
+  void Promise.all([api.office.state(id), api.office.live(id)])
+    .then(([office, officeLive]) => { if (useApp.getState().officeId === id) useApp.setState({ office, officeLive }) })
+    .catch((e) => s.showToast((e as Error).message))
+}
+if (!LITE) {
+  useApp.subscribe((s, was) => {
+    const same = (['offices', 'activeId', 'projectPage', 'draftProject', 'draftCwd', 'projects', 'sessionProjects', 'sessions'] as const).every((k) => s[k] === was[k])
+    if (!same) followOffice(s)
+  })
+}
+
 /** Where a project's new sessions start: the folder picked on its page, else its first one. */
 export function projectFolder(s: State, id: string): string {
   return s.projectFolders[id] ?? s.projects.find((p) => p.id === id)?.folders[0] ?? s.draftCwd
@@ -374,6 +416,9 @@ function mergeRuns(prev: Record<string, AgentRun> | undefined, agents: AgentRun[
   }
   return changed ? out : prev!
 }
+
+/** Notices for sessions that weren't opened yet: the rest of the conversation is read from its file, but they aren't in there. */
+const unopened = new Map<string, TranscriptItem[]>()
 
 const newLogs: LogEntry[] = []
 let logTimer: ReturnType<typeof setTimeout> | null = null
@@ -411,6 +456,10 @@ function handleEvent(ev: MainEvent): void {
         })
         break
       }
+      if (!useApp.getState().transcripts[ev.sessionId] && useApp.getState().sessions.some((s) => s.id === ev.sessionId && s.file)) {
+        if (ev.item.role === 'notice') unopened.set(ev.sessionId, [...(unopened.get(ev.sessionId) ?? []), ev.item])
+        break
+      }
       set((s) => ({ transcripts: { ...s.transcripts, [ev.sessionId]: [...(s.transcripts[ev.sessionId] ?? []), ev.item] } }))
       break
     case 'usage':
@@ -432,6 +481,7 @@ function handleEvent(ev: MainEvent): void {
         const runs = mergeRuns(s.agentRuns[ev.runtime.sessionId], ev.runtime.agents)
         return {
           runtimes: { ...s.runtimes, [ev.runtime.sessionId]: ev.runtime },
+          prefs: followMode(s, ev.runtime),
           ...(runs === s.agentRuns[ev.runtime.sessionId] ? {} : { agentRuns: { ...s.agentRuns, [ev.runtime.sessionId]: runs } })
         }
       })
@@ -468,11 +518,17 @@ function handleEvent(ev: MainEvent): void {
     case 'extensions':
       set({ extensions: ev.state })
       break
+    case 'offices':
+      set({ offices: ev.list })
+      break
     case 'office':
-      set({ office: ev.state })
+      if (ev.office === useApp.getState().officeId) set({ office: ev.state })
+      break
+    case 'officeRepo':
+      if (ev.office === useApp.getState().officeId) set((s) => ({ officeEdits: s.officeEdits + 1 }))
       break
     case 'officeLive':
-      set({ officeLive: ev.live })
+      if (ev.office === useApp.getState().officeId) set({ officeLive: ev.live })
       break
     case 'notice':
       useApp.getState().showToast(ev.text, 'info')

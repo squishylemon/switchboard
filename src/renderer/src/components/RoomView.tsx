@@ -149,7 +149,7 @@ class Feed {
       asking.add(a && this.working.has(a.toolUseId) ? a.toolUseId : ME)
     }
     for (const id of this.working) this.sim.setAsking(id, asking.has(id))
-    this.sim.setMood({ busy, waiting: asking.has(ME), error: rt?.status === 'error', talking: !!rt?.partial })
+    this.sim.setMood({ busy, waiting: asking.has(ME), error: rt?.status === 'error' && !rt.continuing, resting: !!rt?.continuing, talking: !!rt?.partial })
     if (this.busy && !busy && rt?.status === 'idle') this.sim.say(closing())
     this.busy = busy
   }
@@ -170,7 +170,7 @@ export default function RoomView({ sessionId, items, runtime, accountId }: { ses
     const s = new RoomSim(canvas.current!, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     sim.current = s
     feed.current = new Feed(s, latest.current.items, latest.current.runtime, latest.current.agentItems)
-    const fit = () => s.resize(wrap.current!.clientWidth, wrap.current!.clientHeight, window.devicePixelRatio)
+    const fit = () => wrap.current && s.resize(wrap.current.clientWidth, wrap.current.clientHeight, window.devicePixelRatio)
     fit()
     const ro = new ResizeObserver(fit)
     ro.observe(wrap.current!)

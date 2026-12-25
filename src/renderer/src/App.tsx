@@ -124,7 +124,7 @@ function Topbar() {
           )}
         </span>
       )}
-      {runtime?.status === 'error' && <span className="topbar-status error">Last turn failed</span>}
+      {runtime?.status === 'error' && !runtime.continuing && <span className="topbar-status error">Last turn failed</span>}
       {working.length > 0 && (
         <span className="topbar-status" role="status" title={working.map((a) => a.description).join('\n')}>
           <Bot size={14} />

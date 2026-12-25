@@ -1,5 +1,6 @@
 import { Gift, Sparkles } from 'lucide-react'
 import type { AccountUsage, AccountView, UsageReset } from '../../../shared/types'
+import { own } from '../util'
 
 const LIMIT: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' }
 
@@ -17,11 +18,11 @@ export function UsageEvents({ usage }: { usage: AccountUsage }) {
       {notices.map((n, i) => (
         <div key={'n' + i} className="usage-event">
           <Sparkles size={13} />
-          <span>{LIMIT[n.bar] ? `${LIMIT[n.bar][0].toUpperCase()}${LIMIT[n.bar].slice(1)} limit: ` : ''}{n.text}</span>
+          <span>{own(LIMIT, n.bar) ? `${LIMIT[n.bar][0].toUpperCase()}${LIMIT[n.bar].slice(1)} limit: ` : ''}{n.text}</span>
         </div>
       ))}
       {resets.map((r, i) => {
-        const clears = r.clears.map((c) => LIMIT[c]).filter(Boolean)
+        const clears = r.clears.map((c) => own(LIMIT, c)).filter(Boolean)
         return (
           <div key={'r' + i} className="usage-event reset" title="Use it from Claude Code itself: run claude in a terminal with this account. Switchboard never uses one for you.">
             <Gift size={13} />

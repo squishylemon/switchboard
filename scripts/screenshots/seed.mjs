@@ -2,7 +2,7 @@
 // studio, so the README screenshots never show anyone's real email, projects or history.
 //   node scripts/screenshots/seed.mjs <emptyDir>
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { cantPlace, dayOf } from '../../src/shared/office.ts'
@@ -172,7 +172,7 @@ function call(name, input, output, isError = false) {
 const quick = (prompt, answer) => [['user', prompt], ['assistant', [text(answer)]]]
 
 // The session shown in the main screenshot.
-session('acme-web', 'Add CSV export to the invoices page', 0, 3, [
+const mainSession = session('acme-web', 'Add CSV export to the invoices page', 0, 3, [
   ['user', 'Add a CSV export button to the invoices page. It should respect whatever filters are applied.'],
   ['assistant', [text("I'll find where the invoices page gets its data, then add the export next to the filters.")]],
   ...call('Grep', { pattern: 'useInvoices', path: `${P}\\src` }, `${P}\\src\\pages\\Invoices.tsx\n${P}\\src\\hooks\\useInvoices.ts`),
@@ -181,8 +181,8 @@ session('acme-web', 'Add CSV export to the invoices page', 0, 3, [
     'Edit',
     {
       file_path: `${P}\\src\\pages\\Invoices.tsx`,
-      old_string: '<FilterBar value={filters} onChange={setFilters} />',
-      new_string: '<FilterBar value={filters} onChange={setFilters}>\n  <ExportButton filters={filters} />\n</FilterBar>'
+      old_string: 'return (\n  <Page title="Invoices">\n    <FilterBar value={filters} onChange={setFilters} />\n    <InvoiceTable rows={rows} />\n  </Page>\n)',
+      new_string: 'return (\n  <Page title="Invoices">\n    <FilterBar value={filters} onChange={setFilters}>\n      <ExportButton filters={filters} />\n    </FilterBar>\n    <InvoiceTable rows={rows} />\n  </Page>\n)'
     },
     'The file has been updated.'
   ),
@@ -238,6 +238,7 @@ session('docs-site', 'Fix broken links after the restructure', 2, 3 * DAY / MIN,
 // --- Usage history for the Usage tab --------------------------------------------------------
 
 // Together it's more than the safe in the room can hold.
+const K = 1000
 const M = 1_000_000
 const stats = {}
 accounts.forEach((a, i) => {
@@ -266,6 +267,7 @@ const desk = (monitors, editor, [kbCase, keys, accent, glow], [pad0, pad1, pad2]
 const PIXELS = {
   invader: ['0000010000100000', '0000001001000000', '0000011111100000', '0000110110110000', '0001111111111000', '0001011111101000', '0001010000101000', '0000001001000000'],
   waves: ['0000000000000000', '0110000110000110', '1001001001001001', '0000110000110000', '2200002200002200', '0022220022220022', '0000000000000000', '1111111111111111'],
+  sun: ['0000000200000000', '0002000200020000', '0000201110200000', '0000011111000000', '0222011111022200', '0000011111000000', '0000201110200000', '0002000200020000'],
   mountains: ['0000000000002200', '0000100000022220', '0001110000002200', '0011111001000000', '0111111111100000', '1111111111110010', '1111111111111111', '2222222222222222'],
   heart: ['0000110001100000', '0001111011110000', '0001111111110000', '0000111111100000', '0000011111000000', '0000001110000000', '0000000100000000', '0000000000000000'],
   book: ['0000000000000000', '0011110001111000', '0122221012222100', '0122221012222100', '0122221012222100', '0122221012222100', '0111111111111100', '0000000100000000'],
@@ -273,33 +275,40 @@ const PIXELS = {
 }
 const looks = { hair: 0, style: 'short', skin: 0, outfit: 'tee', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }
 const people = [
-  ['mia', 'Mia', 'programmer', { hair: 3, style: 'bun', skin: 2, outfit: 'hoodie', top: 4, glasses: true }, { kind: 'beetle', color: 1 }, ['coffee', 'gamer', 'neat'], 41,
+  ['mia', 'Mia', 'programmer', { hair: 3, style: 'bun', skin: 2, outfit: 'hoodie', top: 4, glasses: true }, { kind: 'sedan', color: 2, model: 'voltra', mods: { underglow: '#7aa2f7', tint: 'dark', wheels: 'sport' } }, ['coffee', 'gamer', 'neat'], 41,
     desk('triple', '16181d e6e8ec 7aa2f7 9ece6a f7768e', ['23262e', 'e6e8ec', 'f7768e', '7aa2f7'], ['1b2540', '7aa2f7', 'f7768e'], PIXELS.invader, { keyboard: 'split', mouse: 'vertical', lamp: 'moon', plant: 'cactus', toys: ['duck', 'robot'], motto: 'ship it on Thursday' })],
-  ['noor', 'Noor', 'ui', { hair: 2, style: 'long', skin: 3, outfit: 'blazer', top: 5 }, { kind: 'van', color: 3 }, ['tea', 'plants', 'music'], 28,
+  ['noor', 'Noor', 'ui', { hair: 2, style: 'long', skin: 3, outfit: 'blazer', top: 5 }, { kind: 'van', color: 3, model: 'camper', extra: 'flowers' }, ['tea', 'plants', 'music'], 28,
     desk('ultrawide', 'fdf6e3 3b3a32 b0478f 2b8a8a d0762b', ['f3e6d2', 'ffffff', 'e08a5a', null], ['f7d9c4', 'e08a5a', '8a5a83'], PIXELS.waves, { keyboard: 'compact', mouse: 'classic', lamp: 'arm', plant: 'bonsai', toys: ['headphones', 'photo'], motto: 'one more pixel' })],
-  ['leo', 'Léo', 'artist2d', { hair: 1, style: 'curly', skin: 4, outfit: 'stripes', top: 1, hat: 'beret', hatColor: 1 }, { kind: 'pickup', color: 5 }, ['cats', 'collector', 'messy'], 33,
+  ['leo', 'Léo', 'artist2d', { hair: 1, style: 'curly', skin: 4, outfit: 'stripes', top: 1, hat: 'beret', hatColor: 1 }, { kind: 'pickup', color: 5, model: 'hauler', mods: { livery: 'flames', wheels: 'chrome' } }, ['cats', 'collector', 'messy'], 33,
     desk('stacked', '2b213a f4e9ff ff7edb 72f1b8 fede5d', ['3a2b50', 'fede5d', 'ff7edb', 'ff7edb'], ['2b3a67', 'c9d6ff', 'fede5d'], PIXELS.mountains, { keyboard: 'tiny', mouse: 'gaming', lamp: 'lava', plant: 'flower', toys: ['dino', 'plush', 'cube'], motto: 'light from top left' })],
-  ['tomas', 'Tomás', 'writer', { hair: 4, style: 'short', skin: 1, outfit: 'tee', top: 7, pants: 3, beard: true, glasses: true }, { kind: 'sedan', color: 6, extra: 'rack' }, ['books', 'tea', 'joker'], 22,
+  ['tomas', 'Tomás', 'writer', { hair: 4, style: 'short', skin: 1, outfit: 'tee', top: 7, pants: 3, beard: true, glasses: true }, { kind: 'sedan', color: 6, model: 'metro', extra: 'rack' }, ['books', 'tea', 'joker'], 22,
     desk('portrait', '1f1a14 f0e2c4 e0a83c 9cc77a d9776a', ['4a3526', 'efe0c2', '9cc77a', null], ['31431f', 'efe0c2', 'e0a83c'], PIXELS.book, { keyboard: 'compact', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'photo'], motto: 'cut a third' })],
-  ['ines', 'Ines', 'researcher', { hair: 7, style: 'ponytail', skin: 0, outfit: 'overalls', top: 9, pants: 1 }, { kind: 'sport', color: 2, extra: 'stripes' }, ['night', 'sporty', 'collector'], 17,
+  ['ines', 'Ines', 'researcher', { hair: 7, style: 'ponytail', skin: 0, outfit: 'overalls', top: 9, pants: 1 }, { kind: 'sport', color: 1, model: 'dash', mods: { livery: 'racing', spoiler: 'wing', wheels: 'gold' } }, ['night', 'sporty', 'collector'], 17,
     desk('single', '0d1b2a d8e8ff 7cc4ea f6c945 ef6f6c', ['14233a', '7cc4ea', 'f6c945', '7cc4ea'], ['14233a', 'd8e8ff', 'ef6f6c'], PIXELS.rocket, { keyboard: 'full', mouse: 'gaming', lamp: 'arm', plant: 'none', toys: ['rocket', 'camera', 'figure'], motto: 'source?' })],
-  ['ada', 'Ada', 'tester', { hair: 5, style: 'bob', skin: 0, outfit: 'dress', top: 2 }, { kind: 'hatch', color: 4 }, ['quiet', 'retro', 'books'], 25,
+  ['ada', 'Ada', 'tester', { hair: 5, style: 'bob', skin: 0, outfit: 'dress', top: 2 }, { kind: 'beetle', color: 4, model: 'bean' }, ['quiet', 'retro', 'books'], 25,
     desk('crt', '0c1a14 b8f5cf 4fd18b f2c14e ef6f6c', ['d9d2c0', 'efe9da', 'b85c4a', null], ['3d2130', 'ef6f6c', 'f2c14e'], PIXELS.heart, { keyboard: 'full', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'speaker'], motto: 'works on my machine?' })]
 ]
 const said = (kind, words, job, days) => ({ id: randomUUID().slice(0, 8), at: now - days * DAY, kind, text: words, job, jobId: null, doing: '', reached: 'next' })
+/** Kinds of files and tools they've worked with. */
+const KNOWS = { programmer: ['ts', 'tsx', 'css', 'json', 'Bash', 'git', 'sql'], ui: ['css', 'tsx', 'svg', 'html'], artist2d: ['svg', 'png'], writer: ['md', 'html'], researcher: ['md', 'WebSearch', 'WebFetch'], tester: ['ts', 'tsx', 'Bash'] }
+/** When somebody was employee of the hour. */
+const best = { mia: [3, 27, 50, 123], noor: [26, 99], leo: [51], ada: [28] }
 const workers = people.map(([id, name, role, look, car, traits, jobs, wish], i) => ({
-  id, name, role, look: { ...looks, ...look }, car: { extra: 'none', ...car }, traits, model: '', effort: 'default', hiredAt: now - (12 - i * 2) * DAY, wish, ownDesign: true,
-  bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'], savings: 3.4 * M, owed: 0, paid: jobs * 1.9 * M, tokens: jobs * 1.9 * M, jobs, failed: i % 2, tools: jobs * 17, errors: jobs, files: jobs * 3,
+  id, name, role, look: { ...looks, ...look }, car: { extra: 'none', ...car }, traits, model: '', effort: 'default', hiredAt: now - (23 - i * 3) * DAY, wish, ownDesign: true,
+  bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'], savings: (310 - i * 40) * K, rate: (185 - i * 12) * K, owed: 0, paid: (23 - i * 3) * (170 - i * 11) * K, raise: null, askedAt: now, askedWon: 9,
+  awards: (best[id] ?? []).map((ago, n) => ({ at: Math.floor(now / HOUR - ago) * HOUR, changes: 240 + n * 57 + i * 31, applause: n % 2, tokens: (2.1 + n * 0.4) * M })).reverse(), won: best[id]?.length ?? 0, range: KNOWS[role], tokens: jobs * 1.9 * M, jobs, failed: i % 2, tools: jobs * 17, errors: jobs, files: jobs * 3,
   added: jobs * 96, removed: jobs * 31, thoughts: jobs * 9, workMs: jobs * 6 * MIN, papers: 4 + ((i * 5) % 9), lastWorkAt: now - 6 * MIN, hunger: 34 + i * 9, thirst: 41 - i * 5, energy: 82 - i * 7, fun: 74 - i * 5,
   feedback: i ? [] : [said('applause', 'Small functions with a test each. Keep that.', 'Add CSV export', 2), said('criticism', 'Don’t add a package for something ten lines can do.', 'Format invoice dates', 5)],
   agents: [`${id}-${role}`]
 }))
 const tier = 2
+/** The player's and Claude's. */
+const own = (car, wish) => ({ car: { kind: 'sedan', color: 0, extra: 'none', ...car }, bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'lamp', 'monitors', 'headset', 'chair', 'desk'], wish: { desk: { style: 'oak', color: '#8a5a3a' }, chair: { style: 'mesh', color: '#2f3542' }, controller: null, headset: { style: 'over', color: '#e6e8ec' }, ...wish } })
 const items = [
   // At the back wall
-  ['palm', 15, 14], ['manager', 16, 14], ['books', 20, 14, 1], ['board', 22, 14], ['cabinet', 26, 14, 1], ['printer', 27, 14], ['counter', 30, 14, 1], ['coffee', 33, 14], ['cooler', 34, 14], ['fridge', 35, 14, 2], ['safe', 37, 14], ['server', 41, 14], ['server', 42, 14], ['printer3d', 43, 14],
+  ['palm', 15, 14], ['manager', 16, 14], ['books', 20, 14, 1], ['board', 22, 14], ['cabinet', 26, 14, 1], ['printer', 27, 14], ['counter', 30, 14, 1], ['coffee', 33, 14], ['cooler', 34, 14], ['fridge', 35, 14, 2], ['safe', 37, 14], ['server', 41, 14], ['server', 42, 14], ['printer3d', 43, 14], ['network', 28, 14],
   // Desks
-  ['desk', 16, 18, 0, 'mia'], ['desk', 21, 18, 1, 'noor'], ['desk', 26, 18, 2, 'leo'], ['desk', 31, 18, 3, 'tomas'], ['desk', 36, 18, 4, 'ines'], ['desk', 41, 18, 0, 'ada'],
+  ['desk', 16, 18, 0, 'mia'], ['desk', 21, 18, 1, 'noor'], ['desk', 26, 18, 2, 'leo'], ['desk', 31, 18, 3, 'tomas'], ['desk', 36, 18, 4, 'ines'], ['desk', 41, 18, 0, 'ada'], ['desk', 28, 22, 1, 'you'],
   // A corner to sit in, one to play in
   ['carpet', 16, 22, 3], ['sofa', 17, 22, 3], ['armchair', 15, 24, 1], ['coffeetable', 18, 24, 1], ['lamp', 20, 22, 1], ['aquarium', 23, 22], ['cattree', 25, 22, 1], ['plant', 15, 27], ['planter', 24, 27, 1],
   ['pingpong', 33, 23, 0], ['jukebox', 39, 23], ['arcade', 41, 23, 1], ['arcade', 42, 23, 3], ['beanbag', 40, 26, 2], ['beanbag', 42, 25, 4], ['rug', 39, 24, 2], ['palm', 44, 27, 1], ['cactus', 32, 27],
@@ -311,25 +320,90 @@ for (const p of items) {
   const why = cantPlace(p, items, tier, p.id)
   if (why) throw new Error(`${p.item} at ${p.x}, ${p.y}: ${why}`)
 }
-const done = (who, title, tokens, agoHours, verdict = null, files = [], report = 'Done.') => ({
-  id: `toolu_job${title.length}${who}`, worker: who, who: people.find((x) => x[0] === who)[1], sessionId: '', agentId: null, title, brief: '', status: 'done', startedAt: now - agoHours * HOUR - 8 * MIN, endedAt: now - agoHours * HOUR,
-  tokens, tools: 14, errors: 0, rounds: 1, files, report, verdict, context: 0.2
-})
-const jobs = [
-  done('noor', 'Rework the filter bar', 2.6 * M, 30), done('leo', 'Draw the empty state', 1.4 * M, 27, 'applause'), done('ines', 'Compare three CSV libraries', 1.1 * M, 22, 'applause'), done('mia', 'Add CSV export', 3.8 * M, 21, 'applause'),
-  done('ada', 'Try the export with odd names', 2.1 * M, 20), done('tomas', 'Explain the export in the help', 0.9 * M, 19)
+// --- What the studio did so far: their web app, and who changed what in it ---
+
+const web = join(code, 'acme-web')
+mkdirSync(web, { recursive: true })
+try {
+  execFileSync('git', ['init', '-q'], { cwd: web, stdio: 'ignore' })
+} catch {
+  /* no git here: the project page says that it isn't a repository */
+}
+const put = (path, text) => {
+  const file = join(web, path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+/** The rest of the project, which nobody in the studio touched. */
+for (const [path, text] of Object.entries({
+  'package.json': '{\n  "name": "acme-web",\n  "private": true,\n  "scripts": {\n    "dev": "vite",\n    "test": "vitest run",\n    "typecheck": "tsc --noEmit"\n  }\n}\n',
+  '.gitignore': 'node_modules\ntest-results\n', 'README.md': '# acme-web\n\nThe web app of Acme: invoices for small shops.\n', 'index.html': '<div id="root"></div>\n<script type="module" src="/src/main.tsx"></script>\n',
+  'tsconfig.json': '{ "compilerOptions": { "strict": true, "jsx": "react-jsx" } }\n', 'vite.config.ts': 'export default {}\n', 'src/main.tsx': "createRoot(document.getElementById('root')!).render(<App />)\n",
+  'src/App.tsx': 'export function App() {\n  return <Router routes={routes} />\n}\n', 'src/pages/Settings.tsx': 'export function Settings() {\n  const user = useUser()\n  return <Page title="Settings">…</Page>\n}\n', 'src/pages/Dashboard.tsx': 'export function Dashboard() {}\n',
+  'src/billing/proration.ts': 'export function prorate(cents: number, days: number, of: number) {\n  return Math.round((cents * days) / of)\n}\n', 'src/hooks/useInvoices.ts': 'export function useInvoices(filters: InvoiceFilters) {\n  return useQuery(["invoices", filters], () => api.invoices.list(filters))\n}\n'
+})) put(path, text)
+
+/** Who, what, hours ago, million tokens, the verdict and the files: path, lines added (as they are, or how many) and removed. */
+const history = [
+  ['mia', 'Show totals in the invoice list', 123, 3.1, null, [['src/pages/Invoices.tsx', 48, 12], ['src/lib/money.ts', 31, 0]]],
+  ['noor', 'New layout for the customer page', 99, 3.4, 'applause', [['src/pages/Customer.tsx', 142, 88], ['src/styles/layout.css', 64, 21]]],
+  ['tomas', 'Help page about sending invoices', 76, 1.2, null, [['help/send-an-invoice.md', 58, 0]]],
+  ['leo', 'Icons for paid, open and late', 51, 1.6, 'applause', [['src/icons/paid.svg', 9, 0], ['src/icons/open.svg', 8, 0], ['src/icons/late.svg', 11, 0]]],
+  ['mia', 'Remember the last filters', 50, 2.9, null, [['src/hooks/useFilters.ts', 44, 9], ['src/pages/Invoices.tsx', 12, 7]]],
+  ['noor', 'Rework the filter bar', 30, 2.6, null, [['src/components/FilterBar.tsx', 96, 71], ['src/styles/layout.css', 27, 18]]],
+  ['ada', 'Test the filter bar with a keyboard', 28, 2.2, 'applause', [['src/components/FilterBar.test.tsx', 87, 0]]],
+  ['leo', 'Draw the empty state', 27, 1.4, 'applause', [['src/icons/no-invoices.svg', 34, 0], ['src/components/EmptyState.tsx', 22, 6]]],
+  ['ines', 'Compare three CSV libraries', 22, 1.1, 'applause', [['notes/csv-libraries.md', 41, 0]]],
+  ['mia', 'Add CSV export', 21, 3.8, 'applause', [
+    ['src/lib/csv.ts', ["const quote = (v: unknown) => `\"${String(v ?? '').replaceAll('\"', '\"\"')}\"`", '', '/** Spreadsheets want the mark at the start, or accents come out wrong. */', 'export function toCsv(rows: Invoice[], columns: Column[]) {', "  const lines = rows.map((r) => columns.map((c) => quote(c.value(r))).join(','))", "  return '\\ufeff' + [columns.map((c) => quote(c.title)).join(','), ...lines].join('\\r\\n')", '}'], 0],
+    ['src/components/ExportButton.tsx', ['export function ExportButton({ filters }: { filters: InvoiceFilters }) {', '  const [busy, run] = useBusy(() => exportInvoicesCsv(filters))', '  return <Button disabled={busy} onClick={run}>Export CSV</Button>', '}'], 0], ['src/pages/Invoices.tsx', 6, 2]]],
+  ['ada', 'Try the export with odd names', 20, 2.1, null, [['src/lib/csv.test.ts', 73, 0]]],
+  ['tomas', 'Explain the export in the help', 19, 0.9, null, [['help/export.md', 36, 0], ['help/index.md', 1, 0]]],
+  ['mia', 'Format dates for every country', 3.2, 1.7, null, [['src/lib/dates.ts', ["export function formatDay(d: Date, locale = navigator.language) {", "  return d.toLocaleDateString(locale, { day: 'numeric', month: 'long' })", '}'], 14], ['src/pages/Invoices.tsx', 5, 5]]],
+  ['noor', 'More room between the rows on phones', 2.4, 0.8, null, [['src/styles/layout.css', ['@media (max-width: 480px) {', '  .invoice-row { padding-block: 14px; }', '}'], 4]]]
 ]
+const [jobs, edits] = [[], []]
+history.forEach(([who, title, agoHours, tokens, verdict, files], n) => {
+  const name = people.find((x) => x[0] === who)[1]
+  const endedAt = now - agoHours * HOUR
+  const id = `toolu_demojob${n}`
+  const changed = files.map(([path, plus, removed], i) => {
+    const lines = Array.isArray(plus) ? plus : null
+    const added = lines?.length ?? plus
+    if (lines) put(path, lines.join('\n') + '\n')
+    else if (!existsSync(join(web, path))) put(path, '\n'.repeat(added))
+    edits.push({ at: endedAt - (files.length - i) * MIN, who, name, commit: id, title, path: join(web, path), added, removed, ...(lines ? { lines: lines.map((l) => `+${l}`) } : {}) })
+    return { path: join(web, path), added, removed, edits: 1 }
+  })
+  jobs.push({
+    id, worker: who, who: name, sessionId: mainSession, agentId: null, title, brief: '', status: 'done', startedAt: endedAt - 14 * MIN, endedAt,
+    tokens: tokens * M, tools: 14, errors: 0, rounds: 1, files: changed, models: [], images: [], report: 'Done.', verdict, context: 0.2
+  })
+})
+/** What they wrote to Claude about it, in Hallway. */
+const wrote = (from, minutesAgo, kind, values) => ({ id: `demo-${from}-${kind}-${minutesAgo}`, at: now - minutesAgo * MIN, from, kind, values })
+const chat = [
+  wrote('mia', 3.2 * 60 + 14, 'started', { job: 'Format dates for every country' }), wrote('mia', 3.2 * 60 + 3, 'testsPass', { job: 'Format dates for every country' }), wrote('mia', 3.2 * 60, 'finished', { job: 'Format dates for every country' }),
+  wrote('noor', 2.4 * 60 + 12, 'started', { job: 'More room between the rows on phones' }), wrote('noor', 2.4 * 60, 'finished', { job: 'More room between the rows on phones' })
+]
+
 const days = {}
-for (let d = 11; d >= 0; d--) days[dayOf(now - d * DAY)] = { income: 62 * M, clients: (3 + (d % 4)) * M, wages: (18 + ((d * 7) % 23)) * M, overhead: (4 + (d % 3)) * M, upkeep: 12 * M, shop: d % 4 === 1 ? 45 * M : 0 }
+for (let d = 22; d >= 0; d--) days[dayOf(now - d * DAY)] = { income: (6 + ((d * 5) % 11)) * M, clients: 0, wages: (780 + ((d * 7) % 23) * 20) * K, overhead: 0, upkeep: 200 * K, shop: d % 6 === 1 ? (3 + (d % 4)) * M : 0 }
 writeFileSync(
   join(demo, 'office.json'),
   JSON.stringify({
-    version: 1, founded: now - 12 * DAY, name: 'Acme Studio', funds: 412.6 * M, delivery: 0, overhead: 1.3 * M, rent: 0.4 * M, loan: 0, payday: { every: HOUR, next: now + 38 * MIN }, control: 'auto', tier, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0, 5],
-    items, workers, manager: { feedback: [], papers: 2, thoughts: 60, tokens: 41 * M, jobs: 64 }, jobs, news: [], days, ownDesks: true, sessions: [], countedTo: now, weeks: {}, left: []
+    version: 2, founded: now - 23 * DAY, name: 'Acme Studio', funds: 186.4 * M, delivery: 0, level: 1, earned: 1.8 * M, incomeAt: now + 4 * MIN, rent: 60 * K, loan: 0, payday: { every: 5 * MIN, next: now + 4 * MIN },
+    // Open on whichever day the pictures are taken
+    hours: { days: [...new Set([1, 2, 3, 4, 5, new Date(now).getDay()])].sort(), from: 9 * 60, to: 17 * 60 }, control: 'auto', tier, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0, 5],
+    items, workers, hired: workers.length,
+    mine: own({ kind: 'pickup', color: 3, model: 'wedge', mods: { underglow: '#f6c945', wheels: 'chrome' } }, desk('dual', '1c1f26 e6e8ec f0a35c 8fd694 7cc4ea', ['2f3542', 'e6e8ec', 'f0a35c', null], ['2b3a67', 'f0a35c', 'fede5d'], PIXELS.sun, { keyboard: 'compact', mouse: 'classic', lamp: 'arm', plant: 'bonsai', toys: ['camera'], motto: 'ask the team first' })),
+    manager: { ...own({ color: 5, model: 'comet', mods: { tint: 'light' } }, desk('ultrawide', '201a17 f3e6dc d97757 e8b48f a7c4a0', ['3a2a22', 'f3e6dc', 'd97757', 'd97757'], ['3a2a22', 'd97757', 'f3e6dc'], PIXELS.sun, { keyboard: 'split', mouse: 'classic', lamp: 'banker', plant: 'succulent', toys: ['globe'], motto: 'one job each' })), feedback: [], papers: 2, thoughts: 60, tokens: 41 * M, jobs: 64, savings: 540 * K, owed: 0, paid: 6.9 * M },
+    jobs, edits, chat, news: [], days, ownDesks: true, sessions: [mainSession], network: { router: true, switch: true, wired: items.filter((i) => i.item === 'desk').map((i) => i.id) }, countedTo: now, seen: [], left: []
   })
 )
 // What Mia wrote down on an earlier job
 mkdirSync(join(demo, 'office'), { recursive: true })
+const csv = jobs.find((j) => j.title === 'Add CSV export')
 writeFileSync(
   join(demo, 'office', 'thoughts-mia.json'),
   JSON.stringify([
@@ -337,7 +411,7 @@ writeFileSync(
     ['Names with commas would break the columns. So every field gets quotes, and quotes inside are doubled.', 'Writing csv.ts'],
     ['Dates as `2026-12-22`: spreadsheets in every country read those the same way.', 'Editing csv.ts'],
     ['Accents were wrong when I opened it in a spreadsheet. It wants a marker at the start of the file.', 'Run the export tests']
-  ].map(([text, then], i) => ({ at: now - 21 * HOUR - (7 - i) * MIN, text, jobId: jobs[3].id, job: jobs[3].title, then })))
+  ].map(([text, then], i) => ({ at: now - 21 * HOUR - (7 - i) * MIN, text, jobId: csv.id, job: csv.title, then })))
 )
 
 // --- A theme of their own ---------------------------------------------------------------------
@@ -383,7 +457,8 @@ writeFileSync(
         usagePollMinutes: 60,
         lastCwd: join(code, 'acme-web'),
         autoUpdate: false,
-        autoUpdateClaude: false
+        autoUpdateClaude: false,
+        officeMode: 'shared' // the demo's studio works on everything
       },
       accounts,
       sessionAccounts,
@@ -394,7 +469,7 @@ writeFileSync(
         }
       ],
       sessionProjects: {},
-      lastVersion: '0.2.1', // so that the list of what's new opens
+      lastVersion: '0.3.0', // so that the list of what's new opens
       usage: {},
       stats,
       rr: 0

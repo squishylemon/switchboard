@@ -11,10 +11,10 @@ export const HATS = ['#d8b25a #a87f34', '#b8463e #842e2c', '#3f6ea8 #2c4f7e', '#
 
 const three = (s: string) => s.split(' ') as [string, string, string]
 
-export type Legs = 'stand' | 'sit' | 0 | 1 | 2 | 3
+export type Legs = 'stand' | 'sit' | 'kneel' | 0 | 1 | 2 | 3
 export type Arms =
   | 'down' | 'type0' | 'type1' | 'write0' | 'write1' | 'mouse0' | 'mouse1' | 'chin' | 'up' | 'one' | 'phone' | 'book'
-  | 'cup' | 'sip' | 'food' | 'bite' | 'box' | 'hit0' | 'hit1' | 'pour'
+  | 'cup' | 'sip' | 'food' | 'bite' | 'box' | 'hit0' | 'hit1' | 'pour' | 'crimp0' | 'crimp1'
 export type Face = 'plain' | 'blink' | 'talk' | 'happy' | 'sad'
 export interface Pose { legs: Legs; arms: Arms; face: Face }
 
@@ -51,8 +51,9 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
   const step = walk < 0 ? 0 : [1, 0, -1, 0][walk]
   const bob = walk === 1 || walk === 3 ? 1 : 0
   const seated = legs === 'sit'
+  const kneel = legs === 'kneel'
   const base = paint(W, H, (px) => {
-    const top = 7 - bob + (seated ? 5 : 0)
+    const top = 7 - bob + (seated ? 5 : kneel ? 6 : 0)
     const body = top + 12
     const skirt = k.outfit === 'dress'
 
@@ -64,6 +65,9 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
         px(5, body + 10, 4, 3, C.boot)
         px(13, body + 10, 4, 3, C.boot)
       }
+    } else if (kneel) {
+      if (side) { px(7, body + 6, 8, 3, skirt ? sc : pc); px(7, body + 8, 8, 1, skirt ? sd : pd); px(4, body + 7, 4, 2, C.boot) }
+      else { px(5, body + 6, 5, 3, skirt ? sc : pc); px(12, body + 6, 5, 3, skirt ? sc : pc); px(5, body + 8, 12, 1, skirt ? sd : pd); if (back) { px(6, body + 8, 3, 1, C.boot); px(13, body + 8, 3, 1, C.boot) } }
     } else if (side) {
       const leg = (off: number, lift: number, c: string, boot: string) => {
         px(8 + off, body + 7, 5, 5 - lift + bob, c)
@@ -143,6 +147,7 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       else if (arms === 'hit0') { px(11, body - 3, 3, 5, tc); px(11, body - 5, 3, 2, sc); px(10, body - 11, 5, 6, '#b8463e'); px(10, body - 11, 5, 1, '#e5736a'); px(12, body - 5, 1, 2, C.woodL) }
       else if (arms === 'hit1') { px(11, body + 1, 5, 3, tc); px(16, body + 1, 2, 3, sc); px(17, body - 3, 5, 6, '#b8463e'); px(17, body - 3, 5, 1, '#e5736a') }
       else if (arms === 'pour') { s(11, body + 1, 4, 3, 15, body + 1); px(16, body - 1, 5, 5, '#4f8f8a'); px(20, body, 2, 1, '#4f8f8a') }
+      else if (arms === 'crimp0' || arms === 'crimp1') { const a = arms === 'crimp0' ? 0 : 1; s(11, body + 2, 4, 3, 15, body + 2 + a); px(17, body + 2, 2, 2, '#e8ecf0'); px(19, body + 3, 2, 1, '#3f6ea8'); px(20, body + 4, 1, 4, '#3f6ea8') }
       else if (arms === 'up') { px(10, body - 6, 3, 7, tc); px(10, body - 8, 3, 2, sc) }
       else if (arms === 'one' || arms === 'phone' || arms === 'chin') { px(11, body - 1, 3, 4, tc); px(13, body - 3, 3, 2, sc); if (arms === 'phone') px(13, body - 8, 3, 7, '#30303a') }
       else { px(9 + step * 2, body + 1, 4, sleeve ? 5 : 3, tc); px(9 + step * 2, body + 1, 1, sleeve ? 5 : 3, td); if (!sleeve) px(9 + step * 2, body + 4, 4, 2, sc); px(9 + step * 3, body + 6, 3, 2, sc) }
@@ -160,6 +165,10 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
         px(3, body + a, 3, 5, tc); px(3, body + a, 1, 5, td); px(16, body + 1 - a, 3, 5, tc)
         if (!sleeve) { px(3, body + a, 3, 2, sc); px(16, body + 1 - a, 3, 2, sc) }
       } else { arm(3, body + a, 4); arm(16, body + 1 - a, 4) }
+    } else if (arms === 'crimp0' || arms === 'crimp1') {
+      const a = arms === 'crimp0' ? 0 : 1
+      if (back) { px(3, body + 1 + a, 3, 5, tc); px(3, body + 1 + a, 1, 5, td); px(16, body + 2 - a, 3, 5, tc) }
+      else { px(4, body + 2, 4, 3, tc); px(14, body + 2, 4, 3, tc); px(7, body + 3 + a, 2, 2, sc); px(13, body + 4 - a, 2, 2, sc); px(9, body + 4, 2, 2, '#e8ecf0'); px(11, body + 4, 2, 1, '#3f6ea8') }
     } else if (arms === 'write0' || arms === 'write1') {
       const a = arms === 'write0' ? 0 : 1
       if (back) { px(3, body + 1, 3, 5, tc); px(3, body + 1, 1, 5, td); px(16, body, 4, 3, tc); px(18 + a, body - 2, 2, 3, sc); px(20 + a, body - 5, 1, 4, '#3f6ea8') }
@@ -168,8 +177,8 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       const a = arms === 'mouse0' ? 0 : 1
       if (back) { px(3, body + 1, 3, 5, tc); px(3, body + 1, 1, 5, td); px(16, body + 1, 5, 3, tc); px(19 + a, body - 1, 3, 2, sc) }
       else { arm(3, body + 1, 4); arm(16 + a, body + 1, 4) }
-    } else if (arms === 'cup' || arms === 'food') { arm(3, body + 1, 5); arm(15, body + 1, 3); if (!back) thing(14, body + 2) }
-    else if (arms === 'sip' || arms === 'bite') { arm(3, body + 1, 5); arm(14, body - 1, 4, true); if (!back) thing(10, top + 9) }
+    } else if (arms === 'cup' || arms === 'food') { arm(3, body + 1, 5); arm(15, body + 1, 3); thing(back ? 17 : 14, back ? body - 1 : body + 2) }
+    else if (arms === 'sip' || arms === 'bite') { arm(3, body + 1, 5); arm(14, body - 1, 4, true); thing(back ? 16 : 10, top + 9) }
     else if (arms === 'box') {
       arm(3, body + 1, 4); arm(16, body + 1, 4)
       if (!back) { px(5, body, 12, 7, '#c49a62'); px(5, body, 12, 1, '#eab878'); px(10, body, 2, 7, '#e0c48c'); px(5, body + 6, 12, 1, '#8f6a34') }

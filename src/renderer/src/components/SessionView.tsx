@@ -7,12 +7,26 @@ import { SetupCard } from './SetupCard'
 import { PermissionDock } from './PermissionCard'
 import { Composer } from './Composer'
 import { ProjectView } from './ProjectView'
+import { Guard, plainOf, Unshown } from './Guard'
 
 // Switchboard Lite is built without the games. (The constant itself, because the bundler doesn't see
 // through LITE here and would put them in after all.)
 const RoomView = __LITE__ ? null : lazy(() => import('./RoomView'))
 const OfficeView = __LITE__ ? null : lazy(() => import('./OfficeView'))
 const NONE: TranscriptItem[] = []
+
+/** Instead of the office or the room when it can't be drawn. */
+function Closed({ what, again }: { what: string; again: () => void }) {
+  return (
+    <div className="center unshown" role="status">
+      <p>{what} can’t be shown right now. Your conversation isn’t affected.</p>
+      <div className="unshown-actions">
+        <button className="btn small" onClick={again}>Try again</button>
+        <button className="btn small ghost" onClick={() => useApp.getState().setView('chat')}>Show the conversation</button>
+      </div>
+    </div>
+  )
+}
 
 export default function SessionView() {
   const activeId = useApp((s) => s.activeId)
@@ -47,9 +61,11 @@ export default function SessionView() {
   if (view === 'office' && OfficeView) {
     return (
       <main className="main">
-        <Suspense fallback={<div className="office" />}>
-          <OfficeView sessionId={activeId} />
-        </Suspense>
+        <Guard key="office" fallback={(again) => <Closed what="The office" again={again} />}>
+          <Suspense fallback={<div className="office" />}>
+            <OfficeView sessionId={activeId} />
+          </Suspense>
+        </Guard>
         {runtime?.pending.length ? <PermissionDock pending={runtime.pending} /> : null}
         <Composer
           sessionKey={activeId ?? NEW_SESSION}
@@ -80,11 +96,15 @@ export default function SessionView() {
       {loading && !items ? (
         <div className="center muted">Loading…</div>
       ) : view === 'room' && RoomView ? (
-        <Suspense fallback={<div className="room" />}>
-          <RoomView key={activeId} sessionId={activeId!} items={items ?? NONE} runtime={runtime} accountId={runtime?.accountId ?? session?.accountId ?? null} />
-        </Suspense>
+        <Guard key={`room ${activeId}`} fallback={(again) => <Closed what="The room" again={again} />}>
+          <Suspense fallback={<div className="room" />}>
+            <RoomView key={activeId} sessionId={activeId!} items={items ?? NONE} runtime={runtime} accountId={runtime?.accountId ?? session?.accountId ?? null} />
+          </Suspense>
+        </Guard>
       ) : (
-        <Transcript key={activeId} items={items ?? NONE} runtime={runtime} />
+        <Guard key={activeId} on={items} fallback={() => <div className="transcript"><div className="transcript-inner"><Unshown what="This conversation" text={() => (items ?? NONE).slice(-100).map((i) => plainOf(i)).join('\n\n')} /></div></div>}>
+          <Transcript items={items ?? NONE} runtime={runtime} />
+        </Guard>
       )}
       {runtime?.pending.length ? <PermissionDock pending={runtime.pending} /> : null}
       <Composer

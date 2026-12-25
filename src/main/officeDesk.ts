@@ -19,6 +19,10 @@ Answer with one JSON object and nothing else:
   "lamp": "none" | "arm" | "lava" | "moon" | "banker",
   "plant": "none" | "cactus" | "succulent" | "bonsai" | "flower",
   "toys": up to 4 of ${TOYS.map((t) => `"${t}"`).join(', ')},
+  "desk": { "style": "plain" | "oak" | "glass" | "steel" | "standing" | "gaming", "color": colour of the desk top },
+  "chair": { "style": "basic" | "stool" | "mesh" | "ball" | "leather" | "gaming", "color": colour },
+  "controller": { "style": "pad" | "retro" | "stick", "color": colour } or null,
+  "headset": { "style": "buds" | "over" | "gaming", "color": colour } or null,
   "strip": colour of a light strip behind the desk, or null,
   "motto": up to 22 characters for the sticky note on your monitor
 }`
@@ -33,7 +37,14 @@ export function asWorkspace(raw: any, fallback: Workspace): Workspace {
   const f = fallback
   const art = Array.isArray(raw?.pad?.art) ? raw.pad.art.map(String) : []
   const drawn = art.length === 8 && art.every((r: string) => /^[012]{16}$/.test(r)) && new Set(art.join('')).size > 1
+  // null means they'd rather not have one; anything unreadable keeps what there was.
+  const styled = <T extends string>(v: any, of: readonly T[], or: { style: T; color: string } | null) =>
+    v === null ? null : of.includes(v?.style) ? { style: v.style as T, color: color(v.color, or?.color ?? '#5c6484') } : or
   return {
+    desk: styled(raw?.desk, ['plain', 'oak', 'glass', 'steel', 'standing', 'gaming'], f.desk) ?? f.desk,
+    chair: styled(raw?.chair, ['basic', 'stool', 'mesh', 'ball', 'leather', 'gaming'], f.chair) ?? f.chair,
+    controller: styled(raw?.controller, ['pad', 'retro', 'stick'], f.controller),
+    headset: styled(raw?.headset, ['buds', 'over', 'gaming'], f.headset),
     monitors: one(raw?.monitors, ['single', 'dual', 'stacked', 'ultrawide', 'portrait', 'triple', 'laptop', 'crt'], f.monitors),
     bezel: color(raw?.bezel, f.bezel),
     editor: f.editor.map((c, i) => color(raw?.editor?.[i], c)) as Workspace['editor'],
@@ -47,9 +58,9 @@ export function asWorkspace(raw: any, fallback: Workspace): Workspace {
     mouse: { shape: one(raw?.mouse?.shape, ['classic', 'gaming', 'ball', 'vertical'], f.mouse.shape), color: color(raw?.mouse?.color, f.mouse.color), accent: color(raw?.mouse?.accent, f.mouse.accent) },
     pad: {
       wide: typeof raw?.pad?.wide === 'boolean' ? raw.pad.wide : f.pad.wide,
-      pattern: drawn ? 'art' : f.pad.pattern,
+      pattern: drawn ? 'art' : one(raw?.pad?.pattern, ['plain', 'stripes', 'checker', 'waves', 'dots', 'sunset'], f.pad.pattern),
       colors: f.pad.colors.map((c, i) => color(raw?.pad?.colors?.[i], c)) as Workspace['pad']['colors'],
-      art: drawn ? art : null
+      art: drawn ? art : raw?.pad?.pattern && raw.pad.pattern !== 'art' ? null : f.pad.art
     },
     mug: color(raw?.mug, f.mug),
     lamp: one(raw?.lamp, ['none', 'arm', 'lava', 'moon', 'banker'], f.lamp),

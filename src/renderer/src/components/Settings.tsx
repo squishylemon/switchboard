@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
-import { APP_NAME } from '../../../shared/edition'
+import { APP_NAME, LITE } from '../../../shared/edition'
 import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
@@ -664,6 +664,15 @@ function GeneralTab() {
         <input type="checkbox" checked={settings.autoFailover} onChange={(e) => save({ autoFailover: e.target.checked })} />
         Move a session to another account automatically when its account hits a usage limit
       </label>
+      <div className="check-more">
+        <label className="check">
+          <input type="checkbox" checked={settings.autoContinue} aria-describedby="auto-continue-hint" onChange={(e) => save({ autoContinue: e.target.checked })} />
+          Continue by itself after a limit
+        </label>
+        <div className="hint" id="auto-continue-hint">
+          When the 5-hour or weekly limit has reset, Switchboard sends Claude a message to continue, as if you had. That uses your plan. Your computer has to be awake and Switchboard open; if not, Claude continues once they are again, unless the limit reset more than a day ago.
+        </div>
+      </div>
 
       <h3>Defaults for new sessions</h3>
       <div className="grid2">
@@ -699,6 +708,20 @@ function GeneralTab() {
       <VoiceSection />
 
       <UpdatesSection />
+
+      {!LITE && (
+        <>
+          <h3>Offices</h3>
+          <div className="field narrow">
+            <label htmlFor="offices">Studios in the office view</label>
+            <select id="offices" className="input" value={settings.officeMode} onChange={(e) => save({ officeMode: e.target.value as 'separate' | 'shared' })}>
+              <option value="separate">One for each project</option>
+              <option value="shared">One for everything</option>
+            </select>
+          </div>
+          <p className="hint">With one for each project, a session without a project gets a studio of its own. Switching keeps every studio.</p>
+        </>
+      )}
 
       <h3>Power</h3>
       <label className="check">

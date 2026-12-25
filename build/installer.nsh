@@ -57,38 +57,56 @@ Var pid
   Var card # its window
   Var startsApp # "1" when Switchboard is started afterwards
 
-  # The Banner plugin has a window that keeps working while files are unpacked: a line of text. The
-  # text makes room for a picture.
+  # Each edition's pictures have its own name on them.
+  !if "${PRODUCT_NAME}" == "Switchboard Lite"
+    !define CARDS "${BUILD_RESOURCES_DIR}\update\lite"
+  !else
+    !define CARDS "${BUILD_RESOURCES_DIR}\update"
+  !endif
+
+  # The Banner plugin has a window that keeps working while files are unpacked: the installer's "Please
+  # wait" dialog, with an icon and two lines of text. A picture takes the place of all three.
   !macro showCard
     InitPluginsDir
     # Sharp on every screen
     System::Call 'user32::SetProcessDpiAwarenessContext(p -2)'
-    System::Call 'user32::GetDpiForSystem() i .r0'
-    ${if} $0 >= 192
-      File "/oname=$PLUGINSDIR\card.bmp" "${BUILD_RESOURCES_DIR}\update\200.bmp"
-    ${elseIf} $0 >= 144
-      File "/oname=$PLUGINSDIR\card.bmp" "${BUILD_RESOURCES_DIR}\update\150.bmp"
-    ${elseIf} $0 >= 120
-      File "/oname=$PLUGINSDIR\card.bmp" "${BUILD_RESOURCES_DIR}\update\125.bmp"
-    ${else}
-      File "/oname=$PLUGINSDIR\card.bmp" "${BUILD_RESOURCES_DIR}\update\100.bmp"
-    ${endIf}
-    System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\card.bmp", i 0, i 0, i 0, i 0x10) p .r1'
-    System::Call 'kernel32::GetModuleHandle(p 0) p .r2'
-    System::Call 'user32::LoadImage(p r2, p 103, i 1, i 0, i 0, i 0x8040) p .r2'
     # The same button in the taskbar as Switchboard
     System::Call 'shell32::SetCurrentProcessExplicitAppUserModelID(w "${APP_ID}")'
-
     Banner::show "Updating ${PRODUCT_NAME}"
     Banner::getWindow
     Pop $card
     ShowWindow $card ${SW_HIDE} # until it's finished
+
+    # Of the window, because the system's stays what it was when the user signed in
+    System::Call 'user32::GetDpiForWindow(p $card) i .r0'
+    ${if} $0 >= 192
+      File "/oname=$PLUGINSDIR\card.bmp" "${CARDS}\200.bmp"
+    ${elseIf} $0 >= 144
+      File "/oname=$PLUGINSDIR\card.bmp" "${CARDS}\150.bmp"
+    ${elseIf} $0 >= 120
+      File "/oname=$PLUGINSDIR\card.bmp" "${CARDS}\125.bmp"
+    ${else}
+      File "/oname=$PLUGINSDIR\card.bmp" "${CARDS}\100.bmp"
+    ${endIf}
+    System::Call 'user32::LoadImage(p 0, t "$PLUGINSDIR\card.bmp", i 0, i 0, i 0, i 0x10) p .r1'
+    System::Call 'kernel32::GetModuleHandle(p 0) p .r2'
+    System::Call 'user32::LoadImage(p r2, p 103, i 1, i 0, i 0, i 0x8040) p .r2'
     SendMessage $card ${WM_SETTEXT} 0 "STR:Updating ${PRODUCT_NAME}"
     SendMessage $card 0x80 0 $2 # WM_SETICON
     SendMessage $card 0x80 1 $2
 
-    # The picture, as large as it is
+    # The icon and the second line would stay on top of the picture, right on its logo.
     FindWindow $0 "Static" "" $card
+    StrCpy $3 $0
+    ${do}
+      FindWindow $3 "Static" "" $card $3
+      ${if} $3 == 0
+        ${exitDo}
+      ${endIf}
+      ShowWindow $3 ${SW_HIDE}
+    ${loop}
+
+    # The picture, as large as it is
     System::Call 'user32::SetWindowLong(p r0, i -16, i 0x5000000E)' # a visible child, SS_BITMAP
     System::Call 'user32::SetWindowLong(p r0, i -20, i 0)'
     SendMessage $0 0x172 0 $1 # STM_SETIMAGE

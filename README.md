@@ -13,7 +13,7 @@
 
 [Download](#download) · [What it does](#what-it-does) · [The office](#run-a-studio) · [How it works](#how-it-works) · [Changelog](CHANGELOG.md)
 
-<img src="docs/screenshots/session.webp" alt="Switchboard with a finished session: the edit Claude made, a passing test run and its summary. The sidebar lists projects, sessions and how much of the plans is used.">
+<img src="docs/screenshots/session.webp" alt="Switchboard with a finished session: the edit Claude made, with one line in red and three in green, a passing test run and Claude's answer. The code is in colour. The sidebar lists projects, sessions and how much of the plans is used.">
 
 </div>
 
@@ -28,13 +28,13 @@ Like P4V over `p4`, Switchboard doesn't talk to Claude itself: every turn runs t
 | Permission popups, themes, the command log and updates | Yes | Yes |
 | [The room](#watch-the-work-in-a-room), where Claude's work is acted out in pixel art | Yes | No |
 | [The office](#run-a-studio), a pixel-art studio your agents work in | Yes | No |
-| **Download** | [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) | [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.3.0) |
+| **Download** | [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) | [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.4.0) |
 
 Not sure? Take Switchboard: the games stay out of the way until you open them. Both editions use the same accounts, sessions and settings, and you can install them next to each other, so it's easy to change your mind. Only one of them can be open at a time.
 
 <table align="center">
   <tr>
-    <td><img src="docs/screenshots/lite.webp" width="700" alt="Switchboard Lite with the Light theme. It looks the same, but the top bar has no buttons for the room and the office."></td>
+    <td><img src="docs/screenshots/lite.webp" width="700" alt="Switchboard Lite with the Light theme, and code in colours that suit it. It looks the same, but the top bar has no buttons for the room and the office."></td>
   </tr>
   <tr>
     <td align="center"><b>Switchboard Lite</b>, here with the Light theme</td>
@@ -47,9 +47,9 @@ Not sure? Take Switchboard: the games stay out of the way until you open them. B
 
 Sign in to as many Claude accounts as you like. A new session goes to the one with the most room left, and every account sees the same sessions as your regular Claude Code, so any of them can pick up any session.
 
-<img src="docs/screenshots/accounts.webp" alt="Settings, Accounts tab, with three signed-in accounts. Each has bars for its 5-hour and weekly limits, and one is limited until 20:03.">
+<img src="docs/screenshots/accounts.webp" alt="Settings, Accounts tab, with three signed-in accounts. Each has bars for its 5-hour and weekly limits, and one has to wait until its limit resets.">
 
-When an account hits its limit in the middle of a job, the next one takes over and finishes it.
+When an account hits its limit in the middle of a job, the next one takes over and finishes it. If there's no other account, Claude continues by itself once the limit has reset.
 
 <table>
   <tr>
@@ -66,7 +66,7 @@ Special usage events, such as double limits, show while they're on. So do free l
 
 ### Read the result, not every step
 
-A finished turn folds down to what was done and Claude's answer. Click the arrow to see every step. Very long sessions stay quick to open, scroll and type in.
+A finished turn folds down to what was done and Claude's answer. Click the arrow to see every step. Code has the colours of VS Code, and an edit marks only the lines that really changed. Very long sessions stay quick to open, scroll and type in.
 
 <table>
   <tr>
@@ -85,7 +85,7 @@ Claude Code's questions come to you in the app, and as a desktop notification wh
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/permission.webp" alt="Claude asks to run the billing tests. The buttons are Allow once, Always allow in this project and Deny, next to a box to say what to do instead."></td>
+    <td width="50%"><img src="docs/screenshots/permission.webp" alt="Claude asks to run the billing tests, and shows the command in colour. The buttons are Allow once, Always allow in this project and Deny, next to a box to say what to do instead."></td>
     <td width="50%"><img src="docs/screenshots/question.webp" alt="Claude asks how customers should sign in, with three answers to choose from, a box for another answer, and the buttons Send answers and Skip"></td>
   </tr>
   <tr>
@@ -139,7 +139,7 @@ Pick the model, effort, permission mode and account for each session, and see wh
 
 The Command log lists each `claude` command Switchboard starts, and every message that goes in and out.
 
-<img src="docs/screenshots/command-log.webp" alt="A session next to the Command log, which shows the full claude command that was started and the messages sent and received, each with its time">
+<img src="docs/screenshots/command-log.webp" alt="A session where Claude asks to run a command, next to the Command log, which shows the full claude command that was started and the messages sent and received, each with its time">
 
 ### Make it yours
 
@@ -148,7 +148,7 @@ Switchboard comes with five themes and can follow your system's light or dark mo
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/themes.webp" alt="Settings, Themes tab, with cards for the themes Dark, Light, Paper, Slate and High contrast, and for a custom one called Harbour"></td>
-    <td width="50%"><img src="docs/screenshots/theme-editor.webp" alt="The theme editor with the blue theme Harbour: a preview of a conversation, and under it each colour with what it's used for"></td>
+    <td width="50%"><img src="docs/screenshots/theme-editor.webp" alt="The theme editor with the blue theme Harbour: a preview of a conversation with an edit in it, and under it each colour with what it's used for"></td>
   </tr>
   <tr>
     <td align="center"><b>Pick a theme</b></td>
@@ -168,16 +168,16 @@ Switchboard comes with five themes and can follow your system's light or dark mo
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/office-arrive-still.png">
-  <img src="docs/screenshots/office-arrive.png" alt="The office from above, in motion. Claude hands out the jobs, five cars drive in and park, and their drivers walk to their desks, where the monitors light up.">
+  <img src="docs/screenshots/office-arrive.png" alt="The office from above, in motion. Claude hands out the jobs, six cars drive in and park, from an old camper to a pickup with flames, and their drivers fetch their jobs from the board and sit down to work.">
 </picture>
 
-Each of them is a real Claude Code agent. Their monitors show the files, commands and pages they have open, and what they think goes on paper that stacks up on their desks.
+Each of them is a real Claude Code agent. Their monitors show the files, commands and pages they have open, and what they think goes on paper that stacks up on their desks. Every project can have a studio of its own, or you can share one between them all.
 
-<img src="docs/screenshots/office.webp" alt="The office at work. Five people sit at their desks, and a list shows what each is doing. A bar at the top shows the tokens in the safe, the debt, the income and the next payday.">
+<img src="docs/screenshots/office.webp" alt="The office at work. Five people sit at their desks, which are connected with network cables, and a list shows what each is doing. The board shows Mia, the employee of the hour. A bar at the top shows the tokens in the safe, the debt, the income and the next payday.">
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/office-worker.webp" alt="A panel about Mia, a programmer: a close-up of her desk with code on three monitors, her job and her thought, and a box for feedback with the buttons Applaud and Criticise"></td>
+    <td width="50%"><img src="docs/screenshots/office-worker.webp" alt="A panel about Mia, a programmer: a close-up of her desk with code and a terminal on three monitors, her job and her thought, and a box for feedback with the buttons Applaud and Criticise"></td>
     <td width="50%"><img src="docs/screenshots/office-thoughts.webp" alt="Mia's thoughts on sheets of paper, newest first, each with the time and what she did next"></td>
   </tr>
   <tr>
@@ -185,20 +185,28 @@ Each of them is a real Claude Code agent. Their monitors show the files, command
     <td align="center"><b>Read their thoughts</b> from the pile on the desk</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/office-hire.webp" alt="Hiring somebody: twelve main skills to choose from and three applicants, each with their quirks, and a button to hire one for 8 million tokens"></td>
+    <td width="50%"><img src="docs/screenshots/office-hire.webp" alt="Hiring somebody: twelve main skills to choose from and three applicants, each with their quirks and a day rate, and a button to hire one for 115,000 tokens a day"></td>
     <td width="50%"><img src="docs/screenshots/office-shop.webp" alt="The shop with things for fun, among them an arcade machine, a pool table, an aquarium and a piano, each with a price in tokens"></td>
   </tr>
   <tr>
     <td align="center"><b>Hire</b> for twelve skills, from programming to sound</td>
-    <td align="center"><b>Furnish it</b> with what the studio earns</td>
+    <td align="center"><b>Furnish it</b> with the tokens the studio earns</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/office-books.webp" alt="The books: what is in the safe, what the studio owes each worker, what the plans bring in and a chart of each day's income and spending"></td>
+    <td width="50%"><img src="docs/screenshots/office-books.webp" alt="The books: the silver in the safe, what came in since the last payday, the debt, and a payroll with everybody's day rate and what they're owed"></td>
     <td width="50%"><img src="docs/screenshots/office-night.webp" alt="The office at night from further away, with the lights on, the lamps along the road and six parked cars"></td>
   </tr>
   <tr>
-    <td align="center"><b>Keep the books</b>: wages are the tokens they use</td>
+    <td align="center"><b>Keep the books</b>: wages, rent and what comes in</td>
     <td align="center"><b>Zoom out</b>, and stay until it gets dark</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/office-files.webp" alt="The Files page of the project acme-web: its folders and files, most with a portrait of who changed them last and when"></td>
+    <td width="50%"><img src="docs/screenshots/office-chat.webp" alt="The team's chat on the monitor of your own desk. Claude asks how customers should sign in, with three answers to choose from. Next to it is a list of the team, and five of them have a new message."></td>
+  </tr>
+  <tr>
+    <td align="center"><b>See who changed what</b> in your project</td>
+    <td align="center"><b>Answer Claude</b> at your own desk</td>
   </tr>
 </table>
 
@@ -208,11 +216,11 @@ Each of them is a real Claude Code agent. Their monitors show the files, command
 
 When a new version is ready, a button says **Restart and update**. Switchboard installs it in the background, without an installer to click through, and opens again. If there's a new version when you start it, it installs that first. Afterwards, a window lists what's new.
 
-<img src="docs/screenshots/whats-new.webp" alt="A window that says Switchboard 0.3.0 is installed, with a list of what changed since 0.2.1 and the button Got it">
+<img src="docs/screenshots/whats-new.webp" alt="A window that says Switchboard 0.4.0 is installed, with a list of what changed since 0.3.0 and the button Got it">
 
 ## Download
 
-Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.3.0) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
+Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.4.0) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
 
 Switchboard needs Claude Code. If it isn't on your computer, the app offers to install it. Then open **Settings → Accounts**, give an account a name and choose **Add and sign in**.
 
@@ -225,6 +233,10 @@ Switchboard needs Claude Code. If it isn't on your computer, the app offers to i
 - **Turns.** A session runs `claude -p --input-format stream-json --output-format stream-json --resume <id>` under its account's folder. Permission prompts come back as `can_use_tool` control requests and appear as Allow / Always allow / Deny cards. `AskUserQuestion` and plan approval have their own cards.
 - **Usage.** Plan limits (5-hour and weekly %) come from the CLI's `get_usage` control request. Switchboard reads them at startup, every few minutes, and after each turn. Token counts are recorded per account for the turns Switchboard runs. Costs shown are API-equivalent estimates, not what a subscription bills.
 - **Balancing.** By default a new session goes to the signed-in account with the most headroom and stays there, which keeps the prompt cache warm. When that account hits a limit, the session moves to the next account with `--resume` and Claude is asked to continue. You can switch to per-message balancing or fill-in-order under **Settings → General**, or pin a session to an account from the controls under its message box.
+- **After a limit.** If no other account can take over, Switchboard waits until the 5-hour or weekly limit has reset. Then it sends Claude a message to continue, marked as automatic, also when only agents were cut off. A countdown above the message box has the buttons **Continue now** and **Don't continue**.
+  - Your computer has to be awake and Switchboard open. If not, Claude continues once they are again, unless the limit reset more than a day ago.
+  - After three tries in a row that get nowhere, Switchboard stops trying.
+  - This uses your plan and is on by default. To turn it off, untick **Continue by itself after a limit** under **Settings → General → Balancing**.
 
 ### Projects
 
@@ -253,7 +265,7 @@ Type `/` in the message box to find the commands and skills you can use in that 
 
 Switchboard starts each session's CLI with `--permission-prompt-tool=stdio`, so Claude Code sends its permission questions to the app instead of denying them.
 
-- **Popups:** a request for the session on screen appears above the message box with Allow once, an "always" option where Claude Code offers one, Deny, and a box to tell Claude what to do instead. Requests from other sessions pop up in the top-right corner, and the sidebar marks those sessions "Needs you". When an agent asks, the popup says which one. If Switchboard isn't in front, you also get a desktop notification.
+- **Popups:** a request for the session on screen appears above the message box with Allow once, an "always" option where Claude Code offers one, Deny, and a box to tell Claude what to do instead. Requests from other sessions pop up in the top-right corner, and the sidebar marks those sessions "Needs you". You can approve a short command right in that popup. For anything else, open the session first, so you see all of it before you approve. When an agent asks, the popup says which one. If Switchboard isn't in front, you also get a desktop notification.
 - **Settings → Permissions:**
   - **Default mode:** sets the permission mode for new sessions.
   - **Allow without asking:** toggles by kind of action. Edits are allowed only inside the session's folder, and never in `.git`, `.claude` and similar folders. Questions, plans, Claude Code's safety checks, and anything a hook or an "ask" rule sends to you still come to you. Each automatic approval is listed in the Command log.
@@ -261,9 +273,11 @@ Switchboard starts each session's CLI with `--permission-prompt-tool=stdio`, so 
 
 ### The office
 
-The building button at the top of a session opens your studio. The first time, you name it and hire your first team.
+The building button at the top of a session opens its studio. The first time, you name it and hire your first team.
 
-**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data or security. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it splits what you send from this view by main skill, starts the jobs, and checks the reports. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
+Each project has its own studio, and so does each session without a project. To use one for everything, choose **One for everything** under **Settings → General → Offices**. Switching keeps every studio.
+
+**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data or security. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it splits what you send from this view into jobs of about 20 minutes, gives them to people with a fitting skill, and checks the reports. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
 
 A session you wrote to from the office stays with the studio when you look at it as a conversation or a room. The **Studio** button under the message box takes it away again.
 
@@ -272,8 +286,10 @@ A session you wrote to from the office stays with the studio when you look at it
 - Monitors show the files, commands and pages somebody has open.
 - Thoughts are written on paper that stacks up on the desk. Click the stack to read them.
 - Click a worker for their current job, their earlier ones, what they cost, and how hungry, thirsty or overworked they are.
-- Without work they get a coffee, play, chat or wander about. After 8 minutes they drive home, and they come back when there's a job. Zoom out to see the road and the parking spaces.
-- They design their own desk, from the monitors to the mouse mat, and buy it piece by piece from their pay.
+- Without work they get a coffee, play, chat or wander about. Outside working hours they drive home, and they come back when there's a job. Zoom out to see the road and the parking spaces.
+- They design their own desk, from the monitors to the mouse mat, and save up for it piece by piece. After that they save for a better car.
+- **Files** shows what the team changed and who did it. Files that only you or a command changed have no author, and files that usually hold passwords or keys aren't shown.
+- **Chat** opens Hallway, the team's chat, on your own monitor. Read what they tell Claude, and answer its questions there. Everybody has a portfolio, and a click on a network cable shows what its owner uses the network for.
 
 **Feedback reaches the agent.** Applaud and it carries on that way. Criticise, say what should change, and it changes course. During a job your words arrive at the agent's next step. Afterwards they stay in the worker's file and come with every new job, and you can have a finished job fixed right away.
 
@@ -281,11 +297,11 @@ A session you wrote to from the office stays with the studio when you look at it
 
 **The money** is a game played with real numbers. It never holds up a prompt.
 
-- **Income** is what your plans allow in a week, spread over the hours. Switchboard works that out from your usage. Until you've used enough to tell, it takes a rough figure for your plan and marks it as an estimate.
-- **Wages** are the tokens each worker really used. What Claude uses as the manager, and in sessions without the studio, is a bill too, and so is the rent.
-- **Finished jobs** bring in 10% of their wages, and another 20% if you applaud.
+- **Income** is the tokens the studio's sessions use, Claude and the team together. A van brings them on payday, which is every 5 minutes unless you choose another time.
+- **Wages** are a day rate that you agree on when you hire somebody. People ask for a raise when they earn too little for their work. Claude's own pay and the rent are bills.
+- **Working hours** are up to you. Work outside them is never held up, but it's paid at one and a half times the rate.
 - **Debt** is what you owe your people, for bills and to the bank. When the safe can't cover a payday, the bank lends the rest.
-- **Spend it** on furniture, walls and floors, more people, or a bigger building: from a garage for 4 people to headquarters for 18.
+- **Spend it** on furniture, walls and floors, a desk and a car for yourself, more people, or a bigger building: from a garage for 4 people to headquarters for 18.
 
 Designing a desk costs a few thousand tokens of your plan. Turn that off under **Studio** in the office, and workers roll dice instead.
 
@@ -321,7 +337,7 @@ Both editions keep everything in one data folder, which is why only one of them 
 - macOS: `~/Library/Application Support/Switchboard`
 - Linux: `~/.config/Switchboard`
 
-Settings, accounts, projects, session assignments and usage stats are in `state.json`. The `projects` folder next to it holds the instructions files Claude Code reads. The studio is in `office.json`, and what its workers thought is in the `office` folder. The conversations themselves stay where Claude Code keeps them, in `~/.claude`.
+Settings, accounts, projects, session assignments and usage stats are in `state.json`. `state-last.json` is the copy from the last good start, in case that file gets damaged. The `projects` folder next to it holds the instructions files Claude Code reads. The shared studio is in `office.json`, and what its workers thought is in the `office` folder. The other studios are in the `offices` folder. The conversations themselves stay where Claude Code keeps them, in `~/.claude`.
 
 Set `SWITCHBOARD_DATA_DIR` to use a different folder. Switchboard then keeps everything there, including Chromium's own profile.
 

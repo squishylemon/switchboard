@@ -1,47 +1,77 @@
-// The studio behind the office view. It follows what Claude and its agents really do (their tool
+// One studio behind the office view. It follows what Claude and its agents really do (their tool
 // calls, thoughts, tokens and reports), keeps the workers' records and the money, and passes the
-// user's applause and criticism on to the agents. Everything lives in office.json.
+// user's applause and criticism on to the agents. offices.ts says which sessions are whose.
 //
-// Money is counted in tokens. The plan brings them in, a little every hour; wages are the tokens
-// each worker used. None of it ever stops a prompt: a studio in debt still works.
+// Money is counted in tokens. The ones its sessions use are the studio's income. Wages, rent and
+// everything it buys come out of that. None of it ever stops a prompt: a studio in debt still works.
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, extname, isAbsolute, join } from 'node:path'
 import {
-  APPLAUSE_PAY, BUILDINGS, cantPlace, dayOf, findSpot, floorOf, FLOORS, HIRE_FEE, HOME_MS, ITEM, JOB_PAY, MANAGER, NO_DAY, NOBODY, owed, pieceName, PIECE_PRICE, PIECES, PLAN_WEEK, PLAN_WEEK_UNKNOWN, ROLE, roleName,
-  rollLook, rollWorkspace, dice, SELL, STARTER, WALLS,
-  type Candidate, type Day, type Feedback, type Income, type Job, type JobStatus, type Live, type LookSpec, type News, type OfficeState, type Placed, type Screen, type Thought, type Worker
+  answerTo, applicantAnswer, askOf, bondKey, BUILDINGS, canCompact, cantPlace, CAR, dayOf, fairRate, findSpot, floorOf, FLOORS, GEAR, hireCost, hourScore, isWorkTime, ITEM, managerRate, MANAGER, MAX_AWARDS, MIN_PAYDAY, modPrice, moodOf, nextWant, NO_DAY, NO_MODS, NOBODY,
+  OVERTIME, owed, pieceCost, reserveOf, ROLE, roleName, rollWorkspace, SAFE_LEVELS, SELL, STARTER, wantsRaise, WALLS, workdayMs, YOU,
+  type Answer, type CarMod, type ChatKind, type Day, type Feedback, type Job, type JobStatus, type Live, type NetEntry, type News, type OfficeState, type Own, type Piece, type Placed, type Portfolio, type Repo, type RepoText, type Screen, type Thought, type Trait, type Worker, type Workspace
 } from '../shared/office'
-import { AGENT_TOOLS, basename, doingOf, EDIT_TOOLS, editLines, toolSummary, type Doing } from '../shared/tools'
-import type { AgentRun, Effort, SessionRuntime, TranscriptItem } from '../shared/types'
+import { devicesOf } from '../shared/devices'
+import { AGENT_TOOLS, basename, COMMAND_TOOLS, doingOf, EDIT_TOOLS, editLines, toolSummary, type Doing } from '../shared/tools'
+import type { AgentRun, SessionRuntime, TranscriptItem } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { emit } from './events'
 import { log } from './log'
-import { designDesk } from './officeDesk'
-import { agentName, atTheDesk, brief, GOODBYE, LEFT, notYourJob, personnelFile, teamOf, type Studio, type Team } from './officeTeam'
-import { dataDir } from './paths'
+import { IMAGE_EXTS, MODEL_EXTS, producedFiles } from './media'
+import { asCandidate, asCar, asHours, asLook, asMods, asPiece, asRate, asTerms, words } from './officeCheck'
+import { asWorkspace, designDesk } from './officeDesk'
+import { sessionTokens, tokensOf } from './officeHistory'
+import { NetLog } from './officeNet'
+import { outermost, portfolioOf, record, repoOf, textOf } from './officeRepo'
+import { asSaved, fresh, hourOf, KEEP_CHAT, KEEP_NOTES, withBasics, type Saved } from './officeSave'
+import { BIG_CHANGE, NOTES_A_JOB, notesIn, passedOn, QUIET, STUCK_AT, testResult, WAITS_LONG } from './officeTalk'
+import { agentName, atTheDesk, brief, couldHelp, GOODBYE, handSomeOver, LEFT, LONG_JOB_MS, notYourJob, personnelFile, placed, Places, teamOf, tooNew, type Team } from './officeTeam'
 import { store } from './store'
 
 const M = 1e6
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const TICK_MS = 15_000
-/** Income keeps coming for this long while Switchboard is closed. */
+/** After a longer gap Switchboard was closed, or the computer asleep. The studio was too: no wages, no rent. */
+const CLOSED_MS = 5 * 60_000
 const AWAY_MAX = 7 * DAY
 const KEEP_JOBS = 150
 const KEEP_THOUGHTS = 400
-/** Part of the wages workers spend on their desks. */
-const SAVE_SHARE = 0.25
-const REDECORATE = 20 * M
+/** Part of the wages people save for things they'd like. The rest is their life outside. */
+const SAVE_SHARE = 0.6
+const REDECORATE = 0.4 * M
+const CLAUDE_LIKES: Trait[] = ['books', 'plants', 'tea']
 
-interface Saved extends Omit<OfficeState, 'incomes'> {
-  version: 1
-  /** Income and rent are worked out up to here. */
-  countedTo: number
-  /** What accounts turned out to allow in a week. */
-  weeks: Record<string, { week: number; at: number }>
-  /** Sessions taken away from the team whose Claude hasn't been told yet. */
-  left: string[]
+/** Where an office is kept. */
+export interface OfficePlace {
+  id: string
+  file: string
+  thoughts: string
+}
+
+export interface OfficeWorld {
+  accounts: AccountManager
+  claudePath: () => string | null
+  /** Sessions that belong to an office and have started. */
+  sessionsOf: (officeId: string) => string[]
+  /** All of them, for the file from before there were several offices. */
+  allSessions: () => string[]
+  /** The folder a session works in; '' when nobody knows. */
+  cwdOf: (sessionId: string) => string
+  /** Its name, team or work changed. */
+  changed: () => void
+}
+
+/** A tool call without a result yet. */
+interface Call {
+  name: string
+  input: any
+  at: number
+  /** What it uses the network for. */
+  net: NetEntry[]
+  /** The manager heard that it takes long. */
+  told: boolean
 }
 
 /** Somebody at work: a worker on a job, or the manager in a session. */
@@ -51,28 +81,29 @@ interface Shift {
   job: Job | null
   /** Words that are the report if nothing comes after them. */
   text: string
-  calls: Map<string, { name: string; input: any }>
+  /** Tool calls without a result yet, oldest first. */
+  calls: Map<string, Call>
+  /** The API message they're from: by the next one, all of them have been answered. */
+  message: string
+  /** They were told to hand some of this over. */
+  nudged: boolean
   /** Since the job was started or picked up again. */
   startedAt: number
-  tokens: number
   window: number
+  /** Devices they've worked with on this job. */
+  devices: Set<string>
+  /** Steps in a row that went wrong, and notes written for colleagues. */
+  wrong: number
+  noted: number
 }
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const bound = (v: number) => Math.max(0, Math.min(100, v))
+const amount = (n: number) => (n >= 999.5e6 ? `${Math.round(n / 1e8) / 10}B` : n >= 999_500 ? `${Math.round(n / 1e5) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`)
+const newId = () => randomUUID().slice(0, 8)
 
-function fresh(now: number): Saved {
-  return {
-    version: 1, founded: 0, name: '', funds: 0, delivery: 0, overhead: 0, rent: 0, loan: 0, payday: { every: HOUR, next: now + HOUR }, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
-    items: [], workers: [], you: { ...rollLook(dice(1)), hair: 0, style: 'short', skin: 0, outfit: 'overalls', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false },
-    manager: { feedback: [], papers: 0, thoughts: 0, tokens: 0, jobs: 0 }, jobs: [], news: [], days: {}, ownDesks: true, sessions: [], countedTo: now, weeks: {}, left: []
-  }
-}
-
-export class Office implements Studio {
+export class Office {
   private data: Saved
-  private file = join(dataDir(), 'office.json')
-  private thoughtsDir = join(dataDir(), 'office')
   private live = new Map<string, Live>()
   private shifts = new Map<string, Shift>()
   private thoughts = new Map<string, Thought[]>()
@@ -83,7 +114,10 @@ export class Office implements Studio {
   private counted = new Map<string, number>()
   /** The team each session was last told about in full. */
   private briefed = new Map<string, string>()
+  /** Which agents of a session's process are whom. */
+  private places = new Map<string, Places>()
   private busy = new Set<string>()
+  private opening = false
   /** The office is on screen, so its people act things out. */
   private watching = false
   private saveTimer: { at: number; timer: NodeJS.Timeout } | null = null
@@ -92,24 +126,80 @@ export class Office implements Studio {
   private designing = new Set<string>()
   /** When each worker and the bills ('') were last paid. */
   private settled = new Map<string, number>()
+  /** When somebody last wrote a kind of message to the manager. */
+  private said = new Map<string, number>()
+  readonly net = new NetLog()
   private ticker: NodeJS.Timeout
 
-  constructor(private accounts: AccountManager, private claudePath: () => string | null) {
-    this.data = fresh(Date.now())
-    if (existsSync(this.file)) {
+  constructor(private place: OfficePlace, private world: OfficeWorld) {
+    const now = Date.now()
+    this.data = fresh(now)
+    if (existsSync(place.file)) {
       try {
-        this.data = { ...this.data, ...JSON.parse(readFileSync(this.file, 'utf8')) }
+        const raw = JSON.parse(readFileSync(place.file, 'utf8'))
+        const old = raw.version !== 2
+        if (old) this.backup()
+        this.data = asSaved(raw, now, old ? world.allSessions() : [])
+        if (!this.data.founded) throw new Error('there’s no studio in it')
+        if (old) log({ kind: 'info', summary: `Office: “${this.data.name}” moved to the new books. The file from before is kept next to it` })
       } catch (e) {
         // Keep the file: it may be possible to repair by hand.
-        renameSync(this.file, `${this.file}.broken-${Date.now()}`)
+        this.data = fresh(now)
         log({ kind: 'warn', summary: `The studio’s file couldn’t be read, so it starts empty: ${(e as Error).message}` })
+        try {
+          renameSync(place.file, `${place.file}.broken-${now}`)
+        } catch (x) {
+          log({ kind: 'warn', summary: `Couldn’t put the studio’s old file aside: ${(x as Error).message}` })
+        }
       }
     }
     // Nothing runs across a restart.
     for (const j of this.data.jobs) if (j.status === 'running') Object.assign(j, { status: 'stopped', endedAt: j.endedAt ?? j.startedAt })
     for (const w of this.data.workers) for (const f of w.feedback) if (f.reached === 'waiting') f.reached = 'next'
-    this.ticker = setInterval(() => this.tick(), TICK_MS)
+    this.ticker = setInterval(() => this.safely(() => this.tick()), TICK_MS)
     this.ticker.unref()
+  }
+
+  /** For timers: an error there would stop all of Switchboard. */
+  private safely(run: () => void): void {
+    try {
+      run()
+    } catch (e) {
+      log({ kind: 'warn', summary: `Office: ${(e as Error).message}` })
+    }
+  }
+
+  /** Copy the file of an older version before anything touches it. */
+  private backup(): void {
+    const to = this.place.file.replace(/\.json$/, '-before-0.4.json')
+    try {
+      copyFileSync(this.place.file, existsSync(to) ? to.replace(/\.json$/, `-${Date.now()}.json`) : to)
+    } catch (e) {
+      // No reason to start with an empty studio.
+      log({ kind: 'warn', summary: `Couldn’t copy the studio’s file from before: ${(e as Error).message}` })
+    }
+  }
+
+  get id(): string {
+    return this.place.id
+  }
+
+  get founded(): number {
+    return this.data.founded
+  }
+
+  /** What the list of offices says about it. */
+  get summary(): { name: string; founded: number; people: number; working: number } {
+    return { name: this.data.name, founded: this.data.founded, people: this.data.workers.length, working: [...this.live.values()].filter((l) => l.working).length }
+  }
+
+  /** Sessions its people worked in. */
+  get worked(): string[] {
+    return [...new Set([...this.data.sessions, ...this.data.jobs.map((j) => j.sessionId)])].filter(Boolean)
+  }
+
+  has(sessionId: string): boolean {
+    return this.data.sessions.includes(sessionId)
   }
 
   /* ---------- Keeping it ---------- */
@@ -130,20 +220,38 @@ export class Office implements Studio {
       renameSync(file + '.tmp', file)
     }
     try {
-      write(this.file, this.data)
-      if (this.unsaved.size) mkdirSync(this.thoughtsDir, { recursive: true })
+      mkdirSync(dirname(this.place.file), { recursive: true })
+      write(this.place.file, this.data)
+      if (this.unsaved.size) mkdirSync(this.place.thoughts, { recursive: true })
       for (const id of this.unsaved) write(this.thoughtsFile(id), this.thoughts.get(id) ?? [])
       this.unsaved.clear()
     } catch (e) {
       log({ kind: 'warn', summary: `Couldn’t save the studio: ${(e as Error).message}` })
+      this.save(15_000)
     }
   }
 
-  private thoughtsFile = (id: string) => join(this.thoughtsDir, `thoughts-${id}.json`)
+  /** The session it was opened for has started: from now on it's that session's office. */
+  moveTo(place: OfficePlace): void {
+    this.flush()
+    const old = this.place
+    this.place = place
+    this.flush()
+    try {
+      if (existsSync(old.thoughts)) renameSync(old.thoughts, place.thoughts)
+      rmSync(old.file, { force: true })
+    } catch (e) {
+      log({ kind: 'warn', summary: `Couldn’t move all of the studio’s files: ${(e as Error).message}` })
+    }
+    this.changed()
+    this.liveChanged()
+  }
+
+  private thoughtsFile = (id: string) => join(this.place.thoughts, `thoughts-${id}.json`)
 
   state(): OfficeState {
-    const { version: _v, countedTo: _c, weeks: _w, left: _l, ...s } = this.data
-    return { ...s, incomes: this.incomes(), jobs: s.jobs.map((j) => ({ ...j, brief: '', report: clip(j.report, 200) })) }
+    const { version: _v, countedTo: _c, seen: _s, left: _l, hour: _h, edits: _e, ...s } = this.data
+    return { id: this.place.id, ...s, jobs: s.jobs.map((j) => ({ ...j, brief: '', report: clip(j.report, 200) })) }
   }
 
   liveNow(): Record<string, Live> {
@@ -165,7 +273,10 @@ export class Office implements Studio {
       at,
       timer: setTimeout(() => {
         this.sendTimer = null
-        emit({ type: 'office', state: this.state() })
+        this.safely(() => {
+          emit({ type: 'office', office: this.place.id, state: this.state() })
+          this.world.changed()
+        })
       }, soon)
     }
   }
@@ -173,12 +284,13 @@ export class Office implements Studio {
   private liveChanged(): void {
     this.liveTimer ??= setTimeout(() => {
       this.liveTimer = null
-      emit({ type: 'officeLive', live: this.liveNow() })
+      emit({ type: 'officeLive', office: this.place.id, live: this.liveNow() })
+      this.world.changed()
     }, this.watching ? 100 : 2000)
   }
 
   private news(kind: News['kind'], text: string, worker: string | null = null): void {
-    this.data.news.push({ id: randomUUID().slice(0, 8), at: Date.now(), kind, text, worker })
+    this.data.news.push({ id: newId(), at: Date.now(), kind, text, worker })
     this.data.news.splice(0, this.data.news.length - 60)
   }
 
@@ -191,52 +303,55 @@ export class Office implements Studio {
 
   /* ---------- Money ---------- */
 
-  /** What each signed-in plan allows in a week, measured where possible. */
-  private incomes(): Income[] {
-    const now = Date.now()
-    return this.accounts.accounts.filter((a) => a.loggedIn).map((a) => {
-      const usual = PLAN_WEEK[(a.subscriptionType ?? '').toLowerCase()] ?? PLAN_WEEK_UNKNOWN
-      const w = store.data.usage[a.id]?.sevenDay
-      const end = w?.resetsAt ? Date.parse(w.resetsAt) : NaN
-      const old = this.data.weeks[a.id]
-      if (w?.utilization && w.utilization >= 8 && end > now && (!old || now - old.at > HOUR)) {
-        // The tokens recorded in the plan's current week, against the share of it the plan says is used.
-        const start = end - 7 * DAY
-        let tokens = 0
-        for (const [day, s] of Object.entries(store.data.stats[a.id] ?? {})) {
-          const from = Date.parse(day)
-          const part = Math.max(0, Math.min(from + DAY, now) - Math.max(from, start)) / Math.max(1, Math.min(from + DAY, now) - from)
-          tokens += part * (s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens)
-        }
-        const seen = tokens / (w.utilization / 100)
-        // A plan used mostly outside Switchboard says little here.
-        if (tokens > 5 * M && seen > usual * 0.1) this.data.weeks[a.id] = { week: old ? old.week * 0.8 + seen * 0.2 : Math.min(seen, usual * 12), at: now }
-      }
-      const measured = this.data.weeks[a.id]
-      return { accountId: a.id, label: a.label, week: Math.round(measured?.week ?? usual), measured: !!measured }
-    })
-  }
-
-  private tick(): void {
+  private tick(now = Date.now()): void {
     const d = this.data
     if (!d.founded) return
-    const now = Date.now()
-    const ms = Math.min(AWAY_MAX, Math.max(0, now - d.countedTo))
+    const gap = Math.max(0, now - d.countedTo)
+    // When the clock was ahead and is right again, what it planned back then would be far away.
+    if (now < d.countedTo) this.settled.clear()
+    d.incomeAt = Math.min(d.incomeAt, now + d.payday.every)
+    d.payday.next = Math.min(d.payday.next, now + d.payday.every)
     d.countedTo = now
-    const income = (this.incomes().reduce((n, i) => n + i.week, 0) / (7 * DAY)) * ms
-    const rent = (BUILDINGS[d.tier].upkeep / DAY) * ms
-    d.delivery += income
-    d.rent += rent
+    const ms = gap > CLOSED_MS ? 0 : gap
+    const open = isWorkTime(d, now)
     const day = this.day()
-    day.income += income
-    day.upkeep += rent
-    for (const w of d.workers) this.live24(w, ms, now)
+    // A day's pay and rent, spread over the working day. Whoever has a job outside it earns more.
+    const share = ms / workdayMs(d.hours)
+    const earn = (p: { rate: number; owed: number }, busy: boolean) => {
+      const n = p.rate * share * (open ? 1 : busy ? OVERTIME : 0)
+      p.owed += n
+      day.wages += n
+    }
+    for (const w of d.workers) {
+      earn(w, !!this.live.get(w.id)?.working)
+      this.live24(w, Math.min(AWAY_MAX, gap), now, open)
+    }
+    d.manager.rate = managerRate(d.manager)
+    earn(d.manager, !!this.live.get(MANAGER)?.working)
+    if (open) {
+      d.rent += BUILDINGS[d.tier].upkeep * share
+      day.upkeep += BUILDINGS[d.tier].upkeep * share
+      this.raises(now)
+    }
+    this.award(now)
+    this.longWaits(now)
+    if (now >= d.incomeAt) this.deliver(now)
     if (this.watching) return this.changed(500)
     // Nobody is there to carry it in, or to hand out the pay.
     d.funds += d.delivery
     d.delivery = 0
     if (now >= d.payday.next) this.payAll()
     // Time alone is no reason to write the file: `countedTo` tells how much of it passed.
+  }
+
+  /** The tokens used since last time are on their way. */
+  private deliver(now: number): void {
+    const d = this.data
+    d.delivery += d.earned
+    this.day().income += d.earned
+    d.earned = 0
+    // In step with payday, however late this ran.
+    d.incomeAt += Math.ceil((now - d.incomeAt + 1) / d.payday.every) * d.payday.every
   }
 
   /** Tokens at the door go in the safe. */
@@ -246,6 +361,48 @@ export class Office implements Studio {
     this.data.delivery = 0
     if (n) this.changed()
     return n
+  }
+
+  /** Press what's in the full safe into something denser. It stays worth the same. */
+  compact(): void {
+    const d = this.data
+    if (!canCompact(d)) throw new Error(d.level >= SAFE_LEVELS.length - 1 ? 'There’s nothing denser than diamonds.' : `The safe has to be full first: ${amount(SAFE_LEVELS[d.level].full)} tokens.`)
+    const from = SAFE_LEVELS[d.level].name
+    d.level++
+    this.news('money', `The ${from} in the safe became ${SAFE_LEVELS[d.level].name}`)
+    this.changed()
+  }
+
+  /**
+   * A session this office hasn't counted yet: the tokens it used before go in the safe, once. Its
+   * file is read up to where it is now; what comes after that is counted as it happens.
+   */
+  see(sessionId: string): void {
+    const d = this.data
+    if (!d.founded || d.seen.includes(sessionId)) return
+    d.seen.push(sessionId)
+    this.save()
+    void this.before(sessionId).then((n) => {
+      if (!n) return
+      d.funds += n
+      this.news('money', `${amount(n)} tokens from an earlier conversation came in`)
+      this.changed()
+    })
+  }
+
+  /** What a session used so far, without the messages that were counted live already. */
+  private async before(sessionId: string): Promise<number> {
+    try {
+      let sum = 0
+      const messages = await sessionTokens(sessionId)
+      for (const [id, n] of messages) sum += Math.max(0, n - (this.counted.get(id) ?? 0))
+      // The last ones may still be growing.
+      for (const [id, n] of [...messages].slice(-40)) this.counted.set(id, Math.max(n, this.counted.get(id) ?? 0))
+      return sum
+    } catch (e) {
+      log({ kind: 'warn', sessionId, summary: `Office: couldn’t count what this session used before (${(e as Error).message})` })
+      return 0
+    }
   }
 
   /** Take from the safe; what it can't cover is owed to the bank. */
@@ -260,31 +417,38 @@ export class Office implements Studio {
   pay(id: string): number {
     const w = this.worker(id)
     if (!w?.owed) return 0
-    const n = w.owed
-    this.take(n)
+    const n = this.hand(w)
     this.settled.set(id, Date.now())
-    w.owed = 0
-    w.paid += n
-    w.savings += n * SAVE_SHARE
-    this.shopping(w)
+    this.shopping(w, w.id, w.name, w.traits)
     this.payday()
     this.changed()
     return n
   }
 
-  /** The bills that aren't wages: what the manager and other sessions used, rent, and the loan. */
+  private hand(p: Pick<Worker, 'owed' | 'paid' | 'savings'>): number {
+    const n = p.owed
+    this.take(n)
+    p.owed = 0
+    p.paid += n
+    p.savings += n * SAVE_SHARE
+    return n
+  }
+
+  /** What isn't the team's wages: rent, the loan, and Claude's own pay. */
   payBills(): number {
     const d = this.data
-    const bills = d.overhead + d.rent
-    d.overhead = d.rent = 0
-    this.take(bills)
+    const rent = d.rent
+    d.rent = 0
+    this.take(rent)
+    const wage = this.hand(d.manager)
+    if (wage) this.shopping(d.manager, MANAGER, 'Claude', CLAUDE_LIKES)
     this.settled.set('', Date.now())
     const back = Math.min(d.loan, Math.max(0, d.funds))
     d.loan -= back
     d.funds -= back
     this.payday()
     this.changed()
-    return bills + back
+    return rent + wage + back
   }
 
   payAll(): number {
@@ -293,39 +457,46 @@ export class Office implements Studio {
     return n
   }
 
-  /** Once everything is settled, the next payday is due. What busy people earn meanwhile is for that one. */
+  /** Once everything is settled, the next payday is due. What people earn meanwhile is for that one. */
   private payday(): void {
     const d = this.data
     const now = Date.now()
-    const open = (id: string, n: number) => n > 100_000 && (this.settled.get(id) ?? 0) < d.payday.next
-    if (now < d.payday.next || open('', d.overhead + d.rent) || d.workers.some((w) => open(w.id, w.owed))) return
+    const open = (id: string, n: number) => n > 1000 && (this.settled.get(id) ?? 0) < d.payday.next
+    if (now < d.payday.next || open('', d.rent + d.manager.owed) || d.workers.some((w) => open(w.id, w.owed))) return
     d.payday.next += Math.ceil((now - d.payday.next + 1) / d.payday.every) * d.payday.every
-    this.news('pay', d.loan > 0 ? 'Everyone was paid, but the safe is empty: the studio is in debt' : 'Everyone was paid')
+    // Every few minutes everybody is paid: only trouble is news.
+    if (d.loan > 1000) this.news('pay', 'Everyone was paid, but the safe is empty: the studio is in debt')
   }
 
   private spend(n: number, what: string): void {
     const d = this.data
-    if (d.funds < n) throw new Error(`${what} costs ${Math.round(n / 1e5) / 10}M tokens. There’s ${Math.round(Math.max(0, d.funds) / 1e5) / 10}M in the safe.`)
+    if (d.funds < n) throw new Error(`${what} costs ${amount(n)} tokens. There’s ${amount(Math.max(0, d.funds))} in the safe.`)
     d.funds -= n
     this.day().shop += n
   }
 
   /* ---------- The studio ---------- */
 
-  found(name: string): void {
-    if (this.data.founded) return
-    const now = Date.now()
-    const recorded = Object.values(store.data.stats).flatMap((d) => Object.values(d)).reduce((n, s) => n + s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens, 0)
-    const week = this.incomes().reduce((n, i) => n + i.week, 0)
-    this.data = {
-      ...fresh(now), founded: now, name: clip(name.trim() || 'My studio', 24), weeks: this.data.weeks,
-      // Everything the room's safe collected so far, or enough to get going.
-      funds: Math.max(recorded, 60 * M, week / 7),
-      items: STARTER.map((p) => ({ ...p, id: randomUUID().slice(0, 8) }))
+  /** Open the studio. What its sessions used so far is in the safe; a new session starts with nothing. */
+  async found(name: string): Promise<void> {
+    if (this.data.founded || this.opening) return
+    if (existsSync(this.place.file)) throw new Error('This studio is there already, but its file couldn’t be read. Start Switchboard again to have another try.')
+    this.opening = true
+    try {
+      const sessions = this.world.sessionsOf(this.place.id)
+      let funds = 0
+      for (const id of sessions) funds += await this.before(id)
+      const now = Date.now()
+      this.data = {
+        ...fresh(now), founded: now, name: words(name, 24) || 'My studio', funds, seen: sessions, left: this.data.left,
+        items: STARTER.map((p) => ({ ...p, id: newId() }))
+      }
+      this.news('money', `${this.data.name} opened its doors`)
+      this.changed()
+      this.flush()
+    } finally {
+      this.opening = false
     }
-    this.news('money', `${this.data.name} opened its doors`)
-    this.changed()
-    this.flush()
   }
 
   /** Close the studio for good, with everything in it. */
@@ -333,28 +504,35 @@ export class Office implements Studio {
     if ([...this.live.values()].some((l) => l.working)) throw new Error('Someone is still working. Wait until they’re done.')
     for (const w of this.data.workers) rmSync(this.thoughtsFile(w.id), { force: true })
     rmSync(this.thoughtsFile(MANAGER), { force: true })
-    rmSync(this.file, { force: true })
-    this.data = fresh(Date.now())
+    rmSync(this.place.file, { force: true })
+    // Claude in its sessions still thinks it has a team.
+    this.data = { ...fresh(Date.now()), left: [...new Set([...this.data.left, ...this.data.sessions])].slice(-100) }
     this.live.clear()
     this.thoughts.clear()
     this.unsaved.clear()
     this.briefed.clear()
+    this.said.clear()
+    this.net.clear()
     this.changed()
     this.liveChanged()
   }
 
-  change(patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; you?: LookSpec }): void {
+  change(patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; you?: unknown; hours?: unknown }): void {
     const d = this.data
     if (patch.name !== undefined) {
-      if (!patch.name.trim()) throw new Error('Give the studio a name.')
-      d.name = clip(patch.name.trim(), 24)
+      const name = words(patch.name, 24)
+      if (!name) throw new Error('Give the studio a name.')
+      d.name = name
     }
-    if (patch.control) d.control = patch.control
-    if (patch.ownDesks !== undefined) d.ownDesks = patch.ownDesks
-    if (patch.you) d.you = patch.you
-    if (patch.payEvery) {
-      const every = Math.max(15 * 60_000, Math.min(7 * DAY, patch.payEvery))
-      d.payday = { every, next: Math.min(d.payday.next, Date.now() + every) }
+    if (patch.control === 'auto' || patch.control === 'manual') d.control = patch.control
+    if (typeof patch.ownDesks === 'boolean') d.ownDesks = patch.ownDesks
+    if (patch.you) d.you = asLook(patch.you)
+    if (patch.hours) d.hours = asHours(patch.hours)
+    if (typeof patch.payEvery === 'number' && patch.payEvery > 0) {
+      const every = Math.max(MIN_PAYDAY, Math.min(7 * DAY, Math.round(patch.payEvery)))
+      const by = Date.now() + every
+      d.payday = { every, next: Math.min(d.payday.next, by) }
+      d.incomeAt = Math.min(d.incomeAt, by)
     }
     this.changed()
   }
@@ -373,13 +551,15 @@ export class Office implements Studio {
   }
 
   buy(p: Omit<Placed, 'id' | 'worker'>): Placed {
-    const it = ITEM[p.item]
+    const it = Object.hasOwn(ITEM, String(p?.item)) ? ITEM[p.item] : null
     if (!it || it.fixed) throw new Error('That isn’t for sale.')
+    const at = { item: it.id, ...spotIn(it.id, p) }
     const d = this.data
-    const why = cantPlace(p, d.items, d.tier)
+    const why = cantPlace(at, d.items, d.tier)
     if (why) throw new Error(why)
     this.spend(it.price, it.name)
-    const placed: Placed = { id: randomUUID().slice(0, 8), item: p.item, x: p.x, y: p.y, turn: p.turn, tint: p.tint }
+    // Without a desk of their own, the player keeps the first one they buy.
+    const placed: Placed = { id: newId(), ...at, ...(it.id === 'desk' && !d.items.some((i) => i.worker === YOU) ? { worker: YOU } : {}) }
     d.items.push(placed)
     this.changed()
     return placed
@@ -389,18 +569,25 @@ export class Office implements Studio {
     const d = this.data
     const p = d.items.find((i) => i.id === id)
     if (!p) throw new Error('That isn’t there any more.')
-    const why = cantPlace({ ...p, x, y, turn }, d.items, d.tier, id)
+    const at = spotIn(p.item, { x, y, turn, tint: tint ?? p.tint })
+    const why = cantPlace({ ...p, ...at }, d.items, d.tier, id)
     if (why) throw new Error(why)
-    Object.assign(p, { x, y, turn, tint: tint ?? p.tint })
+    // Its cable doesn't come along.
+    if (p.x !== at.x || p.y !== at.y || p.turn !== at.turn) this.unplug([id])
+    Object.assign(p, at)
+    d.items = withBasics(d.items, d.tier)
     this.changed()
   }
 
+  /** Whatever it cost back then, it brings in a share of today's price. */
   sell(id: string): void {
     const d = this.data
     const p = d.items.find((i) => i.id === id)
     if (!p || ITEM[p.item].fixed) throw new Error('That can’t be sold.')
+    if (p.worker === YOU) throw new Error('That’s your own desk. You can move it, but not sell it.')
     if (p.worker) throw new Error(`That’s ${this.worker(p.worker)?.name ?? 'somebody'}’s desk.`)
-    d.items = d.items.filter((i) => i !== p)
+    d.items = withBasics(d.items.filter((i) => i !== p), d.tier)
+    this.unplug([id])
     d.funds += ITEM[p.item].price * SELL
     this.day().shop -= ITEM[p.item].price * SELL
     this.changed()
@@ -410,7 +597,7 @@ export class Office implements Studio {
   decorate(what: 'wall' | 'floor', n: number): void {
     const d = this.data
     const [list, own] = what === 'wall' ? [WALLS, d.ownWalls] : [FLOORS, d.ownFloors]
-    if (!list[n]) throw new Error('That isn’t for sale.')
+    if (!Number.isInteger(n) || !list[n] || (what !== 'wall' && what !== 'floor')) throw new Error('That isn’t for sale.')
     if (!own.includes(n)) {
       this.spend(list[n].price, list[n].name)
       own.push(n)
@@ -427,8 +614,71 @@ export class Office implements Studio {
     this.spend(next.price, next.name)
     const from = floorOf(d.tier)
     const to = floorOf(++d.tier)
-    for (const p of d.items) if (p.y === from.y && !['wall', 'floor'].includes(ITEM[p.item].kind)) p.y = to.y
+    const moved = d.items.filter((p) => p.y === from.y && !['wall', 'floor'].includes(ITEM[p.item].kind))
+    for (const p of moved) p.y = to.y
+    this.unplug(moved.map((p) => p.id))
+    d.items = withBasics(d.items, d.tier)
     this.news('shop', `The studio moved up: ${next.name}`)
+    this.changed()
+  }
+
+  /** Plug in the router, the switch, or a desk's cable. */
+  wire(what: unknown): void {
+    const { items, network: n } = this.data
+    if (what === 'router' || what === 'switch') n[what] = true
+    else if (!items.some((i) => i.id === what && i.item === 'desk')) throw new Error('There’s no cable for that.')
+    else if (!n.wired.includes(what as string)) n.wired = [...n.wired, what as string]
+    this.changed()
+  }
+
+  private unplug(ids: string[]): void {
+    const n = this.data.network
+    n.wired = n.wired.filter((w) => !ids.includes(w))
+  }
+
+  /* ---------- What the player buys for themselves and Claude ---------- */
+
+  private own(who: unknown): Own {
+    if (who !== 'you' && who !== MANAGER) throw new Error('They buy their own things.')
+    return who === 'you' ? this.data.mine : this.data.manager
+  }
+
+  /** One piece of a desk, the way `look` has it. New colours for something they have are free. */
+  gear(who: 'you' | typeof MANAGER, piece: Piece, look: Partial<Workspace>): void {
+    const o = this.own(who)
+    const p = asPiece(piece)
+    const all = asWorkspace(look, o.wish)
+    const next: Workspace = { ...o.wish, editor: all.editor, motto: all.motto, [p]: all[p], ...(p === 'monitors' ? { bezel: all.bezel } : {}) }
+    const cost = pieceCost(p, next)
+    const same = o.bought.includes(p) && kindOf(p, next) === kindOf(p, o.wish)
+    if (!same) this.spend(cost, p in GEAR ? GEAR[p as keyof typeof GEAR].find((g) => g.id === kindOf(p, next).split(' ')[0])?.name ?? 'That' : 'That')
+    o.wish = next
+    if (!o.bought.includes(p)) o.bought = [...o.bought, p]
+    this.changed()
+  }
+
+  /** Another car, without the old one's extras, or a new colour for this one, which is free. */
+  car(who: 'you' | typeof MANAGER, spec: unknown): void {
+    const o = this.own(who)
+    const car = asCar(spec)
+    const model = CAR[car.model!]
+    if (model.id === o.car.model) o.car = { ...car, mods: o.car.mods }
+    else {
+      this.spend(model.price, `The ${model.name}`)
+      o.car = car
+      this.news('car', who === 'you' ? `You bought a ${model.name}` : `You gave Claude a ${model.name}`, who === 'you' ? null : MANAGER)
+    }
+    this.changed()
+  }
+
+  /** Extras for a car. Taking one off is free. */
+  tune(who: 'you' | typeof MANAGER, raw: unknown): void {
+    const o = this.own(who)
+    const now = o.car.mods ?? NO_MODS
+    const mods = asMods(raw)
+    const cost = (Object.keys(mods) as CarMod[]).reduce((n, k) => n + (mods[k] === now[k] || (k === 'underglow' && now.underglow && mods.underglow) ? 0 : modPrice(k, mods[k] as never)), 0)
+    if (cost) this.spend(cost, 'That')
+    o.car = { ...o.car, mods: { ...now, ...mods } }
     this.changed()
   }
 
@@ -438,31 +688,34 @@ export class Office implements Studio {
     return this.data.workers.find((w) => w.id === id)
   }
 
-  private byAgent(name: unknown): Worker | undefined {
-    return this.data.workers.find((w) => w.agents.includes(String(name)))
-  }
-
-  hire(c: Candidate, o: { model: string; effort: Effort }): string {
+  hire(raw: unknown, o: { model?: string; effort?: string; pay?: number }): string {
     const d = this.data
+    if (!d.founded) throw new Error('Open the studio first.')
     const b = BUILDINGS[d.tier]
-    if (!ROLE[c.role]) throw new Error('Pick a main skill.')
-    const name = clip(c.name.trim(), 16)
-    if (!name) throw new Error('Give them a name.')
+    const c = asCandidate(raw)
+    const terms = asTerms(o)
+    const { name } = c
+    const rate = o?.pay === undefined ? askOf(c) : asRate(o.pay)
+    if (applicantAnswer(c, rate).answer !== 'yes') throw new Error(`${name} doesn’t start for ${amount(rate)} a day.`)
     if (d.workers.length >= b.staff) throw new Error(`The ${b.name.toLowerCase()} has room for ${b.staff} people. Get a bigger building first.`)
+    if (c.legend && d.legends.includes(c.legend)) throw new Error(`There’s only one ${name}, and they’ve worked here already.`)
     const free = d.items.find((i) => i.item === 'desk' && !i.worker)
     const at = free ? null : findSpot('desk', d.items, d.tier)
     if (!free && !at) throw new Error('There’s no room for another desk. Move something first.')
-    this.spend(HIRE_FEE + (free ? 0 : ITEM.desk.price), free ? 'Hiring somebody' : 'Hiring somebody and their desk')
+    const cost = hireCost(d)
+    if (cost.fee + cost.desk) this.spend(cost.fee + cost.desk, free ? 'Hiring somebody' : 'Hiring somebody and their desk')
     const now = Date.now()
-    const id = randomUUID().slice(0, 8)
+    const id = newId()
     const w: Worker = {
-      id, name, role: c.role, look: c.look, car: c.car, traits: c.traits, model: o.model, effort: o.effort, hiredAt: now, wish: rollWorkspace(c.seed, c.role, c.traits), ownDesign: false, bought: ['mug'], savings: 0,
-      owed: 0, paid: 0, tokens: 0, jobs: 0, failed: 0, tools: 0, errors: 0, files: 0, added: 0, removed: 0, thoughts: 0, workMs: 0, papers: 0, lastWorkAt: now,
-      hunger: 20 + (c.seed % 30), thirst: 20 + (c.seed % 40), energy: 95, fun: 70, feedback: [], agents: [this.newAgent(name, c.role)]
+      id, name, role: c.role, look: c.look, car: c.car, traits: c.traits, ...terms, hiredAt: now, wish: { ...rollWorkspace(c.seed, c.role, c.traits), ...(c.motto ? { motto: c.motto } : {}) }, ownDesign: false, bought: ['mug'], savings: 0,
+      rate, owed: 0, paid: 0, raise: null, askedAt: now, askedWon: 0, morale: null, awards: [], won: 0, range: [], tokens: 0, jobs: 0, failed: 0, tools: 0, errors: 0, files: 0, added: 0, removed: 0, thoughts: 0, workMs: 0, papers: 0, lastWorkAt: now,
+      hunger: 20 + (c.seed % 30), thirst: 20 + (c.seed % 40), energy: 95, fun: 70, feedback: [], agents: [this.newAgent(name, c.role)], ...(c.legend ? { legend: c.legend } : {})
     }
+    if (c.legend) d.legends = [...d.legends, c.legend]
     d.workers.push(w)
+    d.hired++
     if (free) free.worker = id
-    else d.items.push({ id: randomUUID().slice(0, 8), item: 'desk', ...at!, turn: 0, tint: c.seed % 5, worker: id })
+    else d.items.push({ id: newId(), item: 'desk', ...at!, turn: 0, tint: c.seed % 5, worker: id })
     this.news('hire', `${name} joined as ${roleName(c.role)}`, id)
     this.changed()
     if (d.ownDesks) void this.design(w, false)
@@ -477,14 +730,14 @@ export class Office implements Studio {
     return n
   }
 
-  changeWorker(id: string, patch: Partial<Pick<Worker, 'name' | 'role' | 'model' | 'effort' | 'look' | 'car'>>): void {
+  changeWorker(id: string, patch: Partial<Pick<Worker, 'name' | 'role' | 'model' | 'effort' | 'look'>>): void {
     const w = this.worker(id)
     if (!w) throw new Error('They don’t work here any more.')
-    const name = patch.name === undefined ? w.name : clip(patch.name.trim(), 16)
+    const name = patch.name === undefined ? w.name : words(patch.name, 16)
     const role = patch.role ?? w.role
-    if (!name || !ROLE[role]) throw new Error('Give them a name and a main skill.')
+    if (!name || !Object.hasOwn(ROLE, role)) throw new Error('Give them a name and a main skill.')
     if (name !== w.name || role !== w.role) w.agents.push(this.newAgent(name, role))
-    Object.assign(w, patch, { name, role })
+    Object.assign(w, { name, role, ...asTerms({ model: patch.model ?? w.model, effort: patch.effort ?? w.effort }), ...(patch.look ? { look: asLook(patch.look) } : {}) })
     this.changed()
   }
 
@@ -499,6 +752,8 @@ export class Office implements Studio {
     this.live.delete(id)
     this.thoughts.delete(id)
     this.unsaved.delete(id)
+    this.net.forget(id)
+    for (const k of Object.keys(d.bonds)) if (k.split('|').includes(id)) delete d.bonds[k]
     rmSync(this.thoughtsFile(id), { force: true })
     this.news('leave', `${w.name} left the studio`)
     this.changed()
@@ -506,12 +761,12 @@ export class Office implements Studio {
   }
 
   /** Hunger and the rest, over the last `ms`. */
-  private live24(w: Worker, ms: number, now: number): void {
+  private live24(w: Worker, ms: number, now: number, open: boolean): void {
     const l = this.live.get(w.id)
     const toward = (v: number, to: number, by: number) => (v < to ? Math.min(to, v + by) : Math.max(to, v - by))
     // A longer gap was Switchboard being closed, not a long day.
-    let h = Math.min(ms, 5 * 60_000) / HOUR
-    if (!l?.working && now - w.lastWorkAt > HOME_MS) {
+    let h = Math.min(ms, CLOSED_MS) / HOUR
+    if (!l?.working && !open) {
       // At home they eat, sleep and play.
       h = ms / HOUR
       w.hunger = toward(w.hunger, 10, 90 * h)
@@ -534,23 +789,45 @@ export class Office implements Studio {
   did(id: string, gives: Partial<Record<'drink' | 'food' | 'fun' | 'rest' | 'chat' | 'calm', number>>): void {
     const w = this.worker(id)
     if (!w) return
-    w.thirst = bound(w.thirst - (gives.drink ?? 0))
-    w.hunger = bound(w.hunger - (gives.food ?? 0))
-    w.energy = bound(w.energy + (gives.rest ?? 0) * 0.4 + (gives.calm ?? 0) * 0.15)
-    w.fun = bound(w.fun + (gives.fun ?? 0) + (gives.chat ?? 0) * 0.6 + (gives.calm ?? 0) * 0.4)
+    const g = (k: keyof typeof gives) => bound(Number(gives?.[k]) || 0)
+    w.thirst = bound(w.thirst - g('drink'))
+    w.hunger = bound(w.hunger - g('food'))
+    w.energy = bound(w.energy + g('rest') * 0.4 + g('calm') * 0.15)
+    w.fun = bound(w.fun + g('fun') + g('chat') * 0.6 + g('calm') * 0.4)
     this.changed(400)
   }
 
-  /** Workers buy the next pieces of the desk they want, from what they saved. */
-  private shopping(w: Worker): void {
-    for (const p of PIECES) {
-      if (w.bought.includes(p)) continue
-      if (w.savings < PIECE_PRICE[p]) return
-      w.savings -= PIECE_PRICE[p]
-      w.bought.push(p)
-      this.news('desk', `${w.name} bought ${pieceName(p, w.wish)}`, w.id)
+  /** Two people had a chat in the view, and know each other a little better or worse. */
+  talked(a: string, b: string, o: { points: number; fact?: { id: string; teller: string }; used?: string }): void {
+    if (a === b || !this.worker(a) || !this.worker(b)) return
+    const now = Date.now()
+    const bond = (this.data.bonds[bondKey(a, b)] ??= { points: 0, talks: 0, lastAt: 0, facts: [] })
+    const more = Number.isFinite(o?.points) ? Math.max(-20, Math.min(20, o.points)) : 0
+    Object.assign(bond, { points: Math.max(-100, Math.min(1000, bond.points + more)), talks: bond.talks + 1, lastAt: now })
+    const f = o?.fact
+    if (f && typeof f.id === 'string' && /^[\w-]{1,40}$/.test(f.id) && (f.teller === a || f.teller === b) && !bond.facts.some((x) => x.id === f.id && x.teller === f.teller)) bond.facts = [...bond.facts, { id: f.id, teller: f.teller, at: now, used: null }].slice(-30)
+    const used = bond.facts.find((x) => x.id === o?.used)
+    if (used) used.used = now
+    this.changed(400)
+  }
+
+  /** People buy the next thing they'd like from what they saved, one on a payday, and keep something back. */
+  private shopping(o: Own & { savings: number; rate: number }, id: string, name: string, traits: Trait[]): void {
+    const spare = o.savings - reserveOf({ rate: o.rate, traits })
+    const want = nextWant({ ...o, id, traits })
+    if (want) {
+      if (spare < want.price) return
+      o.savings -= want.price
+      if (want.kind === 'piece') o.bought = [...o.bought, want.piece]
+      else if (want.kind === 'mod') o.car = { ...o.car, mods: { ...(o.car.mods ?? NO_MODS), ...want.mods } }
+      else o.car = { ...o.car, model: want.model, kind: CAR[want.model].kind, extra: 'none', mods: NO_MODS }
+      this.news(want.kind === 'piece' ? 'desk' : 'car', `${name} bought ${want.name}`, id)
+      return
     }
-    if (w.savings < REDECORATE) return
+    const w = this.worker(id)
+    // Claude may think up the new one, on the user's plan, so not whenever there's money.
+    if (!w || spare < REDECORATE || Date.now() - (w.redoneAt ?? w.hiredAt) < 30 * DAY) return
+    w.redoneAt = Date.now()
     w.savings -= REDECORATE
     if (this.data.ownDesks) void this.design(w, true)
     else w.wish = rollWorkspace(Date.now() % 1e9, w.role, w.traits)
@@ -559,8 +836,8 @@ export class Office implements Studio {
 
   /** Have Claude think up a worker's desk, in their voice. The dice's version stays if that fails. */
   private async design(w: Worker, again: boolean): Promise<void> {
-    const claude = this.claudePath()
-    const acc = this.accounts.pick()
+    const claude = this.world.claudePath()
+    const acc = this.world.accounts.pick()
     if (!claude || !acc || this.designing.has(w.id)) return
     this.designing.add(w.id)
     try {
@@ -569,9 +846,7 @@ export class Office implements Studio {
       if (usage) store.addStats(acc.id, { inputTokens: usage.input, outputTokens: usage.output, cacheReadTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite })
       w.wish = desk
       w.ownDesign = true
-      w.owed += n
       w.tokens += n
-      this.day().wages += n
       this.news('desk', `${w.name} designed their own desk`, w.id)
       this.changed()
     } catch (e) {
@@ -581,6 +856,147 @@ export class Office implements Studio {
     }
   }
 
+  /* ---------- Pay talks and awards ---------- */
+
+  /** Whoever earns clearly too little, or won the most awards, asks for more. */
+  private raises(now: number): void {
+    for (const w of this.data.workers) {
+      const ask = wantsRaise(w, this.data.workers, now)
+      if (!ask) continue
+      w.raise = { ...ask, at: now, rounds: 0 }
+      w.askedAt = now
+      w.askedWon = w.won
+      this.news('raise', `${w.name} asks for a raise: ${amount(ask.wants)} a day`, w.id)
+      this.write(w.id, 'raise', { n: amount(ask.wants) })
+      this.changed()
+    }
+  }
+
+  /** The player's answer to somebody who asked for a raise, and what they say to that. */
+  answerRaise(id: string, answer: 'accept' | 'refuse' | 'counter', offer?: number): Answer & { rate: number } {
+    const w = this.worker(id)
+    const r = w?.raise
+    if (!w || !r) throw new Error('They aren’t asking for a raise any more.')
+    const now = Date.now()
+    const done = (n: number, why: string) => { w.raise = null; w.morale = { at: now, n, why } }
+    let said: Answer
+    if (answer === 'accept') said = { answer: 'yes', wants: r.wants }
+    else if (answer === 'refuse') said = { answer: 'no', wants: r.wants }
+    else {
+      const pay = asRate(offer)
+      if (pay < w.rate) throw new Error(`${w.name} earns ${amount(w.rate)} already.`)
+      said = answerTo({ offer: pay, wants: r.wants, fair: r.why === 'awards' ? r.wants : fairRate(w), mood: moodOf(w, this.data, now).mood, now: w.rate })
+    }
+    if (said.answer === 'yes') {
+      w.rate = said.wants
+      done(answer === 'accept' ? 10 : 5, 'a raise')
+      this.news('raise', `${w.name} now earns ${amount(w.rate)} a day`, id)
+    } else if (said.answer === 'less') w.raise = { ...r, wants: Math.min(r.wants, said.wants), rounds: r.rounds + 1 }
+    else done(r.why === 'fair' ? -14 : -8, 'no raise')
+    this.changed()
+    return { ...said, rate: w.rate }
+  }
+
+  private tally(w: Worker, add: { changes?: number; applause?: number; tokens?: number }): void {
+    this.award(Date.now())
+    const h = (this.data.hour.by[w.id] ??= { changes: 0, applause: 0, tokens: 0 })
+    h.changes += add.changes ?? 0
+    h.applause += add.applause ?? 0
+    h.tokens += add.tokens ?? 0
+  }
+
+  /** When an hour is over, the best of it wins, if it was a working hour and somebody did something. */
+  private award(now: number): void {
+    const d = this.data
+    const { at, by } = d.hour
+    if (hourOf(now) === at) return
+    d.hour = { at: hourOf(now), by: {} }
+    if (!isWorkTime(d, at + HOUR / 2)) return
+    const best = d.workers.map((w) => ({ w, h: by[w.id] })).filter((x) => x.h && hourScore(x.h) > 0).sort((a, b) => hourScore(b.h) - hourScore(a.h) || a.h.tokens - b.h.tokens)[0]
+    if (!best) return
+    best.w.awards = [...best.w.awards, { at, ...best.h }].slice(-MAX_AWARDS)
+    best.w.won++
+    this.news('award', `${best.w.name} is employee of the hour`, best.w.id)
+    this.changed()
+  }
+
+  /* ---------- Between colleagues ---------- */
+
+  /** Somebody writes to the manager about something that really happened; not the same thing again and again. */
+  private write(from: string, kind: ChatKind, values: Record<string, string>): void {
+    const now = Date.now()
+    const key = `${from} ${kind}`
+    if (QUIET[kind] && now - (this.said.get(key) ?? 0) < QUIET[kind]) return
+    this.said.set(key, now)
+    this.data.chat = [...this.data.chat, { id: newId(), at: now, from, kind, values }].slice(-KEEP_CHAT)
+    this.changed()
+  }
+
+  /** Commands that have been running for a while. */
+  private longWaits(now: number): void {
+    for (const s of this.shifts.values()) {
+      if (s.job?.status !== 'running') continue
+      for (const c of s.calls.values()) {
+        if (c.told || !COMMAND_TOOLS.has(c.name) || now - c.at < WAITS_LONG || this.live.get(s.who)?.asking) continue
+        c.told = true
+        this.write(s.who, 'waiting', { job: s.job.title, n: String(Math.floor((now - c.at) / 60_000)) })
+      }
+    }
+  }
+
+  /** Notes for colleagues in what somebody just wrote. */
+  private notes(s: Shift, text: string): void {
+    const d = this.data
+    for (const { to, text: said } of notesIn(text, s.who, d.workers)) {
+      if (s.noted >= NOTES_A_JOB) return
+      if (d.notes.some((n) => n.from === s.who && n.to === to.id && n.text === said)) continue
+      s.noted++
+      d.notes = [...d.notes, { id: newId(), from: s.who, to: to.id, text: said, at: Date.now(), jobId: s.job!.id, read: null }].slice(-KEEP_NOTES)
+      this.changed()
+    }
+  }
+
+  /**
+   * Notes that wait for somebody, as they get them now. Only from the same session or folder: in a
+   * shared office, a note about one project has no business in another.
+   */
+  private readNotes(w: Worker, sessionId: string): string {
+    const d = this.data
+    const cwd = this.world.cwdOf(sessionId)
+    const list = d.notes.flatMap((note) => {
+      if (note.to !== w.id || note.read !== null) return []
+      const job = d.jobs.find((j) => j.id === note.jobId)
+      if (!job || (job.sessionId !== sessionId && (!cwd || this.world.cwdOf(job.sessionId) !== cwd))) return []
+      return [{ note, from: this.worker(note.from)?.name ?? job.who, job: job.title }]
+    }).slice(0, 5)
+    if (!list.length) return ''
+    for (const { note } of list) note.read = Date.now()
+    log({ kind: 'info', sessionId, summary: `Office: gave ${w.name} ${list.length === 1 ? 'a note' : `${list.length} notes`} from ${[...new Set(list.map((x) => x.from))].join(' and ')}` })
+    this.changed()
+    return passedOn(list)
+  }
+
+  /* ---------- What they made ---------- */
+
+  /** The folders its people worked in, the latest first. */
+  private folders(): string[] {
+    return outermost(this.worked.reverse().map((s) => this.world.cwdOf(s)))
+  }
+
+  repo(): Promise<Repo> {
+    return repoOf(this.data.edits, this.folders(), (id) => this.data.jobs.some((j) => j.id === id && j.status === 'running'))
+  }
+
+  repoFile(path: string): Promise<RepoText> {
+    return textOf(path, this.data.edits, this.folders())
+  }
+
+  portfolio(who: string): Promise<Portfolio> {
+    const p = who === MANAGER ? this.data.manager : this.worker(who)
+    if (!p) throw new Error('They don’t work here any more.')
+    return portfolioOf(who, p, this.data.jobs, this.data.edits, this.folders())
+  }
+
   /* ---------- Feedback ---------- */
 
   /**
@@ -588,29 +1004,24 @@ export class Office implements Studio {
    * step. Either way it goes in their file, which they get with every job from now on.
    */
   feedback(id: string, kind: Feedback['kind'], text: string, jobId: string | null, redo = false): Feedback['reached'] {
+    if (kind !== 'applause' && kind !== 'criticism') throw new Error('Applaud or criticise.')
     const d = this.data
     const w = this.worker(id)
     const file = w ?? (id === MANAGER ? d.manager : null)
     if (!file) throw new Error('They don’t work here any more.')
-    text = clip(text.replace(/\s+/g, ' ').trim(), 1000)
+    text = words(text, 1000)
     if (kind === 'criticism' && !text) throw new Error('Say what should be better, so they know how to improve.')
     const l = this.live.get(id)
     const job = d.jobs.find((j) => j.id === (jobId ?? l?.jobId)) ?? (w ? d.jobs.findLast((j) => j.worker === id) : undefined)
     // The manager's jobs are the sessions themselves.
     const now = !!l?.working && (w ? !jobId || jobId === l.jobId : d.sessions.includes(l.sessionId ?? ''))
-    const f: Feedback = { id: randomUUID().slice(0, 8), at: Date.now(), kind, text, job: job?.title ?? '', jobId: w ? job?.id ?? null : l?.sessionId ?? null, doing: now ? l!.label : '', reached: now ? 'waiting' : redo ? 'redo' : 'next' }
+    const f: Feedback = { id: newId(), at: Date.now(), kind, text, job: job?.title ?? '', jobId: w ? job?.id ?? null : l?.sessionId ?? null, doing: now ? l!.label : '', reached: now ? 'waiting' : redo ? 'redo' : 'next' }
     file.feedback.push(f)
     file.feedback.splice(0, file.feedback.length - 40)
     if (now) this.waiting.set(id, [...(this.waiting.get(id) ?? []), f])
-    if (job) {
-      if (kind === 'applause' && job.verdict !== 'applause') {
-        const bonus = job.tokens * APPLAUSE_PAY
-        d.funds += bonus
-        this.day().clients += bonus
-      }
-      job.verdict = kind
-    }
+    if (job) job.verdict = kind
     if (w) {
+      if (kind === 'applause') this.tally(w, { applause: 1 })
       w.fun = bound(w.fun + (kind === 'applause' ? 15 : -5))
       this.news(kind === 'applause' ? 'praise' : 'criticism', kind === 'applause' ? `You applauded ${w.name}` : `You criticised ${w.name}: “${clip(text, 80)}”`, id)
     }
@@ -643,33 +1054,61 @@ export class Office implements Studio {
   assign(sessionId: string, on: boolean): void {
     const d = this.data
     if (!d.founded || d.sessions.includes(sessionId) === on) return
+    if (on) this.see(sessionId)
     if (on) {
       d.sessions = [...d.sessions, sessionId].slice(-300)
       d.left = d.left.filter((s) => s !== sessionId)
     } else {
       d.sessions = d.sessions.filter((s) => s !== sessionId)
-      d.left = [...d.left, sessionId].slice(-100)
+      this.goodbye(sessionId)
     }
     this.changed()
+  }
+
+  /** Claude thinks a team works on this session, but it doesn't any more: say so with the next message. */
+  goodbye(sessionId: string): void {
+    this.data.left = [...this.data.left.filter((s) => s !== sessionId), sessionId].slice(-100)
   }
 
   /** Who works on a session's next message; null for just Claude. */
   team(sessionId: string): Team | null {
     const d = this.data
-    if (!d.founded) return null
-    return d.sessions.includes(sessionId) ? teamOf(d.workers) : d.left.includes(sessionId) ? LEFT : null
+    return d.founded && d.sessions.includes(sessionId) ? teamOf(d.workers) : d.left.includes(sessionId) ? LEFT : null
   }
 
   /** A CLI process started for this session and knows nothing yet. */
   joined(sessionId: string): void {
     this.briefed.delete(sessionId)
+    this.places.set(sessionId, new Places(this.data.workers))
+  }
+
+  knows(sessionId: string, types: string[]): void {
+    this.placesIn(sessionId).knows(types)
+  }
+
+  called(sessionId: string, type: string): string {
+    const w = this.places.get(sessionId)?.who(type, this.data.workers)
+    return w ? agentName(w) : type
+  }
+
+  private placesIn(sessionId: string): Places {
+    let p = this.places.get(sessionId)
+    if (!p) this.places.set(sessionId, (p = new Places(this.data.workers)))
+    return p
+  }
+
+  /** Who an agent is: by the job it has, or else by its type. */
+  private whoIs(sessionId: string, input: any): Worker | undefined {
+    const job = input.agent_id && this.data.jobs.findLast((j) => j.sessionId === sessionId && j.agentId === input.agent_id)
+    return (job && this.worker(job.worker)) || (input.agent_type ? this.placesIn(sessionId).who(String(input.agent_type), this.data.workers) : undefined)
   }
 
   /** Claude Code asks what a hook has to say. */
   hook(sessionId: string, id: string, input: any): Record<string, unknown> {
     const d = this.data
     const add = (hookEventName: string, additionalContext: string) => (additionalContext ? { hookSpecificOutput: { hookEventName, additionalContext } } : {})
-    const w = input.agent_type ? this.byAgent(input.agent_type) : undefined
+    const places = this.placesIn(sessionId)
+    const w = this.whoIs(sessionId, input)
     const size = Number(input.context_window?.context_window_size)
     if (size) for (const s of this.shifts.values()) if (s.sessionId === sessionId && (input.agent_id ? s.job?.agentId === input.agent_id : s.who === MANAGER)) s.window = size
     if (id === 'prompt' && !d.sessions.includes(sessionId)) {
@@ -682,19 +1121,27 @@ export class Office implements Studio {
       const key = teamOf(d.workers).key
       const full = this.briefed.get(sessionId) !== key
       this.briefed.set(sessionId, key)
-      return add('UserPromptSubmit', brief({ studio: d.name, workers: d.workers, live: (x) => this.live.get(x), jobs: d.jobs, sessionId, full, notes: d.manager.feedback.slice(-6) }))
+      places.heard(d.workers)
+      return add('UserPromptSubmit', brief({ studio: d.name, workers: d.workers, live: (x) => this.live.get(x), jobs: d.jobs, sessionId, full, notes: d.manager.feedback.slice(-6), places }))
     }
     if (id === 'before' && !input.agent_id) {
-      const why = notYourJob(String(input.tool_name), input.tool_input, d.workers)
-      return why ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } } : {}
+      // Once the session is taken away from the team, Claude may do everything itself again.
+      const why = d.sessions.includes(sessionId) ? notYourJob(String(input.tool_name), input.tool_input, d.workers, places) : null
+      if (why) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }
+      if (input.tool_name === 'SendMessage') return this.reach(sessionId, input.tool_input)
+      // Somebody hired or renamed since the process started goes by another name there.
+      const to = AGENT_TOOLS.has(String(input.tool_name)) ? places.who(String(input.tool_input?.subagent_type ?? ''), d.workers) : undefined
+      const type = to && places.of(to, true)
+      return type && type !== input.tool_input.subagent_type ? { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: placed(to, type, input.tool_input) } } : {}
     }
-    if (id === 'after' && !input.agent_id) return add('PostToolUse', atTheDesk(this.handOver(MANAGER, sessionId)))
+    if (id === 'after' && !input.agent_id) return add('PostToolUse', [d.sessions.includes(sessionId) ? places.news(d.workers) : '', atTheDesk(this.handOver(MANAGER, sessionId))].filter(Boolean).join('\n\n'))
     if (!w) return {}
-    if (id === 'start') return add('SubagentStart', personnelFile(w, d.workers.filter((o) => o !== w)))
+    const again = id === 'start' && d.jobs.some((j) => j.agentId === input.agent_id && (j.rounds > 1 || j.endedAt !== null))
+    if (id === 'start') return add('SubagentStart', [personnelFile(w, d.workers.filter((o) => o !== w), places.changed(w)), again ? '' : this.readNotes(w, sessionId)].filter(Boolean).join('\n\n'))
     if (id === 'after') {
       const list = this.handOver(w.id)
       if (list.length) log({ kind: 'info', sessionId, summary: `Office: told ${w.name} what you think of their work` })
-      return add('PostToolUse', atTheDesk(list))
+      return add('PostToolUse', [this.tooLong(w, input.agent_id), this.readNotes(w, sessionId), atTheDesk(list)].filter(Boolean).join('\n\n'))
     }
     if (id === 'stop') {
       const list = this.handOver(w.id)
@@ -706,6 +1153,40 @@ export class Office implements Studio {
     return {}
   }
 
+  /**
+   * Claude Code only finds agents by their id. The manager may use somebody's name: put the id of
+   * their job there. Notes that wait for them go along, because an agent that's picked up again
+   * doesn't get what the SubagentStart hook says.
+   */
+  private reach(sessionId: string, message: any): Record<string, unknown> {
+    const { jobs, workers } = this.data
+    const places = this.placesIn(sessionId)
+    const to = String(message?.to ?? '').trim().replace(/^@/, '')
+    const known = jobs.findLast((j) => j.agentId === to)
+    const w = known ? this.worker(known.worker) : workers.find((x) => x.name.toLowerCase() === to.toLowerCase()) ?? places.who(to, workers)
+    if (!to || !w) return {}
+    const mine = jobs.filter((j) => j.worker === w.id && j.sessionId === sessionId && j.agentId)
+    const job = known ?? mine.findLast((j) => j.status === 'running') ?? mine.at(-1)
+    const notes = job && typeof message.message === 'string' ? this.readNotes(w, sessionId) : ''
+    if (known && !notes) return {}
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(job
+      ? { updatedInput: { ...message, to: job.agentId, ...(notes ? { message: `${message.message}\n\n${notes}` } : {}) } }
+      : { permissionDecision: 'deny', permissionDecisionReason: places.of(w) ? `${w.name} hasn't had a job in this conversation yet, so there's nothing to follow up on. Give them one with the Agent tool: subagent_type "${agentName(w)}".` : tooNew(w) }) } }
+  }
+
+  /** Tell somebody who has been on a job for long, once, that others could take over part of it. */
+  private tooLong(w: Worker, agentId: unknown): string {
+    const s = [...this.shifts.values()].find((x) => x.who === w.id && x.job?.status === 'running' && x.job.agentId === agentId)
+    if (!s || s.nudged || Date.now() - s.startedAt < LONG_JOB_MS) return ''
+    const places = this.placesIn(s.sessionId)
+    const free = couldHelp(w, this.data.workers.filter((x) => x === w || places.of(x)), (id) => !!this.live.get(id)?.working)
+    if (!free.length) return ''
+    s.nudged = true
+    const minutes = Math.round((Date.now() - s.startedAt) / 60_000)
+    log({ kind: 'info', sessionId: s.sessionId, summary: `Office: ${w.name} has been on “${s.job!.title}” for ${minutes} minutes; asked them to hand some of it over` })
+    return handSomeOver(minutes, free)
+  }
+
   /** The conversation was summarised, and with it what the manager knew about the team. */
   compacted(sessionId: string): void {
     this.briefed.delete(sessionId)
@@ -713,7 +1194,7 @@ export class Office implements Studio {
 
   private at(id: string): Live {
     let l = this.live.get(id)
-    if (!l) this.live.set(id, (l = { ...NOBODY }))
+    if (!l) this.live.set(id, (l = { ...NOBODY, devices: [] }))
     return l
   }
 
@@ -722,13 +1203,15 @@ export class Office implements Studio {
     if (!this.data.founded) return
     let s = this.shifts.get(a.toolUseId)
     if (!s) {
-      const w = this.byAgent(a.type)
-      if (!w || a.status !== 'running') return
+      const places = this.placesIn(sessionId)
+      const w = places.who(a.type, this.data.workers)
+      // Somebody the process can't start never gets the job: the hook says so to the manager.
+      if (!w || a.status !== 'running' || !places.of(w)) return
       const job: Job = {
         id: a.toolUseId, worker: w.id, who: w.name, sessionId, agentId: a.taskId, title: clip(a.description, 90), brief: clip(String(input?.prompt ?? ''), 6000), status: 'running', startedAt: Date.now(), endedAt: null,
-        tokens: 0, tools: 0, errors: 0, rounds: 1, files: [], report: '', verdict: null, context: null
+        tokens: 0, tools: 0, errors: 0, rounds: 1, files: [], models: [], images: [], report: '', verdict: null, context: null
       }
-      s = { who: w.id, sessionId, job, text: '', calls: new Map(), startedAt: job.startedAt, tokens: 0, window: M }
+      s = { who: w.id, sessionId, job, text: '', calls: new Map(), message: '', nudged: false, startedAt: job.startedAt, window: M, devices: new Set(), wrong: 0, noted: 0 }
       this.shifts.set(a.toolUseId, s)
       this.data.jobs.push(job)
       this.data.jobs.splice(0, this.data.jobs.length - KEEP_JOBS)
@@ -738,7 +1221,8 @@ export class Office implements Studio {
     job.agentId = a.taskId ?? job.agentId
     if (a.status === 'running' && job.status !== 'running') {
       Object.assign(job, { status: 'running', endedAt: null, rounds: job.rounds + 1 })
-      Object.assign(s, { startedAt: Date.now(), tokens: 0, text: '' })
+      s.calls.clear()
+      Object.assign(s, { startedAt: Date.now(), text: '', nudged: false, devices: new Set(), wrong: 0, noted: 0 })
       this.begin(s)
     } else if (a.status !== 'running' && job.status === 'running') this.finish(s, a.status === 'completed' ? 'done' : a.status)
   }
@@ -750,7 +1234,8 @@ export class Office implements Studio {
     w.lastWorkAt = Date.now()
     const l = this.at(w.id)
     const screen: Screen = { kind: 'talk', title: job.rounds > 1 ? 'One more thing' : 'New job', lines: [job.title, '', ...job.brief.split('\n').slice(0, 40)].map((x) => clip(x, 200)), image: null, at: Date.now() }
-    Object.assign(l, { working: true, jobId: job.id, job: job.title, sessionId: s.sessionId, since: s.startedAt, doing: 'think', label: 'Reading the job', screens: [screen, ...l.screens].slice(0, 3), context: null, tokens: job.tokens })
+    Object.assign(l, { working: true, jobId: job.id, job: job.title, sessionId: s.sessionId, since: s.startedAt, doing: 'think', label: 'Reading the job', waiting: null, online: null, screens: [screen, ...l.screens].slice(0, 3), context: null, tokens: job.tokens, devices: this.devices(w.id) })
+    this.write(w.id, 'started', { job: job.title })
     this.changed()
     this.liveChanged()
   }
@@ -759,30 +1244,31 @@ export class Office implements Studio {
     const job = s.job!
     const w = this.worker(s.who)
     const now = Date.now()
+    s.calls.clear()
     Object.assign(job, { status, endedAt: now, report: clip(s.text || job.report, 12000) })
     if (w) {
       w.lastWorkAt = now
       w.workMs += now - s.startedAt
-      if (status === 'done') {
-        w.jobs++
-        const pay = s.tokens * JOB_PAY
-        this.data.funds += pay
-        this.day().clients += pay
-      } else if (status === 'failed') w.failed++
+      if (status === 'done') w.jobs++
+      else if (status === 'failed') w.failed++
+      this.write(w.id, status === 'done' ? 'finished' : status === 'failed' ? 'failed' : 'stopped', { job: job.title })
       this.news('job', status === 'done' ? `${w.name} finished “${job.title}”` : `${w.name} stopped at “${job.title}”`, w.id)
       const l = this.at(w.id)
       job.context = l.jobId === job.id ? l.context : job.context
       const other = [...this.shifts.values()].findLast((x) => x.who === w.id && x.job?.status === 'running')
       if (other) Object.assign(l, { jobId: other.job!.id, job: other.job!.title, sessionId: other.sessionId, since: other.startedAt })
-      else Object.assign(l, { working: false, doing: 'idle', label: '', asking: false })
+      else Object.assign(l, { working: false, doing: 'idle', label: '', waiting: null, online: null, asking: false })
+      if (other) this.settle(l, w.id)
+      l.devices = this.devices(w.id)
       // What didn't reach them in time is in their file for the next job.
       if (!other) for (const f of this.waiting.get(w.id) ?? []) f.reached = 'next'
       if (!other) this.waiting.delete(w.id)
     }
     // Follow-ups find the job by the same id, so keep recent ones.
+    let many = [...this.shifts.values()].filter((x) => x.job).length - 60
     for (const [id, x] of this.shifts) {
-      if (this.shifts.size <= 60) break
-      if (x.job && x.job.status !== 'running') this.shifts.delete(id)
+      if (many <= 0) break
+      if (x.job && x.job.status !== 'running' && this.shifts.delete(id)) many--
     }
     this.changed()
     this.liveChanged()
@@ -792,7 +1278,7 @@ export class Office implements Studio {
   private front(sessionId: string): Shift {
     const key = `front ${sessionId}`
     let s = this.shifts.get(key)
-    if (!s) this.shifts.set(key, (s = { who: MANAGER, sessionId, job: null, text: '', calls: new Map(), startedAt: Date.now(), tokens: 0, window: M }))
+    if (!s) this.shifts.set(key, (s = { who: MANAGER, sessionId, job: null, text: '', calls: new Map(), message: '', nudged: false, startedAt: Date.now(), window: M, devices: new Set(), wrong: 0, noted: 0 }))
     return s
   }
 
@@ -802,16 +1288,24 @@ export class Office implements Studio {
     const s = agent ? this.shifts.get(agent) : this.front(sessionId)
     if (!s) return
     const l = this.at(s.who)
+    if (item.role === 'assistant' && item.id !== s.message) {
+      // Claude only goes on once every call has its result, so whatever is still open got lost.
+      s.message = item.id
+      s.calls.clear()
+      this.waits(l, s.who)
+    }
     for (const b of item.blocks) {
       if (b.kind === 'thinking') {
         this.think(s, l, b.text)
         Object.assign(l, { doing: 'think', label: 'Thinking' })
       } else if (b.kind === 'text' && item.role === 'assistant') {
+        if (s.job) this.notes(s, b.text)
         // Words before the next step are a note to themselves; the last ones are the report.
         if (s.text) this.think(s, l, s.text)
         s.text = b.text
-        Object.assign(l, { doing: 'talk', label: s.who === MANAGER ? 'Talking to you' : 'Writing the report' })
-        this.show(l, { kind: 'talk', title: s.who === MANAGER ? 'Reply' : 'Report', lines: b.text.split('\n'), image: null, at: Date.now() })
+        // Whether it was the report only shows when the job ends right after it.
+        Object.assign(l, { doing: 'talk', label: s.who === MANAGER ? 'Talking to you' : 'Making a note' })
+        this.show(l, { kind: 'talk', title: s.who === MANAGER ? 'Reply' : 'Note', lines: b.text.split('\n'), image: null, at: Date.now() })
       } else if (b.kind === 'tool_use') this.uses(s, l, b.id, b.name, b.input)
       else if (b.kind === 'tool_result') this.gets(s, l, b.toolUseId, b.content, b.isError, b.media?.at(-1)?.kind === 'image' ? b.media.at(-1)!.src : null)
       else if (item.role === 'user' && b.kind === 'text' && s.who === MANAGER) {
@@ -820,14 +1314,47 @@ export class Office implements Studio {
       }
     }
     if (s.job) l.jobId = s.job.id
+    // Last words can come in after the job is over.
+    if (s.job && !l.working) Object.assign(l, { doing: 'idle', label: '', waiting: null, online: null })
     this.liveChanged()
+  }
+
+  /** The newest call somebody is waiting for, over everything they have open. */
+  private open(who: string): { call: Call; waiting: NonNullable<Live['waiting']> } | null {
+    let call: Call | undefined
+    for (const s of this.shifts.values()) if (s.who === who) for (const c of s.calls.values()) if (!call || c.at >= call.at) call = c
+    return call ? { call, waiting: { label: callLabel(call.name, call.input), since: call.at } } : null
+  }
+
+  /** What they wait for and are online for, from the calls that are open. */
+  private waits(l: Live, who: string): void {
+    l.waiting = this.open(who)?.waiting ?? null
+    let net: NetEntry | undefined
+    for (const s of this.shifts.values()) if (s.who === who) for (const c of s.calls.values()) for (const n of c.net) if (!net || n.at >= net.at) net = n
+    l.online = net ? { host: net.host, what: net.what, at: net.at } : null
+  }
+
+  /** Devices of everything somebody is working on. */
+  private devices(who: string): string[] {
+    return [...new Set([...this.shifts.values()].filter((s) => s.who === who && (!s.job || s.job.status === 'running')).flatMap((s) => [...s.devices]))]
+  }
+
+  /** After a result: back to the newest call that's still open, or to thinking. */
+  private settle(l: Live, who: string): void {
+    const o = this.open(who)
+    this.waits(l, who)
+    if (!o) return void Object.assign(l, { doing: 'think', label: 'Thinking' })
+    const { doing } = doingOf(o.call.name, o.call.input)
+    Object.assign(l, { doing, label: o.waiting.label })
+    this.show(l, screenFor(doing, o.call.name, o.call.input))
   }
 
   private think(s: Shift, l: Live, text: string): void {
     const t = text.trim()
-    if (!t) return
+    const file = s.who === MANAGER ? this.data.manager : this.worker(s.who)
+    // Last words of somebody who left aren't kept.
+    if (!t || !file) return
     const now = Date.now()
-    const file = this.worker(s.who) ?? this.data.manager
     const list = this.thoughtsOf(s.who)
     list.push({ at: now, text: clip(t, 6000), jobId: s.job?.id ?? s.sessionId, job: s.job?.title ?? 'Running the studio', then: '' })
     list.splice(0, list.length - KEEP_THOUGHTS)
@@ -840,6 +1367,8 @@ export class Office implements Studio {
   }
 
   thoughtsOf(id: string): Thought[] {
+    // The id becomes a part of a file's name.
+    if (id !== MANAGER && !this.worker(id)) return []
     let list = this.thoughts.get(id)
     if (!list) {
       list = []
@@ -863,23 +1392,35 @@ export class Office implements Studio {
   private uses(s: Shift, l: Live, id: string, name: string, input: any): void {
     if (s.text) this.think(s, l, s.text)
     s.text = ''
-    s.calls.set(id, { name, input })
-    const { doing, label: plain } = doingOf(name, input)
-    const label = AGENT_TOOLS.has(name) ? `Giving out a job: ${input?.description ?? ''}` : plain
+    s.calls.set(id, { name, input, at: Date.now(), net: this.net.begin(s.who, name, input), told: false })
+    for (const x of devicesOf(name, input)) s.devices.add(x)
+    const { doing } = doingOf(name, input)
+    const label = callLabel(name, input)
     const last = this.thoughts.get(s.who)?.at(-1)
-    if (last && !last.then && Date.now() - last.at < 10 * 60_000) last.then = clip(label, 160)
-    Object.assign(l, { doing, label: clip(label, 160) })
+    if (last && !last.then && Date.now() - last.at < 10 * 60_000) last.then = label
+    this.waits(l, s.who)
+    Object.assign(l, { doing, label, waiting: { label, since: Date.now() }, devices: this.devices(s.who) })
     this.show(l, screenFor(doing, name, input))
     if (s.job) s.job.tools++
     const w = this.worker(s.who)
-    if (w) w.tools++
+    if (!w) return
+    w.tools++
+    const kind = name.startsWith('mcp__') ? name.split('__')[1] : ['run', 'web', 'look', 'search'].includes(doing) ? doing : ''
+    if (kind) this.widen(w, kind)
+  }
+
+  /** Another kind of file or tool they've worked with. */
+  private widen(w: Worker, kind: string): void {
+    if (w.range.length < 40 && !w.range.includes(kind)) w.range.push(kind)
   }
 
   private gets(s: Shift, l: Live, id: string, content: string, failed: boolean, image: string | null): void {
     const c = s.calls.get(id)
     s.calls.delete(id)
     if (!c) return
+    this.net.end(c.net, c.name, c.input, content, failed)
     const w = this.worker(s.who)
+    if (s.job) this.tells(s, c, content, failed)
     if (failed) {
       if (s.job) s.job.errors++
       if (w) w.errors++
@@ -891,12 +1432,23 @@ export class Office implements Studio {
       const out = content.split('\n').map((x) => (doing === 'read' ? x.replace(/^\s*\d+[\t→]/, '') : x))
       this.show(l, { ...first, lines: [...first.lines, ...(failed ? ['! ' + out[0], ...out.slice(1)] : out)] })
     }
-    if (failed || !EDIT_TOOLS.has(c.name) || !s.job) return
+    this.settle(l, s.who)
+    if (failed) return
+    if (!EDIT_TOOLS.has(c.name)) return this.produced(s, c, content)
     const path = String(c.input?.file_path ?? c.input?.notebook_path ?? '')
     if (!path) return
     const parts = editLines(c.name, c.input)
     const added = parts.reduce((n, p) => n + p.added.length, 0)
     const removed = parts.reduce((n, p) => n + p.removed.length, 0)
+    const now = Date.now()
+    // What Claude changes itself, without a team, is a commit for each session and day.
+    const commit = s.job ? { commit: s.job.id, title: s.job.title } : { commit: `${s.sessionId} ${dayOf(now)}`, title: 'Changes Claude made itself' }
+    const full = isAbsolute(path) ? path : join(this.world.cwdOf(s.sessionId), path)
+    record(this.data.edits, { at: now, who: s.who, name: w?.name ?? 'Claude', ...commit, path: full, added, removed }, parts.flatMap((p) => [...p.removed.map((x) => '-' + x), ...p.added.map((x) => '+' + x)]))
+    emit({ type: 'officeRepo', office: this.place.id, path: full })
+    if (!s.job) return this.changed(1000)
+    if (added + removed >= BIG_CHANGE) this.write(s.who, 'bigChange', { job: s.job.title, file: basename(path), n: String(added + removed) })
+    if (MODEL_EXTS.includes(extname(path).slice(1).toLowerCase())) keep(s.job.models, full)
     let f = s.job.files.find((x) => x.path === path)
     if (!f) {
       s.job.files.push((f = { path, added: 0, removed: 0, edits: 0 }))
@@ -908,8 +1460,30 @@ export class Office implements Studio {
     if (w) {
       w.added += added
       w.removed += removed
+      this.tally(w, { changes: added + removed })
+      const ext = /\.([a-z0-9]{1,8})$/i.exec(path)?.[1].toLowerCase()
+      if (ext) this.widen(w, ext)
     }
     this.changed(1000)
+  }
+
+  /** What the manager hears about a step that's over. */
+  private tells(s: Shift, c: Call, output: string, failed: boolean): void {
+    const job = s.job!.title
+    const test = testResult(c.name, c.input, output, failed)
+    s.wrong = failed ? s.wrong + 1 : 0
+    if (test) this.write(s.who, test, { job })
+    if (s.wrong === STUCK_AT) this.write(s.who, 'stuck', { job, n: String(s.wrong) })
+    else if (s.wrong === 1 && !test) this.write(s.who, 'error', { job })
+  }
+
+  /** Pictures and 3D models a command or a connector wrote. */
+  private produced(s: Shift, c: Call, output: string): void {
+    if (!s.job) return
+    for (const { file } of producedFiles({ name: c.name, input: c.input, ts: c.at }, output, Date.now(), this.world.cwdOf(s.sessionId), [...IMAGE_EXTS, ...MODEL_EXTS])) {
+      keep(MODEL_EXTS.includes(extname(file).slice(1).toLowerCase()) ? s.job.models : s.job.images, file)
+      this.changed(1000)
+    }
   }
 
   /** Put something on the monitors: the same thing again replaces itself. */
@@ -923,7 +1497,8 @@ export class Office implements Studio {
   usage(sessionId: string, messageId: string, u: any, agent?: string): void {
     const d = this.data
     if (!d.founded || !u) return
-    const total = (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0)
+    this.see(sessionId)
+    const total = tokensOf(u)
     const more = total - (this.counted.get(messageId) ?? 0)
     if (more <= 0) return
     this.counted.set(messageId, total)
@@ -931,19 +1506,16 @@ export class Office implements Studio {
     const s = agent ? this.shifts.get(agent) : this.front(sessionId)
     const w = s && this.worker(s.who)
     if (s) this.at(s.who).context = Math.min(1, total / s.window)
+    if (s) this.net.claude(s.who, messageId, total)
+    // Every token is income, whoever used it.
+    d.earned += more
     if (w && s?.job) {
-      w.owed += more
       w.tokens += more
       w.energy = bound(w.energy - more / (3 * M))
       s.job.tokens += more
-      s.tokens += more
       this.at(w.id).tokens = s.job.tokens
-      this.day().wages += more
-    } else {
-      d.overhead += more
-      if (!agent) d.manager.tokens += more
-      this.day().overhead += more
-    }
+      this.tally(w, { tokens: more })
+    } else if (!agent) d.manager.tokens += more
     this.changed(700)
     this.liveChanged()
   }
@@ -951,21 +1523,26 @@ export class Office implements Studio {
   /** What a session is up to: whether the manager works, and who waits for an answer. */
   runtime(rt: SessionRuntime): void {
     if (!this.data.founded) return
+    if (rt.status !== 'idle') this.see(rt.sessionId)
     const working = ['starting', 'running', 'waiting'].includes(rt.status)
     const was = this.busy.has(rt.sessionId)
     const l = this.at(MANAGER)
     const before = JSON.stringify([l.working, l.asking, l.sessionId])
     if (working) {
       this.busy.add(rt.sessionId)
-      if (!was) Object.assign(l, { since: Date.now(), doing: 'think', label: 'Reading your message' })
+      if (!was) Object.assign(l, { since: Date.now(), ...(l.waiting ? {} : { doing: 'think', label: 'Reading your message' }) })
     } else {
       this.busy.delete(rt.sessionId)
+      this.shifts.get(`front ${rt.sessionId}`)?.calls.clear()
+      this.shifts.get(`front ${rt.sessionId}`)?.devices.clear()
+      l.devices = this.devices(MANAGER)
+      this.waits(l, MANAGER)
       if (was) this.data.manager.jobs++
     }
     l.working = this.busy.size > 0
     l.sessionId = working ? rt.sessionId : l.working ? [...this.busy][this.busy.size - 1] : l.sessionId
     if (!l.working) {
-      Object.assign(l, { doing: 'idle', label: '' })
+      Object.assign(l, { doing: 'idle', label: '', waiting: null, online: null })
       for (const f of this.waiting.get(MANAGER) ?? []) f.reached = 'next'
       this.waiting.delete(MANAGER)
     }
@@ -995,11 +1572,31 @@ export class Office implements Studio {
     this.flush()
   }
 
-  /** The name Claude Code knows a worker by. */
-  agentOf(id: string): string | null {
-    const w = this.worker(id)
-    return w ? agentName(w) : null
-  }
+}
+
+/** Remember a file somebody made, once. */
+function keep(list: string[], file: string): void {
+  if (!list.includes(file) && list.length < 40) list.push(file)
+}
+
+const callLabel = (name: string, input: any): string => clip(AGENT_TOOLS.has(name) ? `Giving out a job: ${input?.description ?? ''}` : doingOf(name, input).label, 160)
+
+/** A place in the grid, from whatever the view sent. */
+function spotIn(item: string, p: { x: number; y: number; turn: number; tint: number }): { x: number; y: number; turn: number; tint: number } {
+  if (![p.x, p.y].every(Number.isInteger)) throw new Error('That’s outside the building.')
+  const below = (n: number, max = 1) => (Number.isInteger(n) && n >= 0 && n < max ? n : 0)
+  return { x: p.x, y: p.y, turn: below(p.turn, ITEM[item].turns), tint: below(p.tint, ITEM[item].tints) }
+}
+
+/** What was paid for in a piece, without its colours. */
+function kindOf(p: Piece, w: Workspace): string {
+  const v = w[p]
+  if (p === 'toys') return [...w.toys].sort().join()
+  if (p === 'mug' || p === 'strip') return v ? 'yes' : 'no'
+  if (p === 'keyboard') return `${w.keyboard.size} ${!!w.keyboard.glow}`
+  if (p === 'pad') return `${w.pad.pattern} ${w.pad.wide}`
+  if (p === 'mouse') return w.mouse.shape
+  return typeof v === 'string' ? v : (v as { style?: string } | null)?.style ?? 'none'
 }
 
 /** What a tool call puts on the monitor. */

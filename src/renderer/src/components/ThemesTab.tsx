@@ -2,7 +2,7 @@
 // export and edit custom themes. Custom themes are JSON files; the editor writes them as you go
 // and the whole app previews the theme live.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUp, BookOpen, ChevronRight, Copy, Download, ExternalLink, FolderOpen, Pencil, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react'
+import { ArrowLeft, ArrowUp, BookOpen, ChevronDown, ChevronRight, Copy, Download, ExternalLink, FolderOpen, Pencil, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react'
 import guide from '../../../../docs/THEMES.md?raw'
 import type { Settings } from '../../../shared/types'
 import { api } from '../api'
@@ -11,6 +11,7 @@ import {
   BUILTINS, COLOR_GROUPS, activeThemeId, allThemes, findTheme, resolveTheme, themeToData, toHex,
   type ColorKey, type Density, type ResolvedTheme, type ThemeData
 } from '../theme'
+import { EditDiff } from './Code'
 import { Markdown } from './Markdown'
 
 const save = (patch: Partial<Settings>) => api.setSettings(patch).catch((e) => useApp.getState().showToast(e.message))
@@ -335,6 +336,9 @@ function NumberField({ id, label, value, base, min, max, step, unit, onChange }:
   )
 }
 
+const FORMAT = "return d.toLocaleDateString('en', { day: 'numeric', month: 'long' })"
+const PREVIEW_EDIT = [{ before: `export function formatDate(d: Date) {\n  ${FORMAT}\n}`, after: `export function formatDay(d: Date) {\n  ${FORMAT}\n}` }]
+
 /** A small conversation drawn with the app's real styles, so every colour shows up while editing. */
 function LivePreview() {
   return (
@@ -353,15 +357,12 @@ function LivePreview() {
           </div>
           <div className="tool-card done">
             <div className="tool-head" style={{ cursor: 'default' }}>
-              <ChevronRight size={13} />
+              <ChevronDown size={13} />
               <span className="tool-name">Edit</span>
               <span className="tool-summary">src/dates.ts</span>
             </div>
             <div className="tool-body">
-              <div className="diff">
-                <div className="diff-del">- export function formatDate(d: Date) {'{'}</div>
-                <div className="diff-add">+ export function formatDay(d: Date) {'{'}</div>
-              </div>
+              <EditDiff path="src/dates.ts" edits={PREVIEW_EDIT} />
             </div>
           </div>
           <div className="notice warn">A warning notice</div>

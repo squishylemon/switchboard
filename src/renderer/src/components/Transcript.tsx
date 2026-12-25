@@ -5,9 +5,13 @@ import type { Block, SessionRuntime, TokenUsage, TranscriptItem } from '../../..
 import { useApp } from '../state'
 import { AGENT_TOOLS } from '../../../shared/tools'
 import { buildTurns, fmtDuration, summarizeTurn, type ToolResult, type ToolUse, type Turn, type TurnList } from '../turns'
-import { accountColor, fmtTokens, toolSummary, usageTitle, usageTotal } from '../util'
+import { numbered } from '../code/lines'
+import { langOfFile } from '../code/langs'
+import { accountColor, basename, fmtTokens, toolSummary, usageTitle, usageTotal } from '../util'
 import { AgentCard } from './AgentCard'
 import { AnimatedNumber } from './AnimatedNumber'
+import { CodeBlock, EditDiff, Patch } from './Code'
+import { Guard, Plain, plainOf, Unshown } from './Guard'
 import { Markdown } from './Markdown'
 import { Lightbox, MediaStrip } from './Media'
 
@@ -23,34 +27,56 @@ function toolIcon(name: string) {
   return <Wrench size={14} />
 }
 
-export function ToolInput({ name, input }: { name: string; input: any }) {
-  if (input && typeof input === 'object') {
-    if ((name === 'Edit' || name === 'MultiEdit') && ('old_string' in input || 'edits' in input)) {
-      const edits = input.edits ?? [{ old_string: input.old_string, new_string: input.new_string }]
-      return (
-        <div className="diff">
-          {edits.map((e: any, i: number) => (
-            <div key={i} className="diff-hunk">
-              {String(e.old_string ?? '').split('\n').map((l: string, j: number) => (
-                <div key={'o' + j} className="diff-del">- {l}</div>
-              ))}
-              {String(e.new_string ?? '').split('\n').map((l: string, j: number) => (
-                <div key={'n' + j} className="diff-add">+ {l}</div>
-              ))}
-            </div>
-          ))}
-        </div>
-      )
-    }
-    if (name === 'Write' && typeof input.content === 'string') {
-      return <pre className="tool-pre">{input.content.length > 8000 ? input.content.slice(0, 8000) + '\n…' : input.content}</pre>
-    }
-    if ((name === 'Bash' || name === 'PowerShell') && typeof input.command === 'string') {
-      return <pre className="tool-pre">$ {input.command}</pre>
-    }
+/** What a tool is asked to do: a diff, a file, a command, or its input as JSON. */
+export const ToolInput = memo(function ToolInput(p: { name: string; input: any }) {
+  return <Guard on={p.input} fallback={() => <Plain text={p.input} />}><Input {...p} /></Guard>
+})
+
+function Input({ name, input }: { name: string; input: any }) {
+  const edits = useMemo(() => {
+    if ((name !== 'Edit' && name !== 'MultiEdit') || !input || typeof input !== 'object' || !('old_string' in input || Array.isArray(input.edits))) return null
+    return (input.edits ?? [input]).map((e: any) => ({ before: String(e?.old_string ?? ''), after: String(e?.new_string ?? '') }))
+  }, [name, input])
+  const path = String(input?.file_path ?? input?.notebook_path ?? '')
+  if (edits) return <EditDiff path={path} edits={edits} />
+  if (name === 'Write' && typeof input?.content === 'string') return <CodeBlock code={input.content.replace(/\n$/, '')} lang={langOfFile(path)} name={path && basename(path)} title={path} />
+  if (name === 'NotebookEdit' && typeof input?.new_source === 'string') return <CodeBlock code={input.new_source} lang={input.cell_type === 'markdown' ? 'markdown' : 'python'} name={path && basename(path)} title={path} />
+  if ((name === 'Bash' || name === 'PowerShell') && typeof input?.command === 'string') {
+    return <CodeBlock code={input.command} lang={name === 'Bash' ? 'shellscript' : 'powershell'} label={name} first={null} wrap className={name === 'Bash' ? 'command' : 'command ps'} />
   }
-  return <pre className="tool-pre">{JSON.stringify(input, null, 2)}</pre>
+  return <CodeBlock code={JSON.stringify(input, null, 2) ?? ''} lang="json" first={null} wrap />
 }
+
+/** What came back: the file that was read, a patch or JSON in colour, anything else as it is. */
+const ToolOutput = memo(function ToolOutput({ block, result }: { block: ToolUse; result: ToolResult }) {
+  const text = result.content
+  const path = String((block.input as any)?.file_path ?? '')
+  const shown = useMemo(() => {
+    if (result.isError || !text) return null
+    const file = block.name === 'Read' ? numbered(text) : null
+    if (file) return { file }
+    // On Windows, git often warns about line endings first.
+    if (/^(warning: .*\r?\n)*diff --git /.test(text)) return { patch: text.trimEnd() }
+    if (text.length < 200_000 && /^\s*[[{]/.test(text)) {
+      try {
+        JSON.parse(text)
+        return { json: text.trim() }
+      } catch { /* not JSON after all */ }
+    }
+    return null
+  }, [block.name, text, result.isError])
+  if (shown?.file) {
+    return (
+      <>
+        <CodeBlock code={shown.file.code} lang={langOfFile(path)} name={path && basename(path)} title={path} first={shown.file.first} />
+        {shown.file.rest && <pre className="tool-pre">{shown.file.rest}</pre>}
+      </>
+    )
+  }
+  if (shown?.patch) return <Patch text={shown.patch} />
+  if (shown?.json) return <CodeBlock code={shown.json} lang="json" first={null} wrap />
+  return <pre className={`tool-pre ${result.isError ? 'err' : ''}`}>{text || (result.media ? '(image)' : '(no output)')}</pre>
+})
 
 const ToolCard = memo(function ToolCard({ block, result, live }: { block: ToolUse; result?: ToolResult; live: boolean }) {
   const [open, setOpen] = useState(false)
@@ -76,7 +102,7 @@ const ToolCard = memo(function ToolCard({ block, result, live }: { block: ToolUs
           {result && (
             <>
               <div className="tool-section-label">{result.isError ? 'Error' : 'Output'}</div>
-              <pre className={`tool-pre ${result.isError ? 'err' : ''}`}>{result.content || (result.media ? '(image)' : '(no output)')}</pre>
+              <ToolOutput block={block} result={result} />
             </>
           )}
         </div>
@@ -156,7 +182,13 @@ function Notice({ item }: { item: TranscriptItem }) {
   )
 }
 
-export function Step({ item, turn, live }: { item: TranscriptItem; turn: Turn; live: boolean }) {
+interface StepProps { item: TranscriptItem; turn: Turn; live: boolean }
+/** One message. If it can't be drawn, only this one is missing. */
+export function Step(p: StepProps) {
+  return <Guard on={p.item} fallback={() => <Unshown text={() => plainOf(p.item, p.turn.results)} />}><Message {...p} /></Guard>
+}
+
+function Message({ item, turn, live }: StepProps) {
   if (item.role === 'notice') return <Notice item={item} />
   if (item.role === 'user') return <UserMessage blocks={item.blocks} />
   return (
@@ -206,7 +238,7 @@ const TurnView = memo(function TurnView({ turn, live, stick }: { turn: Turn; liv
 
   return (
     <div className="turn">
-      {turn.prompt && <UserMessage blocks={turn.prompt.blocks} />}
+      {turn.prompt && <Step item={turn.prompt} turn={turn} live={live} />}
       {summary?.collapsible && (
         <button className="turn-summary" onClick={toggle} aria-expanded={open} title={open ? 'Hide the steps' : 'Show everything Claude did'}>
           <CircleCheck size={14} className="turn-summary-icon" />
@@ -345,7 +377,9 @@ export function Transcript({ items, runtime }: { items: TranscriptItem[]; runtim
           </button>
         )}
         {turns.slice(from).map((t, i) => (
-          <TurnView key={t.start} turn={t} live={live && from + i === turns.length - 1} stick={stick} />
+          <Guard key={t.start} on={t} fallback={() => <Unshown what="This part of the conversation" text={() => [...(t.prompt ? [t.prompt] : []), ...t.steps].map((s) => plainOf(s, t.results)).join('\n\n')} />}>
+            <TurnView turn={t} live={live && from + i === turns.length - 1} stick={stick} />
+          </Guard>
         ))}
         {runtime?.partial ? <Streaming text={runtime.partial} /> : null}
         {runtime?.pending.length ? (

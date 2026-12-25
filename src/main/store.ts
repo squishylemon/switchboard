@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Account, AccountUsage, DayStats, Project, Settings } from '../shared/types'
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
+import type { Waiting } from './continuing'
 
 interface Persisted {
   version: 1
@@ -14,6 +15,8 @@ interface Persisted {
   /** Sessions put in a project by hand: session → project ('' = kept out of every project). */
   sessionProjects: Record<string, string>
   usage: Record<string, AccountUsage>
+  /** Sessions that wait for a usage limit to reset. */
+  continuing: Record<string, Waiting>
   /** accountId → YYYY-MM-DD → stats */
   stats: Record<string, Record<string, DayStats>>
   rr: number
@@ -32,6 +35,7 @@ const defaults = (): Persisted => ({
     sharedDir: defaultSharedDir(),
     strategy: 'session-least-used',
     autoFailover: true,
+    autoContinue: true,
     defaultModel: 'default',
     defaultEffort: 'default',
     defaultPermissionMode: 'default',
@@ -48,13 +52,15 @@ const defaults = (): Persisted => ({
     keepAwake: true,
     updateChannel: 'stable',
     autoUpdate: true,
-    autoUpdateClaude: true
+    autoUpdateClaude: true,
+    officeMode: 'separate'
   },
   accounts: [],
   sessionAccounts: {},
   projects: [],
   sessionProjects: {},
   usage: {},
+  continuing: {},
   stats: {},
   rr: 0,
   ui: { background: '#181818', titleBar: { color: '#181818', symbolColor: '#e8e8e8' } }
@@ -73,9 +79,11 @@ class Store {
     this.file = join(dir, 'state.json')
     this.data = defaults()
     this.isNew = !existsSync(this.file)
-    if (!this.isNew) {
+    // The copy from the last good start is for when the file got damaged.
+    const copy = join(dir, 'state-last.json')
+    for (const file of this.isNew ? [] : [this.file, copy]) {
       try {
-        const loaded = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Persisted>
+        const loaded = JSON.parse(readFileSync(file, 'utf8')) as Partial<Persisted>
         const d = defaults()
         this.data = {
           ...d,
@@ -88,24 +96,48 @@ class Store {
           },
           ui: { ...d.ui, ...(loaded.ui || {}) }
         } as Persisted
+        if (file === this.file) this.keep(file, copy)
+        // Those may have gone on since the copy was made, or been called off.
+        else this.data.continuing = {}
+        break
       } catch (e) {
-        console.error('state.json unreadable, starting fresh', e)
+        console.error(`${file} unreadable`, e)
+        if (file === this.file) this.keep(file, `${file}.broken-${Date.now()}`)
       }
     }
   }
 
-  save(): void {
+  private keep(file: string, to: string): void {
+    try {
+      copyFileSync(file, to)
+    } catch (e) {
+      console.error(`couldn't copy ${file}`, e)
+    }
+  }
+
+  save(within = 300): void {
     if (this.timer) return
     this.timer = setTimeout(() => {
       this.timer = null
       this.flush()
-    }, 300)
+    }, within)
   }
 
   flush(): void {
     const tmp = this.file + '.tmp'
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2))
-    renameSync(tmp, this.file)
+    // On Windows, a virus scanner or a backup can hold the file for a moment.
+    for (let left = 5; ; left--) {
+      try {
+        writeFileSync(tmp, JSON.stringify(this.data, null, 2))
+        return renameSync(tmp, this.file)
+      } catch (e) {
+        if (!left) {
+          console.error('state.json couldn’t be saved, trying again soon', e)
+          return this.save(5000)
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+      }
+    }
   }
 
   addStats(accountId: string, delta: Partial<DayStats>): void {

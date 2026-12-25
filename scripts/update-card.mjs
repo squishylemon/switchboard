@@ -1,8 +1,8 @@
 // The card that the Windows installer shows while an update installs (build/installer.nsh), as pictures
 // for screens at 100, 125, 150 and 200%: npx electron scripts/update-card.mjs
-// It's the window of src/renderer/splash.html, which is on the screen right before it.
+// Each edition has its own, with its name. It's the window of src/renderer/splash.html, which is on the screen right before it.
 import { app, BrowserWindow } from 'electron'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = join(import.meta.dirname, '..')
@@ -44,13 +44,13 @@ function bmp(pixels, w, h) {
 
 async function draw() {
   const html = readFileSync(join(root, 'src/renderer/splash.html'), 'utf8').replace(/<script[^]*?<\/script>/, '').replace(/<meta\s+http-equiv[^>]*>/, '')
-  for (const percent of [100, 125, 150, 200]) {
+  for (const [name, dir] of [['Switchboard', 'build/update'], ['Switchboard Lite', 'build/update/lite']]) for (const percent of [100, 125, 150, 200]) {
     const [w, h] = [(W * percent) / 100, (H * percent) / 100]
     const win = new BrowserWindow({ width: w, height: h, useContentSize: true, frame: false, show: false, webPreferences: { offscreen: true } })
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
     win.webContents.setZoomFactor(percent / 100)
     await win.webContents.executeJavaScript(`
-      document.querySelector('#title').textContent = 'Updating Switchboard'
+      document.querySelector('#title').textContent = 'Updating ${name}'
       document.querySelector('#detail').textContent = 'Installing the update. It opens again by itself.'
       document.querySelector('.bar').className = 'bar'
       document.querySelector('.bar').style = 'width: 100%; transition: none'
@@ -59,10 +59,11 @@ async function draw() {
     const picture = await win.webContents.capturePage()
     const size = picture.getSize()
     if (size.width !== w || size.height !== h) throw new Error(`${size.width}×${size.height} instead of ${w}×${h}`)
-    const file = join(root, `build/update/${percent}.bmp`)
+    mkdirSync(join(root, dir), { recursive: true })
+    const file = join(root, `${dir}/${percent}.bmp`)
     writeFileSync(file, bmp(picture.toBitmap(), w, h))
     if (process.argv.includes('--png')) writeFileSync(file.replace('.bmp', '.png'), picture.toPNG())
-    console.log(`${percent}%: ${w}×${h}`)
+    console.log(`${name} ${percent}%: ${w}×${h}`)
     win.destroy()
   }
 }

@@ -148,6 +148,8 @@ Each colour also becomes a CSS variable. You can use the variables in your own C
 | `diffRemoveBackground` | `--diff-del-bg` | Background of removed lines. |
 | `diffRemoveText` | `--diff-del-text` | Text of removed lines. |
 
+The colours inside code (keywords, strings, comments) are VS Code's Dark+ or Light+, whichever suits your `codeBackground`. Switchboard makes them lighter or darker where they'd be hard to read on it, or on the added and removed lines.
+
 ### Other
 
 | Key | CSS variable | Used for |
@@ -229,7 +231,7 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.usage-event`, `.usage-event.reset` | A special usage event, and free limit resets. |
 | `.room` | The area around the pixel-art room. |
 | `.office` | The office. Its wood and paper look the same in every theme. |
-| `.diff-add`, `.diff-del` | Added and removed lines in diffs. |
+| `.code-text .add`, `.code-text .del` | Added and removed lines in edits and diffs. |
 | `.composer` | The message box. |
 | `.composer-foot` | The row under it: folder, project, account, mode, model, fast mode. |
 | `.send-btn`, `.stop-btn` | Send and Stop. |

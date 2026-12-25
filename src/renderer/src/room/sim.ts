@@ -107,6 +107,8 @@ export interface Mood {
   busy: boolean
   waiting: boolean
   error: boolean
+  /** Stopped by a usage limit, until it resets: nothing to cheer about, and nothing wrong. */
+  resting: boolean
   /** Claude is writing a message right now. */
   talking: boolean
 }
@@ -155,7 +157,7 @@ export class RoomSim {
 
   private cards: Card[] = []
   private bits: Bit[] = []
-  private mood: Mood = { busy: false, waiting: false, error: false, talking: false }
+  private mood: Mood = { busy: false, waiting: false, error: false, resting: false, talking: false }
   private message: { lines: string[]; t: number } | null = null
   private photo: { el: CanvasImageSource; w: number; h: number } | null = null
   private flash = 0
@@ -303,7 +305,7 @@ export class RoomSim {
     if (this.mood.busy && !m.busy) {
       // The turn is over: nothing in the queue is still running.
       for (const t of this.me.queue) t.done = true
-      if (!m.error) this.me.cheerT = 3.2
+      if (!m.error && !m.resting) this.me.cheerT = 3.2
       this.idleT = 0
     }
     this.mood = m

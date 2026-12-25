@@ -488,13 +488,13 @@ export class Extensions {
 
   /** Run a claude command to its end and return what it printed. */
   private run(args: string[], env: NodeJS.ProcessEnv, opts: { shown?: string; timeout?: number } = {}): Promise<string> {
-    const { cmd, args: full } = launchCommand(this.claude(), args)
+    const cwd = this.state.cwd && existsSync(this.state.cwd) ? this.state.cwd : homedir()
+    const { cmd, args: full } = launchCommand(this.claude(), args, cwd)
     // npm's claude.cmd goes through cmd.exe, which would act on these.
     if (cmd !== this.claude() && args.some((a) => /[&|<>^%!]/.test(a))) {
       throw new Error('This Claude Code install can’t take the characters & | < > ^ % ! from Switchboard. Add it with “claude mcp add” in a terminal.')
     }
     log({ kind: 'spawn', procId: 'claude', accountId: this.state.accountId, summary: `claude ${opts.shown ?? args.join(' ')}` })
-    const cwd = this.state.cwd && existsSync(this.state.cwd) ? this.state.cwd : homedir()
     return new Promise((resolve, reject) => {
       const child = execFile(cmd, full, { cwd, env, windowsHide: true, timeout: opts.timeout ?? 60000, maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
         if (!err) return resolve(stdout)

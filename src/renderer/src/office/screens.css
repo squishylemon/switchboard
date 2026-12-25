@@ -1,0 +1,111 @@
+/*
+ * The player's own monitor with Hallway on it, and what goes through the cables.
+ * Hallway is a program, not a piece of the office: it has its own colours and the app's normal type.
+ */
+.hw-desk { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; margin: 0 6px 4px; padding: 10px 8px 0; overflow: hidden; }
+.hw-monitor { flex: 1; min-height: 0; width: 100%; display: flex; padding: 7px 7px 11px; background: #262a35; box-shadow: 0 0 0 var(--px) #12141b, inset 0 var(--px) 0 #434a5c; }
+.hw-stand { flex: none; width: 74px; height: 14px; background: linear-gradient(90deg, transparent 22px, #343a49 22px 52px, transparent 52px) 0 0 / 100% 9px no-repeat, linear-gradient(#262a35, #262a35) 0 9px / 100% 5px no-repeat; }
+.hw-things { flex: none; display: flex; align-items: center; gap: 12px; height: 46px; }
+@container office (max-height: 620px) { .hw-things { display: none; } .hw-stand { height: 8px; } .hw-desk { padding-top: 6px; } }
+
+.hw {
+  --bg: #fbf8f1; --surface: #fffdf8; --raised: #ffffff; --text: #2e2838; --muted: #675c74; --faint: #675c74; --border: #e2d9e6; --border-strong: #a99cb5; --hover: #f1ebf3;
+  --accent: #6a4a8c; --accent-hover: #573b75; --accent-text: #ffffff; --control: #6a4a8c; --control-soft: #efe6f7; --danger: #a3302a; --danger-soft: #f8e4e1; --radius: 6px; --code-bg: #efe9f2; --code-text: #4b3a63; --ink2: #675c74;
+  flex: 1; min-width: 0; min-height: 0; container: hw / inline-size; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.45; user-select: text;
+}
+.hw button { cursor: pointer; }
+.hw-bar { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 5px 10px; background: #4b3a63; color: #fff; }
+.hw-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #d9cfe3; }
+.hw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.hw-list { flex: none; overflow: auto hidden; display: flex; background: #efe9f2; box-shadow: inset 0 -1px 0 var(--border); }
+.hw-list button { flex: none; position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 4px 5px; border: 0; background: none; text-align: left; }
+.hw-list button:hover { background: #e4dbea; }
+.hw-list button[aria-current] { background: var(--bg); box-shadow: inset 0 -3px 0 var(--accent); }
+.hw-list .o-face, .hw-msg > .o-face { width: 36px !important; height: auto !important; margin: 2px; outline-width: 1px; }
+.hw-all { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin: 2px; background: #d9cbe4; color: #4b3a63; font-size: 18px; font-weight: 700; }
+.hw-who { display: none; flex: 1; min-width: 0; }
+.hw-who > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-who span { font-size: 11.5px; color: var(--muted); }
+.hw-new { position: absolute; top: 3px; right: 3px; min-width: 18px; padding: 0 5px; border-radius: 9px; background: #a3302a; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.hw-list::-webkit-scrollbar { height: 7px; }
+@container hw (max-width: 499px) { .hw-list .o-face, .hw-list .hw-all { width: 32px !important; height: 32px !important; } }
+@container hw (min-width: 500px) {
+  .hw-body { flex-direction: row; }
+  .hw-list { flex-direction: column; width: 190px; overflow: hidden auto; box-shadow: inset -1px 0 0 var(--border); }
+  .hw-list button { padding: 5px 7px; }
+  .hw-list button[aria-current] { box-shadow: inset 3px 0 0 var(--accent); }
+  .hw-who { display: block; }
+  .hw-new { position: static; }
+}
+.hw-list button:focus-visible { outline-offset: -2px; }
+
+.hw-talk { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.hw-talk > header { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding: 7px 12px; box-shadow: 0 1px 0 var(--border); overflow-wrap: anywhere; }
+.hw-talk > header b { font-size: 14px; }
+.hw-talk > header span { font-size: 12px; color: var(--muted); }
+.hw-messages { position: relative; flex: 1; min-height: 0; overflow: hidden auto; padding: 10px 12px 14px; }
+.hw-messages:focus-visible { outline-offset: -2px; }
+.hw-empty { max-width: 34ch; margin: 24px auto !important; text-align: center; color: var(--muted); }
+.hw-day { display: flex; align-items: center; gap: 8px; margin: 10px 0 !important; font-size: 11.5px; color: var(--muted); }
+.hw-day::before, .hw-day::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.hw-msg { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.hw-msg > div { flex: 1; min-width: 0; }
+.hw-msg.go { margin-top: 3px; padding-left: 46px; }
+.hw-msg.mine { padding-left: 46px; }
+.hw-msg.mine > div { display: flex; flex-direction: column; align-items: flex-end; }
+.hw-by { font-size: 12px; }
+.hw-by time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.hw-bubble { width: fit-content; max-width: 100%; padding: 5px 10px; border-radius: var(--radius); background: var(--raised); box-shadow: 0 0 0 1px var(--border); overflow-wrap: anywhere; }
+.hw-bubble p { white-space: pre-wrap; }
+.mine .hw-bubble { background: var(--control-soft); }
+.hw-link { padding: 2px 0; border: 0; background: none; color: var(--accent) !important; font-weight: 600 !important; text-decoration: underline; }
+.hw-ask .hw-bubble { width: 100%; display: flex; flex-direction: column; gap: 12px; padding: 10px 12px 12px; box-shadow: 0 0 0 2px var(--accent); }
+.hw-ask .q { min-width: 0; }
+.hw-ask .q-option { max-width: 100%; padding: 7px 10px; }
+.hw-ask .q-option > span { max-width: 100%; }
+.hw-ask .q-option.on { box-shadow: inset 3px 0 0 var(--accent); }
+.hw-where { font-size: 12px; color: var(--muted); }
+.hw-note { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 12px !important; padding: 8px 12px !important; background: #f3e8d2; color: #54401c; overflow-wrap: anywhere; }
+.hw-foot { flex: none; padding: 8px 12px !important; font-size: 12px; color: var(--muted); box-shadow: 0 -1px 0 var(--border); }
+.hw-write { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 7px 12px 9px; box-shadow: 0 -1px 0 var(--border); }
+.hw-write label { font-size: 12px; color: var(--muted); }
+.hw-write > div { display: flex; align-items: flex-end; gap: 6px; }
+.hw-write textarea { flex: 1; min-width: 0; resize: none; font-size: 13px; }
+@container hw (max-width: 420px) { .hw-write > div { flex-direction: column; align-items: stretch; } .hw-write .btn { align-self: flex-end; } .hw-msg.go, .hw-msg.mine { padding-left: 0; } .hw-ask .hw-msg > .o-face { display: none; } }
+
+/* What goes through a cable */
+.net-head { display: flex; align-items: center; gap: 10px; }
+.net-source { padding: 7px 10px !important; background: var(--paper-l); box-shadow: inset calc(2 * var(--px)) 0 0 #5b79ae; font-size: 12px; }
+.net-now { display: flex; flex-direction: column; gap: 6px; }
+.net-now li { display: flex; gap: 8px; }
+.net-now li > i { flex: none; width: 9px; height: 9px; margin-top: 5px; background: #3f9a4a; box-shadow: 0 0 0 var(--px) #3a1c14; animation: net-on 1.2s steps(2) infinite; }
+.net-now li > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; overflow-wrap: anywhere; }
+@keyframes net-on { 50% { background: #a8e08a; } }
+.net-graph { display: flex; height: 58px; box-shadow: 0 var(--px) 0 var(--border-strong); }
+.net-graph span { flex: 1; display: flex; align-items: flex-end; padding: 0 1px; }
+.net-graph span.on { background: var(--paper-l); }
+.net-graph i { flex: 1; background: #3f72a8; }
+.net-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.net-kinds button { display: flex; align-items: center; gap: 5px; min-height: 26px; padding: 2px 8px; border: 1px solid var(--border-strong); background: var(--paper-l); font-size: 12px; }
+.net-kinds button:hover { background: #fffbef; border-color: var(--ink2); }
+.net-kinds button[aria-pressed='true'] { background: #6b3a22; border-color: #6b3a22; color: #fff6dc; }
+:is(.net-kinds, .net-kind) i { flex: none; width: 8px; height: 8px; box-shadow: 0 0 0 1px #3a1c14; }
+.net-claude { background: #d97a4a; } .net-web { background: #3f72a8; } .net-search { background: #8fc0e8; } .net-connector { background: #8a62a8; }
+.net-git { background: #5a9a52; } .net-packages { background: #e0b23c; } .net-download { background: #2a7f7a; } .net-device { background: #8a8f9c; }
+.net-list { display: flex; flex-direction: column; }
+.net-list li { padding: 6px 0; box-shadow: 0 1px 0 rgba(181, 143, 88, 0.45); }
+.net-top { display: flex; align-items: baseline; gap: 8px; }
+.net-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-top time { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.net-kind { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ink2); }
+.net-what { overflow-wrap: anywhere; }
+.net-numbers { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+/* Wages, in the books */
+.o-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; table-layout: fixed; }
+.o-table :is(th, td) { padding: 4px 0 4px 6px; text-align: right; font-weight: 400; box-shadow: 0 1px 0 rgba(181, 143, 88, 0.35); }
+.o-table :is(th, td):first-child { width: 30%; padding-left: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.o-table thead th { vertical-align: bottom; font-size: 11.5px; line-height: 1.2; color: var(--ink2); }
+.o-table tbody th { font-weight: 600; }
+.o-table .o-pic { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .net-now li > i { animation: none; } }

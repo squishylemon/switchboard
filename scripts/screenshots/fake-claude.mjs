@@ -2,8 +2,8 @@
 // It speaks just enough of the stream-json protocol for Switchboard: initialize, get_usage,
 // mcp_status, interrupt, and scripted turns. What the message says decides which one plays (see the
 // end of the file). `plugin list` prints what seed.mjs made up.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 
@@ -101,8 +101,19 @@ async function step(words, name, input, result, outputTokens) {
   got(id, result)
 }
 
+/** Do what an edit says, in the demo's own files only. */
+function save(name, { file_path, content, old_string, new_string }) {
+  if (!seeded('demo-account.json', null) || !['Write', 'Edit'].includes(name)) return
+  try {
+    mkdirSync(dirname(file_path), { recursive: true })
+    writeFileSync(file_path, name === 'Write' ? content : readFileSync(file_path, 'utf8').replace(old_string, new_string))
+  } catch {
+    /* then the picture does without */
+  }
+}
+
 /** Something agents do: a thought, a tool, and what came back (null: they're still at it). */
-async function work(agent, steps, { wait, context, seen = () => {} }) {
+async function work(agent, steps, { wait, context, write = false, seen = () => {} }) {
   let uses = 0
   const from = (content) => out({ type: 'assistant', session_id: sessionId, parent_tool_use_id: agent, uuid: randomUUID(), message: { id: `msg_${randomUUID()}`, role: 'assistant', model, content, usage: { input_tokens: 4, output_tokens: 420, cache_read_input_tokens: (context += 5200), cache_creation_input_tokens: 2600 } } })
   for (const [thought, name, input, result] of steps) {
@@ -114,6 +125,7 @@ async function work(agent, steps, { wait, context, seen = () => {} }) {
     seen(++uses, context)
     if (result === null) return false
     await sleep(700)
+    if (write) save(name, input)
     got(id, result, agent)
   }
   return true
@@ -158,33 +170,36 @@ async function backgroundTurn() {
  */
 async function officeTurn(team, text) {
   init()
+  // The project page looks at the real files, so these are where the session works.
+  const SRC = join(process.cwd(), 'src')
+  const HELP = join(process.cwd(), 'help', 'dark-mode.md')
   const cast = [
     ['programmer', 'Write the dark mode switch', [
-      ['The theme has to be set before the first paint, or the page flashes white. So a small script in `index.html` sets it, and React only reads it.', 'Read', { file_path: `${WEB}\\pages\\Settings.tsx` }, '1\texport function Settings() {\n2\t  const user = useUser()\n3\t  return <Page title="Settings">…</Page>\n4\t}'],
-      ['One hook for all of it: read the stored choice, fall back to the system, write it back.', 'Write', { file_path: `${WEB}\\hooks\\useTheme.ts`, content: "import { useEffect, useState } from 'react'\n\nexport type Theme = 'light' | 'dark' | 'system'\n\nexport function useTheme() {\n  const [theme, setTheme] = useState<Theme>(load)\n  useEffect(() => {\n    localStorage.setItem('theme', theme)\n    apply(theme)\n  }, [theme])\n  return [theme, setTheme] as const\n}\n" }, 'File created successfully.'],
-      ['Three choices, not two: people who follow the system want to keep doing that.', 'Edit', { file_path: `${WEB}\\pages\\Settings.tsx`, old_string: '  return <Page title="Settings">', new_string: '  const [theme, setTheme] = useTheme()\n  return <Page title="Settings">\n    <ThemePicker value={theme} onChange={setTheme} />' }, 'The file has been updated.'],
+      ['The theme has to be set before the first paint, or the page flashes white. So a small script in `index.html` sets it, and React only reads it.', 'Read', { file_path: `${SRC}\\pages\\Settings.tsx` }, '1\texport function Settings() {\n2\t  const user = useUser()\n3\t  return <Page title="Settings">…</Page>\n4\t}'],
+      ['One hook for all of it: read the stored choice, fall back to the system, write it back.', 'Write', { file_path: `${SRC}\\hooks\\useTheme.ts`, content: "import { useEffect, useState } from 'react'\n\nexport type Theme = 'light' | 'dark' | 'system'\n\nexport function useTheme() {\n  const [theme, setTheme] = useState<Theme>(load)\n  useEffect(() => {\n    localStorage.setItem('theme', theme)\n    apply(theme)\n  }, [theme])\n  return [theme, setTheme] as const\n}\n" }, 'File created successfully.'],
+      ['Three choices, not two: people who follow the system want to keep doing that.', 'Edit', { file_path: `${SRC}\\pages\\Settings.tsx`, old_string: '  return <Page title="Settings">', new_string: '  const [theme, setTheme] = useTheme()\n  return <Page title="Settings">\n    <ThemePicker value={theme} onChange={setTheme} />' }, 'The file has been updated.'],
       ['Now I want to see it work before I say it does.', 'Bash', { command: 'npm run typecheck && npm test -- settings', description: 'Run the settings tests' }, null]
     ]],
     ['ui', 'Pick the dark colours', [
-      ['Dark isn’t light turned around. Surfaces get lighter as they come forward, and the accent needs less colour.', 'Write', { file_path: `${WEB}\\styles\\dark.css`, content: ":root[data-theme='dark'] {\n  --bg: #16181d;\n  --surface: #1e2128;\n  --raised: #282c35;\n  --text: #e6e8ec;\n  --muted: #7d8593;\n  --accent: #7aa2f7;\n}\n" }, 'File created successfully.'],
-      ['The grey text is at 4.1 to 1. It needs 4.5, so a little lighter.', 'Edit', { file_path: `${WEB}\\styles\\dark.css`, old_string: '  --muted: #7d8593;', new_string: '  --muted: #949cab;' }, 'The file has been updated.'],
-      ['Borders should be quiet. One step above the surface is enough.', 'Edit', { file_path: `${WEB}\\styles\\dark.css`, old_string: '  --text: #e6e8ec;', new_string: '  --line: #2c313b;\n  --text: #e6e8ec;' }, null]
+      ['Dark isn’t light turned around. Surfaces get lighter as they come forward, and the accent needs less colour.', 'Write', { file_path: `${SRC}\\styles\\dark.css`, content: ":root[data-theme='dark'] {\n  --bg: #16181d;\n  --surface: #1e2128;\n  --raised: #282c35;\n  --text: #e6e8ec;\n  --muted: #7d8593;\n  --accent: #7aa2f7;\n}\n" }, 'File created successfully.'],
+      ['The grey text is at 4.1 to 1. It needs 4.5, so a little lighter.', 'Edit', { file_path: `${SRC}\\styles\\dark.css`, old_string: '  --muted: #7d8593;', new_string: '  --muted: #949cab;' }, 'The file has been updated.'],
+      ['Borders should be quiet. One step above the surface is enough.', 'Edit', { file_path: `${SRC}\\styles\\dark.css`, old_string: '  --text: #e6e8ec;', new_string: '  --line: #2c313b;\n  --text: #e6e8ec;' }, null]
     ]],
     ['artist2d', 'Draw the sun and moon icon', [
-      ['It has to read at 16 pixels: one round shape for both, half sun and half moon.', 'Write', { file_path: `${WEB}\\icons\\sun-moon.svg`, content: '<svg viewBox="0 0 16 16" fill="none">\n  <circle cx="8" cy="8" r="3.5" fill="#f6c945"/>\n  <path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="#f6c945"/>\n</svg>\n' }, 'File created successfully.'],
+      ['It has to read at 16 pixels: one round shape for both, half sun and half moon.', 'Write', { file_path: `${SRC}\\icons\\sun-moon.svg`, content: '<svg viewBox="0 0 16 16" fill="none">\n  <circle cx="8" cy="8" r="3.5" fill="#f6c945"/>\n  <path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="#f6c945"/>\n</svg>\n' }, 'File created successfully.'],
       ['Let me look at it sixteen times as big.', 'mcp__browser__take_screenshot', { url: 'sun-moon.svg', width: 256 }, picture('icon')],
-      ['The rays blur at this size. Four instead of eight, each on a whole pixel.', 'Edit', { file_path: `${WEB}\\icons\\sun-moon.svg`, old_string: '  <path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="#f6c945"/>', new_string: '  <path d="M7 1h1v2H7zM7 13h1v2H7zM1 7h2v2H1z" fill="#f6c945"/>' }, null]
+      ['The rays blur at this size. Four instead of eight, each on a whole pixel.', 'Edit', { file_path: `${SRC}\\icons\\sun-moon.svg`, old_string: '  <path d="M8 1v2M8 13v2M1 8h2M13 8h2" stroke="#f6c945"/>', new_string: '  <path d="M7 1h1v2H7zM7 13h1v2H7zM1 7h2v2H1z" fill="#f6c945"/>' }, null]
     ]],
     ['writer', 'Explain dark mode in the help', [
-      ['People look for this under “appearance”, so that word goes in the first line.', 'Write', { file_path: 'C:\\code\\docs-site\\help\\dark-mode.md', content: '# Dark mode\n\nChange the appearance of Acme under\n**Settings > Appearance**.\n\n- **Light** and **Dark** stay as they are.\n- **System** follows your computer.\n' }, 'File created successfully.'],
-      ['Say what “System” does with an example. Nobody guesses it from the name.', 'Edit', { file_path: 'C:\\code\\docs-site\\help\\dark-mode.md', old_string: '- **System** follows your computer.', new_string: '- **System** follows your computer: if it\n  turns dark at sunset, so does Acme.' }, null]
+      ['People look for this under “appearance”, so that word goes in the first line.', 'Write', { file_path: HELP, content: '# Dark mode\n\nChange the appearance of Acme under\n**Settings > Appearance**.\n\n- **Light** and **Dark** stay as they are.\n- **System** follows your computer.\n' }, 'File created successfully.'],
+      ['Say what “System” does with an example. Nobody guesses it from the name.', 'Edit', { file_path: HELP, old_string: '- **System** follows your computer.', new_string: '- **System** follows your computer: if it\n  turns dark at sunset, so does Acme.' }, null]
     ]],
     ['researcher', 'Look up the contrast rules', [
       ['Small text needs 4.5 to 1 and large text 3 to 1. Do icons count?', 'WebFetch', { url: 'https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum' }, 'Contrast (Minimum), level AA\n\nText: at least 4.5:1\nLarge text: at least 3:1\nLogos: no requirement'],
       ['They do: 3 to 1 for everything you need to understand the page. Noor should know that.', 'WebSearch', { query: 'WCAG non-text contrast icons 3:1' }, null]
     ]],
     ['tester', 'Test the dark mode switch', [
-      ['What breaks first? Reloading the page. The choice has to survive that.', 'Write', { file_path: `${WEB}\\hooks\\useTheme.test.ts`, content: "import { renderHook, act } from '@testing-library/react'\nimport { useTheme } from './useTheme'\n\ntest('remembers the choice', () => {\n  const first = renderHook(useTheme)\n  act(() => first.result.current[1]('dark'))\n  const second = renderHook(useTheme)\n  expect(second.result.current[0]).toBe('dark')\n})\n" }, 'File created successfully.'],
+      ['What breaks first? Reloading the page. The choice has to survive that.', 'Write', { file_path: `${SRC}\\hooks\\useTheme.test.ts`, content: "import { renderHook, act } from '@testing-library/react'\nimport { useTheme } from './useTheme'\n\ntest('remembers the choice', () => {\n  const first = renderHook(useTheme)\n  act(() => first.result.current[1]('dark'))\n  const second = renderHook(useTheme)\n  expect(second.result.current[0]).toBe('dark')\n})\n" }, 'File created successfully.'],
       ['And once with a system that turns dark while the page is open.', 'Bash', { command: 'npm test -- useTheme', description: 'Run the theme tests' }, null]
     ]]
   ]
@@ -198,7 +213,7 @@ async function officeTurn(team, text) {
   await Promise.all(jobs.map((j, n) => {
     system('task_started', { task_id: `a${randomUUID().slice(0, 8)}`, tool_use_id: j.id, description: j.description, subagent_type: j.type, is_backgrounded: false })
     // Mia, who comes first, takes longest.
-    return work(j.id, j.steps, { wait: n ? 600 + n * 100 : 1700, context: 21_000 + n * 4000 })
+    return work(j.id, j.steps, { wait: n ? 600 + n * 100 : 1700, context: 21_000 + n * 4000, write: true })
   }))
 }
 
@@ -259,9 +274,9 @@ async function questionTurn() {
   await askFor('Your staff can sign in, but customers can’t yet. One question before I plan this.', 'AskUserQuestion', {
     questions: [
       { question: 'How should customers sign in?', header: 'Sign-in', options: [
-        { label: 'A link by email', description: 'No password to forget. They open the link and they’re in.' },
-        { label: 'Email and password', description: 'What people know, but you have to look after the passwords.' },
-        { label: 'Google or Microsoft', description: 'One click for most offices, no use to everybody else.' }
+        { label: 'A link by email', description: 'No password to forget: they open it and are in.' },
+        { label: 'Email and password', description: 'Familiar, but you look after the passwords.' },
+        { label: 'Google or Microsoft', description: 'One click for most offices.' }
       ] }
     ]
   })
@@ -397,7 +412,7 @@ rl.on('line', (line) => {
     const c = m.message?.content
     const text = typeof c === 'string' ? c : (c ?? []).map((b) => b.text ?? '').join(' ')
     if (/^Design the desk/.test(text)) deskTurn()
-    else if (team.length) officeTurn(team, text)
+    else if (team.length && !/customers sign in/i.test(text)) officeTurn(team, text)
     else if (/^Continue from where you left off/.test(text)) carryOnTurn()
     else if (/a page for each/i.test(text)) limitTurn()
     else if (/split it up/i.test(text)) agentsTurn()

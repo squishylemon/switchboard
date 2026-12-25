@@ -5,7 +5,7 @@ import { toolSummary } from '../shared/tools'
 import { existsSync } from 'node:fs'
 import { connectorLabel, toolLabel } from '../shared/connectors'
 import type { Candidate } from '../shared/office'
-import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type Settings } from '../shared/types'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type Settings } from '../shared/types'
 import { AccountManager } from './accounts'
 import { emit } from './events'
 import { Extensions } from './extensions'
@@ -17,7 +17,8 @@ import { clearMcpConfigFiles } from './mcp'
 import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
 import { assignProject, listProjects, removeProject, saveProject } from './projects'
 import { NoOffice } from './noOffice'
-import { Office } from './office'
+import type { Office } from './office'
+import { Offices } from './offices'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { openSplash } from './splash'
@@ -106,8 +107,8 @@ function scheduleClaudeUpdates(delay = 20 * 1000): void {
 
 const accounts = new AccountManager(() => claudePath)
 const runner = new SessionRunner(accounts, () => claudePath, () => claudeVer)
-const office = LITE ? null : new Office(accounts, () => claudePath)
-runner.office = office ?? new NoOffice()
+const offices = LITE ? null : new Offices(accounts, () => claudePath)
+runner.office = offices ?? new NoOffice()
 const extensions = new Extensions(accounts, runner, () => claudePath)
 const updater = new Updater()
 accounts.onModels = (m) => {
@@ -230,32 +231,45 @@ function handle(channel: string, fn: (...args: any[]) => any): void {
   })
 }
 
-/** What the office view asks for. Switchboard Lite has none. */
-function registerOffice(office: Office): void {
-  handle('office:state', () => office.state())
-  handle('office:live', () => office.liveNow())
-  handle('office:found', (name: string) => office.found(name))
-  handle('office:reset', () => office.reset())
-  handle('office:change', (patch: Parameters<Office['change']>[0]) => office.change(patch))
-  handle('office:assign', (sessionId: string, on: boolean) => office.assign(sessionId, on))
-  handle('office:watch', (on: boolean) => office.watch(on))
-  handle('office:buy', (p: Parameters<Office['buy']>[0]) => office.buy(p))
-  handle('office:move', (id: string, x: number, y: number, turn: number, tint?: number) => office.move(id, x, y, turn, tint))
-  handle('office:sell', (id: string) => office.sell(id))
-  handle('office:decorate', (what: 'wall' | 'floor', n: number) => office.decorate(what, n))
-  handle('office:expand', () => office.expand())
-  handle('office:hire', (c: Candidate, o: { model: string; effort: Effort }) => office.hire(c, o))
-  handle('office:worker', (id: string, patch: Parameters<Office['changeWorker']>[1]) => office.changeWorker(id, patch))
-  handle('office:letGo', (id: string) => office.letGo(id))
-  handle('office:feedback', (id: string, kind: 'applause' | 'criticism', text: string, jobId: string | null, redo?: boolean) => office.feedback(id, kind, text, jobId, redo))
-  handle('office:forget', (id: string, feedbackId: string) => office.forget(id, feedbackId))
-  handle('office:thoughts', (id: string) => office.thoughtsOf(id))
-  handle('office:papers', (id: string) => office.filePapers(id))
-  handle('office:job', (id: string) => office.job(id))
-  handle('office:did', (id: string, gives: Parameters<Office['did']>[1]) => office.did(id, gives))
-  handle('office:collect', () => office.collect())
-  handle('office:pay', (id: string) => office.pay(id))
-  handle('office:bills', () => office.payBills())
+/** What the office view asks for; every call says about which office. Switchboard Lite has none. */
+function registerOffice(offices: Offices): void {
+  handle('offices:list', () => offices.list())
+  handle('office:assign', (sessionId: string, on: boolean) => offices.assign(sessionId, on === true))
+  handle('office:watch', (id: string, on: boolean) => offices.watch(id, on === true))
+  const on = (channel: string, fn: (o: Office, ...args: any[]) => unknown) => handle(`office:${channel}`, (id: string, ...args: any[]) => fn(offices.at(id), ...args))
+  on('state', (o) => o.state())
+  on('live', (o) => o.liveNow())
+  on('found', (o, name: string) => o.found(name))
+  on('reset', (o) => o.reset())
+  on('change', (o, patch: Parameters<Office['change']>[0]) => o.change(patch))
+  on('compact', (o) => o.compact())
+  on('buy', (o, p: Parameters<Office['buy']>[0]) => o.buy(p))
+  on('move', (o, item: string, x: number, y: number, turn: number, tint?: number) => o.move(item, x, y, turn, tint))
+  on('sell', (o, item: string) => o.sell(item))
+  on('decorate', (o, what: 'wall' | 'floor', n: number) => o.decorate(what, n))
+  on('expand', (o) => o.expand())
+  on('gear', (o, ...a: Parameters<Office['gear']>) => o.gear(...a))
+  on('car', (o, ...a: Parameters<Office['car']>) => o.car(...a))
+  on('tune', (o, ...a: Parameters<Office['tune']>) => o.tune(...a))
+  on('hire', (o, c: Candidate, terms: { model: string; effort: Effort; pay?: number }) => o.hire(c, terms))
+  on('worker', (o, id: string, patch: Parameters<Office['changeWorker']>[1]) => o.changeWorker(id, patch))
+  on('raise', (o, id: string, answer: 'accept' | 'refuse' | 'counter', offer?: number) => o.answerRaise(id, answer, offer))
+  on('letGo', (o, id: string) => o.letGo(id))
+  on('feedback', (o, id: string, kind: 'applause' | 'criticism', text: string, jobId: string | null, redo?: boolean) => o.feedback(id, kind, text, jobId, redo))
+  on('forget', (o, id: string, feedbackId: string) => o.forget(id, feedbackId))
+  on('thoughts', (o, id: string) => o.thoughtsOf(id))
+  on('papers', (o, id: string) => o.filePapers(id))
+  on('job', (o, id: string) => o.job(id))
+  on('did', (o, id: string, gives: Parameters<Office['did']>[1]) => o.did(id, gives))
+  on('collect', (o) => o.collect())
+  on('pay', (o, id: string) => o.pay(id))
+  on('bills', (o) => o.payBills())
+  on('net', (o, who: string) => o.net.of(who))
+  on('talked', (o, ...a: Parameters<Office['talked']>) => o.talked(...a))
+  on('wire', (o, what: string) => o.wire(what))
+  on('repo', (o) => o.repo())
+  on('repoFile', (o, path: string) => o.repoFile(path))
+  on('portfolio', (o, who: string) => o.portfolio(who))
 }
 
 function registerIpc(): void {
@@ -271,15 +285,18 @@ function registerIpc(): void {
   handle('settings:get', () => store.data.settings)
   handle('settings:set', (patch: Partial<Settings>) => {
     const before = store.data.settings
+    if (patch.officeMode !== 'separate' && patch.officeMode !== 'shared') delete patch.officeMode
     store.data.settings = { ...before, ...patch }
     store.save()
     if (patch.claudePath !== undefined && patch.claudePath !== before.claudePath) detectClaude()
     if (patch.usagePollMinutes !== undefined) accounts.startPolling()
     if (patch.autoAllow) runner.applyAutoAllowToPending()
+    if (patch.autoContinue === false) runner.cancelContinuing()
     if (patch.keepAwake !== undefined) updateKeepAwake(runner.anyWorking())
     if (patch.updateChannel !== undefined && patch.updateChannel !== before.updateChannel) updater.setChannel(patch.updateChannel)
     if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
     if (patch.autoUpdateClaude !== undefined && patch.autoUpdateClaude !== before.autoUpdateClaude) scheduleClaudeUpdates()
+    if (patch.officeMode && patch.officeMode !== before.officeMode) offices?.modeChanged()
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
       runner.emitSessions()
@@ -306,7 +323,10 @@ function registerIpc(): void {
   })
   handle('accounts:login', (id: string) => accounts.login(id))
   handle('accounts:logout', (id: string) => accounts.logout(id))
-  handle('accounts:remove', (id: string) => accounts.remove(id))
+  handle('accounts:remove', async (id: string) => {
+    runner.leaveAccount(id)
+    await accounts.remove(id)
+  })
   handle('accounts:update', (id: string, patch: { label?: string; enabled?: boolean }) => accounts.update(id, patch))
   handle('accounts:move', (id: string, delta: number) => accounts.move(id, delta))
   handle('accounts:refresh', (id?: string) => (id ? accounts.refresh(id) : accounts.refreshAll()))
@@ -321,6 +341,9 @@ function registerIpc(): void {
     return runner.send(req)
   })
   handle('sessions:interrupt', (id: string) => runner.interrupt(id))
+  handle('sessions:prefs', (id: string, patch: Partial<SessionPrefs>) => runner.setPrefs(id, patch))
+  handle('sessions:continueNow', (id: string) => runner.continueNow(id))
+  handle('sessions:cancelContinue', (id: string) => runner.cancelContinue(id))
   handle('sessions:permission', (sid: string, rid: string, decision: PermissionDecision) => runner.respondPermission(sid, rid, decision))
   handle('sessions:runtimes', () => runner.runtimes())
 
@@ -342,7 +365,7 @@ function registerIpc(): void {
   handle('extensions:addMarketplace', (source: string) => extensions.addMarketplace(source))
   handle('extensions:commands', (accountId: string | null, cwd: string) => extensions.commands(accountId, cwd))
 
-  if (office) registerOffice(office)
+  if (offices) registerOffice(offices)
 
   handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
@@ -411,6 +434,7 @@ app.whenReady().then(async () => {
   mainWindow?.show()
   store.data.lastVersion = app.getVersion()
   store.save()
+  void accounts.finishRemoving()
   for (const a of accounts.accounts) {
     try {
       accounts.prepare(a)
@@ -420,6 +444,7 @@ app.whenReady().then(async () => {
   }
   if (claudePath) accounts.refreshAll()
   accounts.startPolling()
+  setTimeout(() => runner.startContinuing(), 10_000)
   watchThemes()
   updater.schedule()
   scheduleClaudeUpdates()
@@ -432,7 +457,7 @@ app.on('before-quit', () => {
   if (claudeUpdateTimer) clearTimeout(claudeUpdateTimer)
   stopDictationHelper()
   extensions.stop()
-  office?.stop()
+  offices?.stop()
   runner.shutdown()
   store.flush()
 })

@@ -1,6 +1,6 @@
 // Types shared by the Electron main process, the preload bridge and the React UI.
 
-import type { Live, OfficeState } from './office'
+import type { Live, OfficeList, OfficeMode, OfficeState } from './office'
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -128,6 +128,8 @@ export interface Settings {
   sharedDir: string
   strategy: Strategy
   autoFailover: boolean
+  /** Ask Claude to carry on by itself, once the limit that stopped a session has reset. */
+  autoContinue: boolean
   defaultModel: string
   defaultEffort: Effort
   defaultPermissionMode: PermissionMode
@@ -155,6 +157,8 @@ export interface Settings {
   autoUpdate: boolean
   /** Keep the Claude Code CLI up to date too. */
   autoUpdateClaude: boolean
+  /** An office for each project, and each session without one, or one for everything. */
+  officeMode: OfficeMode
 }
 
 export type UpdateChannel = 'stable' | 'nightly'
@@ -399,8 +403,24 @@ export interface AgentRun {
   endedAt: number | null
 }
 
+/** What the message box sets for a session, apart from the message. */
+export type SessionPrefs = Pick<SendRequest, 'model' | 'effort' | 'permissionMode' | 'accountId' | 'fast'>
+
+/** A session that a usage limit stopped, and that gets a message to carry on when it has reset. */
+export interface Continuing extends Omit<SessionPrefs, 'accountId'> {
+  /** When the message goes out. */
+  at: number
+  accountId: string
+  /** The limit, in the CLI's words: five_hour, seven_day… */
+  limit: string
+  /** How often the message went out already and the limit was still there. */
+  tries: number
+}
+
 export interface SessionRuntime {
   sessionId: string
+  /** The permission mode it changed to on the way, by the user or by Claude Code (after a plan, for example). */
+  mode?: PermissionMode | null
   status: RuntimeStatus
   accountId: string | null
   model: string | null
@@ -413,6 +433,8 @@ export interface SessionRuntime {
   agents: AgentRun[]
   /** Background tasks (shells, agents) the CLI is still running, which can outlast its turn. */
   backgroundTasks: number
+  /** Waiting for a usage limit to reset. */
+  continuing: Continuing | null
 }
 
 export interface LogEntry {
@@ -520,9 +542,13 @@ export type MainEvent =
   | { type: 'themes'; themes: ThemeFileEntry[] }
   | { type: 'update'; state: UpdateState }
   | { type: 'extensions'; state: ExtensionsState }
-  | { type: 'office'; state: OfficeState }
+  | { type: 'office'; office: string; state: OfficeState }
   /** What everybody in the studio is doing, by worker id; the manager is 'manager'. */
-  | { type: 'officeLive'; live: Record<string, Live> }
+  | { type: 'officeLive'; office: string; live: Record<string, Live> }
+  /** Somebody changed a file (its whole path): what api.office.repo() says is out of date. */
+  | { type: 'officeRepo'; office: string; path: string }
+  /** Which offices there are, and which sessions stay where. */
+  | { type: 'offices'; list: OfficeList }
 
 /** The newest models, and the first Claude Code version that has them. Older versions can't list or run them. */
 export const NEWEST_MODELS = { names: 'Opus 5.6 and Sonnet 5.6', since: '2.1.354' }

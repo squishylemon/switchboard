@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
-  copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync
+  copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { Account, AccountUsage, AccountView, ModelOption, UsageNotice, UsageReset } from '../shared/types'
-import { ClaudeProcess } from './cli'
+import { ClaudeProcess, endProcesses } from './cli'
 import { emit } from './events'
 import { log } from './log'
 import { cliEnv, dataDir, launchCommand } from './paths'
@@ -23,9 +23,16 @@ const CREATE_IF_MISSING = new Set(['projects', 'file-history', 'plugins'])
 /** Files copied into each account folder when the shared copy is newer. */
 const SHARED_FILES = ['settings.json', 'CLAUDE.md']
 
+/** Beside the folder of an account that was removed, until the folder is gone, too. */
+const REMOVED = '.removed'
+
 export function accountsRoot(): string {
   return join(dataDir(), 'accounts')
 }
+
+/** The folder Switchboard made for an account. Only that is ever deleted, whatever the state file or a file name says. */
+const ownFolder = (id: string): string | null => (/^[\w-]+$/.test(id) ? resolve(accountsRoot(), id) : null)
+const samePath = (a: string, b: string): boolean => (isWin ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b))
 
 /** Link the shared folders into an account's config dir and refresh copied settings files. */
 export function linkShared(dir: string, sharedDir: string): string[] {
@@ -191,6 +198,14 @@ export function usageScore(u: AccountUsage | null | undefined): number {
   return Math.max(u.fiveHour?.utilization ?? 0, u.sevenDay?.utilization ?? 0)
 }
 
+/** Until when a reading says that one of the limits is reached. Opus and Sonnet have limits of their own. */
+function fullUntil(u: AccountUsage | null | undefined, limit: string | null): number | null {
+  if (!u?.available) return null
+  const windows = [u.fiveHour, u.sevenDay, limit === 'seven_day_opus' ? u.sevenDayOpus : null, limit === 'seven_day_sonnet' ? u.sevenDaySonnet : null]
+  const times = windows.filter((w) => (w?.utilization ?? 0) >= 100).map((w) => parseResetTime(w!.resetsAt) ?? 0).filter((t) => t > Date.now())
+  return times.length ? Math.max(...times) : null
+}
+
 export function parseResetTime(v: unknown): number | null {
   if (v == null) return null
   if (typeof v === 'number') return v < 1e12 ? v * 1000 : v
@@ -211,6 +226,8 @@ export class AccountManager {
   private logins = new Set<string>()
   private probing = new Map<string, Promise<void>>()
   private pollTimer: NodeJS.Timeout | null = null
+  /** Limited accounts whose reset nobody knows yet, so `limitedUntil` is a guess. */
+  readonly guessed = new Set<string>()
   /** Supplied by the session runner so the UI can show how many sessions each account is serving. */
   liveCount: (accountId: string) => number = () => 0
   onModels: ModelsListener | null = null
@@ -335,14 +352,7 @@ export class AccountManager {
   async logout(id: string): Promise<void> {
     const acc = this.get(id)
     if (!acc) return
-    const claude = this.requireClaude()
-    const { cmd, args } = launchCommand(claude, ['auth', 'logout'])
-    log({ kind: 'spawn', accountId: id, summary: `claude auth logout   (CLAUDE_CONFIG_DIR=${acc.dir})` })
-    await new Promise<void>((resolve) => {
-      const c = spawn(cmd, args, { env: cliEnv(acc.dir), cwd: acc.dir, windowsHide: true, stdio: 'ignore' })
-      c.on('exit', () => resolve())
-      c.on('error', () => resolve())
-    })
+    await this.signOut(acc)
     acc.loggedIn = false
     acc.email = null
     acc.organization = null
@@ -352,17 +362,62 @@ export class AccountManager {
     this.broadcast()
   }
 
+  private async signOut(acc: Account): Promise<void> {
+    const claude = this.requireClaude()
+    const { cmd, args } = launchCommand(claude, ['auth', 'logout'])
+    log({ kind: 'spawn', accountId: acc.id, summary: `claude auth logout   (CLAUDE_CONFIG_DIR=${acc.dir})` })
+    await new Promise<void>((resolve) => {
+      const c = spawn(cmd, args, { env: cliEnv(acc.dir), cwd: acc.dir, windowsHide: true, stdio: 'ignore' })
+      c.on('exit', () => resolve())
+      c.on('error', () => resolve())
+    })
+  }
+
+  /**
+   * The account leaves the list first, so nothing starts on it any more and it can't stay behind
+   * half removed. A folder that something still holds on to is deleted at the next start.
+   */
   async remove(id: string): Promise<void> {
     const acc = this.get(id)
     if (!acc) return
-    if (acc.loggedIn) await this.logout(id).catch(() => {})
-    safeRemove(acc.dir)
+    const own = ownFolder(id)
+    const dir = own && samePath(acc.dir, own) ? own : null
+    if (dir) writeFileSync(`${dir}${REMOVED}`, '')
     store.data.accounts = store.data.accounts.filter((a) => a.id !== id)
     delete store.data.usage[id]
     for (const [sid, aid] of Object.entries(store.data.sessionAccounts)) if (aid === id) delete store.data.sessionAccounts[sid]
     store.save()
-    log({ kind: 'info', accountId: id, summary: `Removed account "${acc.label}"` })
     this.broadcast()
+    await endProcesses(id)
+    if (dir) {
+      if (acc.loggedIn) await this.signOut(acc).catch(() => {})
+      await this.deleteFolder(dir)
+    } else log({ kind: 'warn', accountId: id, summary: `${acc.dir} isn’t the folder Switchboard made for “${acc.label}”, so it’s left as it is, still signed in` })
+    log({ kind: 'info', accountId: id, summary: `Removed account "${acc.label}"` })
+  }
+
+  /** Delete the folder of a removed account, and then the mark that says it has to go. */
+  private async deleteFolder(dir: string): Promise<void> {
+    for (let tries = 1; ; tries++) {
+      try {
+        safeRemove(dir)
+        return safeRemove(`${dir}${REMOVED}`)
+      } catch (e) {
+        // What just ended, or a virus scanner, can hold on to a file for a moment.
+        if (tries === 20) return log({ kind: 'warn', summary: `Couldn’t delete ${dir} yet; Switchboard tries again at its next start: ${(e as Error).message}` })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      }
+    }
+  }
+
+  /** Delete the folders of removed accounts that were still in use then. */
+  async finishRemoving(): Promise<void> {
+    if (!existsSync(accountsRoot())) return
+    for (const f of readdirSync(accountsRoot())) {
+      const id = f.slice(0, -REMOVED.length)
+      const dir = f.endsWith(REMOVED) && ownFolder(id)
+      if (dir && !this.accounts.some((a) => a.id.toLowerCase() === id.toLowerCase() || samePath(a.dir, dir))) await this.deleteFolder(dir)
+    }
   }
 
   /** Apply account info from an `initialize` response. */
@@ -389,6 +444,11 @@ export class AccountManager {
         acc.limitedUntil = null
         acc.limitedReason = null
       }
+      const until = this.guessed.has(id) && fullUntil(u, acc.limitedReason)
+      if (until && acc.limitedUntil) {
+        acc.limitedUntil = until
+        this.guessed.delete(id)
+      }
     }
     store.save()
     this.broadcast()
@@ -397,6 +457,8 @@ export class AccountManager {
   markLimited(id: string, until: number | null, reason: string): void {
     const acc = this.get(id)
     if (!acc) return
+    until ??= fullUntil(store.data.usage[id], reason)
+    this.guessed[until ? 'delete' : 'add'](id)
     acc.limitedUntil = until ?? Date.now() + 60 * 60 * 1000
     acc.limitedReason = reason
     store.save()
@@ -443,6 +505,7 @@ export class AccountManager {
       }
       acc.lastError = null
     } catch (e) {
+      if (!this.get(id)) return
       acc.lastError = (e as Error).message
       const u = store.data.usage[id]
       if (u) u.error = acc.lastError
@@ -454,6 +517,11 @@ export class AccountManager {
     }
   }
 
+  /** A reading of just now, unless that can't be had. */
+  async freshUsage(id: string): Promise<void> {
+    if (Date.now() - (store.data.usage[id]?.fetchedAt ?? 0) > 30_000) await this.refresh(id).catch(() => {})
+  }
+
   async refreshAll(): Promise<void> {
     await Promise.all(store.data.accounts.filter((a) => a.enabled || !a.loggedIn).map((a) => this.refresh(a.id).catch(() => {})))
   }
@@ -462,6 +530,12 @@ export class AccountManager {
     if (this.pollTimer) clearInterval(this.pollTimer)
     const minutes = Math.max(1, store.data.settings.usagePollMinutes || 5)
     this.pollTimer = setInterval(() => this.refreshAll(), minutes * 60 * 1000)
+  }
+
+  /** Until when the account can't be used for something that `limit` stops; 0 when it can. */
+  blockedUntil(id: string, limit: string): number {
+    const until = this.get(id)?.limitedUntil ?? 0
+    return Math.max(until > Date.now() ? until : 0, fullUntil(store.data.usage[id], limit) ?? 0)
   }
 
   usable(acc: Account): boolean {

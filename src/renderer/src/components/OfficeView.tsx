@@ -1,7 +1,7 @@
 // The office: the studio as a game. The canvas shows the world (office/sim.ts); everything around it
 // is made here: money and controls on top, the team on the left, panels on the right.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import { BUILDINGS, cantPlace, incomeAnHour, ITEM, MANAGER, NOBODY, owed, type Live, type OfficeState, type Worker } from '../../../shared/office'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent } from 'react'
+import { BUILDINGS, cantPlace, ITEM, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type Worker } from '../../../shared/office'
 import type { TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
 import { OfficeSim, type Hit, type Host } from '../office/sim'
@@ -12,10 +12,13 @@ import { amountText } from '../room/safe'
 import { useApp } from '../state'
 import { buildTurns, summarizeTurn, type TurnList } from '../turns'
 import { AnimatedNumber } from './AnimatedNumber'
+import { Guard } from './Guard'
 import { Markdown } from './Markdown'
 import { HirePanel, JobPanel, oops, PersonPanel, type PersonTab } from './OfficePeople'
 import { BoardPanel, BooksPanel, Founding, HandCard, NEWS_ICON, paydayText, ShopPanel, StudioPanel, type Hand, type ShopTab } from './OfficeStudio'
 import { Btn, Face, Ico, levelColor, lookOf, nameAndRole, titleOf, useNow } from './OfficeUi'
+import { waitsUntil } from './Continuing'
+import { EXTRAS, OfficeContext, type Extra, type ExtraProps } from './officePanels'
 import '../office/office.css'
 
 type Panel =
@@ -23,9 +26,10 @@ type Panel =
   | { kind: 'job'; id: string; back: Panel | null }
   | { kind: 'shop'; tab: ShopTab }
   | { kind: 'hire' | 'board' | 'books' | 'studio' }
+  | Extra
 
-const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio' }
-const TOOLS = [['build', 'shop', 'Build'], ['hire', 'hire', 'Hire'], ['jobs', 'board', 'Jobs'], ['books', 'books', 'Books'], ['settings', 'studio', 'Studio']] as const
+const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio', teams: EXTRAS.teams.title, network: EXTRAS.network.title, repo: EXTRAS.repo.title, portfolio: EXTRAS.portfolio.title }
+const TOOLS = [['build', 'shop', 'Build'], ['hire', 'hire', 'Hire'], ['jobs', 'board', 'Jobs'], ['books', 'books', 'Books'], ['papers', 'repo', 'Files'], ['talk', 'teams', 'Chat'], ['settings', 'studio', 'Studio']] as const
 const NO_ITEMS: TranscriptItem[] = []
 
 export default function OfficeView({ sessionId }: { sessionId: string | null }) {
@@ -34,7 +38,7 @@ export default function OfficeView({ sessionId }: { sessionId: string | null }) 
   useEffect(() => { void loadPixelFont().catch(() => {}).then(() => setFont(true)) }, [])
   if (!office || !font) return <div className="office" />
   // A new studio starts from scratch.
-  return <Studio key={office.founded} office={office} sessionId={sessionId} />
+  return <Studio key={`${office.id} ${office.founded}`} office={office} sessionId={sessionId} />
 }
 
 function Studio({ office, sessionId }: { office: OfficeState; sessionId: string | null }) {
@@ -49,29 +53,41 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   const [panel, setPanel] = useState<Panel | null>(null)
   const [hand, setHand] = useState<Hand | null>(null)
   const [wide, setWide] = useState(false)
-  const latest = useRef({ office, live, hand, sim: null as OfficeSim | null })
-  latest.current = { office, live, hand, sim }
+  const latest = useRef({ office, live, hand, panel, sim: null as OfficeSim | null })
+  latest.current = { office, live, hand, panel, sim }
   const shift = useRef(false)
   const started = office.founded > 0
   const answer = useAnswer(sessionId)
 
   const person = useCallback((id: string, tab: PersonTab = 'now') => { setHand(null); setPanel({ kind: 'person', id, tab }) }, [])
+  /** One of officePanels.ts, or what comes closest while it isn't there yet. */
+  const openExtra = useCallback((p: Extra) => {
+    if (EXTRAS[p.kind].view) { setHand(null); setPanel(p) }
+    else if (p.kind === 'network') { if (p.id === YOU) setPanel({ kind: 'studio' }); else if (p.id) person(p.id) }
+    else if (p.kind === 'portfolio') person(p.id, 'jobs')
+    else if (p.kind === 'repo') { setHand(null); setPanel({ kind: 'board' }) }
+    // The question's card in the chat is there either way.
+  }, [person])
+  const reach = useMemo(() => ({ sim, open: openExtra }), [sim, openExtra])
 
   useEffect(() => {
     const open = (hit: Hit) => {
       const { office: s, sim: game } = latest.current
       if (!game || !s.founded) return
       const you = game.actors.get(YOU)
+      game.picked = null
       if (hit.kind === 'cat') game.cat.love = game.t + 3.5
       else if (hit.kind === 'papers') person(hit.id, 'thoughts')
       else if (hit.kind === 'car') person(hit.id)
+      // It stays lit until the panel closes.
+      else if (hit.kind === 'cable') { game.picked = hit.id; if (hit.id) openExtra({ kind: 'network', id: hit.id }) }
       else if (hit.kind === 'person') {
         if (hit.id === YOU) setPanel({ kind: 'studio' })
         // With the wages in hand, a click on somebody pays them.
         else if (you?.carry !== 'wages' || !s.workers.find((w) => w.id === hit.id)?.owed) person(hit.id)
       } else if (hit.kind === 'item') {
         const p = s.items.find((i) => i.id === hit.id)
-        if (p?.item === 'desk') { if (p.worker) person(p.worker); else setPanel({ kind: 'hire' }) }
+        if (p?.item === 'desk') { if (p.worker === YOU) setPanel({ kind: 'studio' }); else if (p.worker) person(p.worker); else setPanel({ kind: 'hire' }) }
         else if (p?.item === 'manager') person(MANAGER)
         else if (p?.item === 'board') setPanel({ kind: 'board' })
         else if (p?.item === 'safe' && s.control === 'auto') setPanel({ kind: 'books' })
@@ -79,17 +95,21 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     }
     const host: Host = {
       open, tip: setTip, doing: setDoing,
-      manual: () => { if (latest.current.office.founded) api.office.change({ control: 'manual' }).catch(oops) },
-      collect: () => void api.office.collect().catch(oops),
-      pay: (id) => void api.office.pay(id).catch(oops),
-      bills: () => void api.office.bills().catch(oops),
-      did: (id, gives) => void api.office.did(id, gives).catch(() => {}),
-      file: (id) => void api.office.papers(id).catch(() => {}),
+      manual: () => { if (latest.current.office.founded) api.office.change(office.id, { control: 'manual' }).catch(oops) },
+      collect: () => void api.office.collect(office.id).catch(oops),
+      pay: (id) => void api.office.pay(office.id, id).catch(oops),
+      bills: () => void api.office.bills(office.id).catch(oops),
+      did: (id, gives) => void api.office.did(office.id, id, gives).catch(() => {}),
+      file: (id) => void api.office.papers(office.id, id).catch(() => {}),
+      wire: (what) => void api.office.wire(office.id, what).catch(() => {}),
+      // Whoever has it open already sees the question come in.
+      computer: (id) => { if (latest.current.panel?.kind !== 'teams') openExtra({ kind: 'teams', id }) },
+      talked: (a, b, o) => void api.office.talked(office.id, a, b, o).catch(() => {}),
       place: (x, y) => {
         const h = latest.current.hand
         if (!h) return
         const again = shift.current
-        const done = h.id ? api.office.move(h.id, x, y, h.turn, h.tint) : api.office.buy({ item: h.item, x, y, turn: h.turn, tint: h.tint })
+        const done = h.id ? api.office.move(office.id, h.id, x, y, h.turn, h.tint) : api.office.buy(office.id, { item: h.item, x, y, turn: h.turn, tint: h.tint })
         done.then(() => { if (h.id || !again) setHand(null) }).catch(oops)
       },
       lift: (id) => {
@@ -103,7 +123,9 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     const s = new OfficeSim(canvas.current!, host, window.matchMedia('(prefers-reduced-motion: reduce)').matches, latest.current.office, latest.current.live)
     setSim(s)
     const fit = () => {
-      const [w, h, dpr] = [wrap.current!.clientWidth, wrap.current!.clientHeight, window.devicePixelRatio || 1]
+      // It can still be told about a new size right after the office has closed.
+      if (!wrap.current) return
+      const [w, h, dpr] = [wrap.current.clientWidth, wrap.current.clientHeight, window.devicePixelRatio || 1]
       if (!w || !h) return
       setSize({ w, h, dpr })
       s.insets(coveredBy(w, null))
@@ -118,7 +140,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       const on = !document.hidden
       if (on) s.start()
       else s.stop()
-      api.office.watch(on).catch(() => {})
+      api.office.watch(office.id, on).catch(() => {})
     }
     seen()
     document.addEventListener('visibilitychange', seen)
@@ -139,15 +161,33 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       document.removeEventListener('visibilitychange', seen)
       c.removeEventListener('wheel', wheel)
       s.stop()
-      api.office.watch(false).catch(() => {})
+      api.office.watch(office.id, false).catch(() => {})
     }
-  }, [person])
+  }, [person, openExtra, office.id])
 
   useEffect(() => sim?.update(office, live), [sim, office, live])
 
+  // A question from Claude, or from one of the workers: the character is told, and goes to the computer.
+  const question = useApp((s) => {
+    for (const id in s.runtimes) if (id === sessionId || office.sessions.includes(id)) { const q = s.runtimes[id].pending.find((r) => r.toolName === 'AskUserQuestion' || r.elicit); if (q) return q }
+    return null
+  })
+  useEffect(() => {
+    sim?.ask(question && { id: question.requestId, from: (question.agent && latest.current.office.jobs.findLast((j) => j.agentId === question.agent)?.worker) || MANAGER })
+  }, [sim, question?.requestId])
+
+  // Everybody is through or stopped, and a limit has to reset before Claude goes on.
+  const limit = useApp((s) => {
+    const mine = Object.values(s.runtimes).filter((r) => r.sessionId === sessionId || office.sessions.includes(r.sessionId))
+    if (mine.some((r) => ['starting', 'running', 'waiting'].includes(r.status))) return ''
+    const next = mine.flatMap((r) => r.continuing ?? []).sort((a, b) => a.at - b.at)[0]
+    return next ? waitsUntil(next) : ''
+  })
+
   // Panels
   const building = panel?.kind === 'shop'
-  const canWiden = panel?.kind === 'person' && panel.tab !== 'about'
+  const extra = panel && panel.kind in EXTRAS ? (panel as Extra) : null
+  const canWiden = (panel?.kind === 'person' && !['about', 'pay', 'desk', 'car'].includes(panel.tab)) || !!(extra && EXTRAS[extra.kind].wide)
   // Wide enough for the desk at twice the size
   const panelWidth = Math.min(size.w, wide && canWiden ? 684 : 392)
   // With little room, the panel makes way for the spot where the furniture should go.
@@ -165,10 +205,25 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   }, [sim, building, hand])
   const who = panel?.kind === 'person' ? panel.id : null
   useEffect(() => { if (who) sim?.show(who) }, [sim, who])
-  const close = useCallback(() => { setPanel(null); setHand(null); latest.current.sim?.home() }, [])
+  const close = useCallback(() => { setPanel(null); setHand(null); if (latest.current.sim) latest.current.sim.picked = null; latest.current.sim?.home() }, [])
+  // Nor does a question that has its answer.
+  // With '' the player opened the computer to have a look, and it stays.
+  useEffect(() => {
+    if (panel?.kind !== 'teams' || !panel.id || panel.id === question?.requestId) return
+    if (document.activeElement?.closest('.o-panel')) canvas.current?.focus({ preventScroll: true })
+    close()
+  }, [panel, question?.requestId, close])
   // Somebody who was let go has no panel any more.
   useEffect(() => { if (who && who !== MANAGER && !office.workers.some((w) => w.id === who)) close() }, [who, office.workers, close])
 
+  /** What's in hand, to the left (-1) or to the right. */
+  const turn = (by: 1 | -1) => {
+    if (!hand) return
+    const it = ITEM[hand.item]
+    if (it.turns) { setHand({ ...hand, turn: turned(hand.item, hand.turn, by) }); return }
+    const text = `The ${it.name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())} can’t be turned.`
+    if (!sim?.hint(text)) useApp.getState().showToast(text, 'info')
+  }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     shift.current = e.shiftKey
     const typing = (e.target as HTMLElement).closest('input, textarea, select')
@@ -179,8 +234,12 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       e.stopPropagation()
       return
     }
-    if (typing || e.ctrlKey || e.metaKey || e.altKey) return
-    if (hand && e.code === 'KeyR' && ITEM[hand.item].turns) { setHand({ ...hand, turn: (hand.turn + 1) % ITEM[hand.item].turns! }); e.preventDefault(); return }
+    if (typing) return
+    // By what's written on the key, wherever it is. On some keyboards that takes AltGr, which counts as Ctrl and Alt.
+    const by = e.key === '<' || e.key === ',' ? -1 : e.key === '>' || e.key === '.' ? 1 : 0
+    if (hand && by && ((!e.ctrlKey && !e.altKey) || e.getModifierState('AltGraph')) && !e.metaKey) { turn(by); e.preventDefault(); return }
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (hand && e.code === 'KeyR') { turn(1); e.preventDefault(); return }
     if (hand && e.code === 'KeyC' && ITEM[hand.item].tints) { setHand({ ...hand, tint: (hand.tint + 1) % ITEM[hand.item].tints! }); e.preventDefault(); return }
     if (e.target === canvas.current && started && sim?.key(e.code, true)) e.preventDefault()
   }
@@ -192,6 +251,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   const style = { ...skin(), '--px': `${px}px`, '--px2': `${(dots + 1) / size.dpr}px`, '--panel': `${shown ? panelWidth : 0}px`, '--coin': `url(${icon('coin').toDataURL()})` } as CSSProperties
 
   return (
+    <OfficeContext.Provider value={reach}>
     <div className={`office ${tight ? 'tight' : size.w < 900 ? 'snug' : ''} ${shown ? 'with-panel' : ''}`} ref={wrap} style={style} onKeyDown={onKeyDown} onKeyUp={(e) => { shift.current = e.shiftKey; sim?.key(e.code, false) }}>
       <canvas
         ref={canvas}
@@ -213,10 +273,10 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
         onBlur={() => sim?.letGoKeys()}
       />
       {tip && started && <Tip {...tip} width={size.w} />}
-      {!started ? <Founding /> : sim && (
+      {!started ? <Founding office={office.id} /> : sim && (
         <>
           <TopBar office={office} sim={sim} zoom={zoom} onBooks={() => setPanel(panel?.kind === 'books' ? null : { kind: 'books' })} />
-          <Team office={office} live={live} doing={doing} open={who} onOpen={(id) => (who === id ? close() : person(id))} />
+          <Team office={office} live={live} doing={doing} limit={limit} open={who} onOpen={(id) => (who === id ? close() : person(id))} />
           <NewsFeed office={office} />
           {placing ? <div className="o-bottom"><HandCard state={office} hand={hand} onHand={setHand} /></div> : (!shown || size.w - panelWidth > 290) && (
             <div className="o-bottom">
@@ -225,11 +285,13 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
                 {TOOLS.map(([name, kind, label]) => (
                   <button
                     key={kind}
+                    title={label}
                     aria-pressed={panel?.kind === kind}
-                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: 'work' } : { kind }) } }}
+                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: 'work' } : kind === 'teams' ? { kind, id: '' } : { kind }) } }}
                   >
                     <Ico name={name} />
                     <span>{label}</span>
+                    {kind === 'teams' && question && <i className="o-dot asking" role="img" aria-label="A question waits" />}
                   </button>
                 ))}
                 {answer.text && (
@@ -249,6 +311,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
                 {canWiden && !tight && <Btn icon={wide ? 'minus' : 'zoomin'} aria-pressed={wide} aria-label="Larger" title={wide ? 'Smaller' : 'Larger, to read what’s on the monitors'} onClick={() => setWide(!wide)} />}
                 <Btn icon="close" aria-label="Close" title="Close (Esc)" onClick={close} />
               </header>
+              <Guard key={panelKey(panel)} on={panel} fallback={(again) => <p className="o-scroll o-broken" role="status"><span>This page can’t be shown right now.</span> <Btn onClick={again}>Try again</Btn></p>}>
               {panel.kind === 'person' ? (
                 <PersonPanel
                   key={panel.id}
@@ -258,22 +321,35 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
               ) : panel.kind === 'job' ? (
                 <JobPanel key={panel.id} id={panel.id} state={office} live={live} sim={sim} onPerson={person} />
               ) : panel.kind === 'shop' ? (
-                <ShopPanel state={office} tab={panel.tab} hand={hand} onTab={(tab) => setPanel({ kind: 'shop', tab })} onHand={(h) => { setHand(h); canvas.current?.focus({ preventScroll: true }) }} />
+                <ShopPanel state={office} tab={panel.tab} hand={hand} onTab={(tab) => setPanel({ kind: 'shop', tab })} onHand={(h) => { if (!h || h.item !== hand?.item) canvas.current?.focus({ preventScroll: true }); setHand(h) }} />
               ) : panel.kind === 'hire' ? (
                 <HirePanel state={office} onHired={(id) => { close(); useApp.getState().showToast(`${useApp.getState().office?.workers.find((w) => w.id === id)?.name ?? 'Somebody new'} is on the way`, 'info') }} onShop={() => setPanel({ kind: 'shop', tab: 'house' })} />
               ) : panel.kind === 'board' ? (
                 <BoardPanel state={office} onJob={(id) => setPanel({ kind: 'job', id, back: panel })} />
               ) : panel.kind === 'books' ? (
                 <BooksPanel state={office} onPay={() => { sim.payEveryone(); close() }} />
+              ) : extra ? (
+                <ExtraPanel panel={extra} state={office} live={live} sim={sim} width={panelWidth - Math.ceil(14 * px) - 36} onOpen={openExtra} onPerson={person} onJob={(id) => setPanel({ kind: 'job', id, back: panel })} onClose={close} />
               ) : (
                 <StudioPanel state={office} />
               )}
+              </Guard>
             </aside>
           )}
         </>
       )}
     </div>
+    </OfficeContext.Provider>
   )
+}
+
+/** Another page in the panel gets a new guard. Not another tab, so that somebody's page stays as it is. */
+const panelKey = (p: Panel): string => `${p.kind} ${'id' in p ? p.id : ''}`
+
+function ExtraPanel(p: ExtraProps<Extra['kind']>) {
+  // Which props it takes follows from the kind, which TypeScript can't tell from a list.
+  const View = EXTRAS[p.panel.kind].view as ComponentType<typeof p> | null
+  return View && <View key={JSON.stringify(p.panel)} {...p} />
 }
 
 /** What the lists and the panel cover, so the office is centred in what's left. */
@@ -304,11 +380,10 @@ function TopBar({ office, sim, zoom, onBooks }: { office: OfficeState; sim: Offi
   const now = useNow(1000)
   const debt = owed(office)
   const wages = office.workers.reduce((n, w) => n + w.owed, 0)
-  const hour = incomeAnHour(office)
-  const why = [wages && `${amountText(wages)} in wages`, office.overhead && `${amountText(office.overhead)} for Claude and other chats`, office.rent && `${amountText(office.rent)} in rent`, office.loan && `${amountText(office.loan)} to the bank`].filter(Boolean).join(', ')
+  const why = [wages && `${amountText(wages)} in wages`, office.manager.owed && `${amountText(office.manager.owed)} to Claude`, office.rent && `${amountText(office.rent)} in rent`, office.loan && `${amountText(office.loan)} to the bank`].filter(Boolean).join(', ')
   const manual = office.control === 'manual'
   const hint = manual ? hintFor(office, sim, now) : ''
-  const setControl = (control: 'auto' | 'manual') => api.office.change({ control }).catch(oops)
+  const setControl = (control: 'auto' | 'manual') => api.office.change(office.id, { control }).catch(oops)
   return (
     <div className="o-top">
       <div className="o-sign">
@@ -318,7 +393,7 @@ function TopBar({ office, sim, zoom, onBooks }: { office: OfficeState; sim: Offi
       <button className="o-money" onClick={onBooks} title="Open the books">
         <span title="Tokens in the safe"><small>Safe</small><b className="o-text coin"><AnimatedNumber value={office.funds} format={amountText} /></b></span>
         <span className="debt" title={why ? `The studio owes ${why}` : 'The studio owes nothing'}><small>Debt</small><b className={`o-text ${debt >= 1000 ? 'o-bad' : ''}`}><AnimatedNumber value={debt} format={amountText} /></b></span>
-        <span className="income" title="What your plans bring in"><small>Income</small><b className="o-text">{amountText(hour)}/h</b></span>
+        <span className="income" title="Tokens used since the last delivery. They come in on payday"><small>Income</small><b className="o-text">{amountText(office.earned)}</b></span>
         <span className="payday" title="When the bills and wages are due"><small>Payday</small><b className="o-text">{paydayText(office, now)}</b></span>
       </button>
       <div className="o-controls">
@@ -350,11 +425,11 @@ function hintFor(s: OfficeState, sim: OfficeSim, now: number): string {
 
 /* ---------- The team ---------- */
 
-const Team = memo(function Team({ office, live, doing, open, onOpen }: { office: OfficeState; live: Record<string, Live>; doing: Record<string, string>; open: string | null; onOpen: (id: string) => void }) {
+const Team = memo(function Team({ office, live, doing, limit, open, onOpen }: { office: OfficeState; live: Record<string, Live>; doing: Record<string, string>; /** What Claude waits for, when that's all there is. */ limit: string; open: string | null; onOpen: (id: string) => void }) {
   const row = (id: string, name: string, w?: Worker) => {
     const l = live[id] ?? NOBODY
     const home = !l.working && doing[id] === 'At home'
-    const now = l.asking ? 'Needs your answer' : l.working ? l.label || 'Working' : doing[id] || 'Taking a break'
+    const now = l.asking ? 'Needs your answer' : l.working ? l.label || 'Working' : (id === MANAGER && limit) || doing[id] || 'Taking a break'
     return (
       <li key={id}>
         <button className={home ? 'home' : ''} aria-pressed={open === id} title={`${nameAndRole(id, office)}: ${now}`} onClick={() => onOpen(id)}>
@@ -395,6 +470,7 @@ function NewsFeed({ office }: { office: OfficeState }) {
 function useAnswer(sessionId: string | null): { text: string; open: boolean; show: (on: boolean) => void } {
   const items = useApp((s) => (sessionId ? s.transcripts[sessionId] : undefined)) ?? NO_ITEMS
   const status = useApp((s) => (sessionId ? s.runtimes[sessionId]?.status : undefined))
+  const limited = useApp((s) => !!sessionId && !!s.runtimes[sessionId]?.continuing)
   const busy = status === 'starting' || status === 'running' || status === 'waiting'
   const [open, setOpen] = useState(false)
   const was = useRef({ sessionId, busy })
@@ -410,8 +486,8 @@ function useAnswer(sessionId: string | null): { text: string; open: boolean; sho
     const last = (built.current.turns = buildTurns(items, built.current.turns)).turns.at(-1)
     if (!last) return ''
     // Only the newest: a turn goes on whenever one of the workers is through.
-    return summarizeTurn(last).answer.at(-1) || (status === 'error' ? 'That didn’t work out. The conversation says why.' : '')
-  }, [sessionId, items, busy, status])
+    return summarizeTurn(last).answer.at(-1) || (status === 'error' && !limited ? 'That didn’t work out. The conversation says why.' : '')
+  }, [sessionId, items, busy, status, limited])
   return { text, open: open && !!text, show: setOpen }
 }
 

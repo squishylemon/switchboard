@@ -1,5 +1,5 @@
 /** The safe the tokens go in, for the room and the office. Past SAFE_FULL its door won't shut and the rest piles up outside. */
-import { SAFE_FULL } from '../../../shared/office'
+import { SAFE_FULL, SAFE_LEVELS } from '../../../shared/office'
 import { C, outline, paint, type Px } from './art'
 import { drawText, textWidth } from './font'
 
@@ -41,10 +41,57 @@ function fillCoins(px: Px, x: number, y: number, w: number, h: number, level: nu
   for (let i = 0; i * 5 < w; i++) if ((i * 3) % 4 < 2 && top < h) px(x + i * 5, y + h - top - 1, Math.min(3, w - i * 5), 1, i % 2 ? GOLD.c : GOLD.hi)
 }
 
+/* ---------- What it's filled with ---------- */
+
+/** Coins in the room's safe; in the office's, whatever its level is. */
+export type Stuff = 'coins' | (typeof SAFE_LEVELS)[number]['name']
+const stuffOf = (full: number): Stuff => SAFE_LEVELS.find((l) => l.full === full)?.name ?? 'coins'
+
+/** A bundle of notes with its paper band, 9 by 5. */
+const notes = (px: Px, x: number, y: number, n: number): void => {
+  const [c, l, d] = n % 3 ? ['#6fae6a', '#a8d89a', '#3f7a48'] : ['#7fb98a', '#b8e0b4', '#477f5c']
+  px(x, y, 9, 5, c); px(x, y, 9, 1, l); px(x, y + 2, 9, 1, d); px(x, y + 4, 9, 1, d); px(x + 8, y, 1, 5, d)
+  px(x + 3, y, 3, 5, '#fff6dc'); px(x + 3, y + 4, 3, 1, '#d9c79a')
+}
+/** The end of a bar with its stamp, 10 by 5: narrower at the top. */
+const bar = (px: Px, x: number, y: number, gold: boolean): void => {
+  const [c, l, w, d, line] = gold ? ['#f3c23a', '#ffe88a', '#fffbe0', '#b9781c', '#6e4312'] : ['#c3ccd8', '#e9eff6', '#ffffff', '#8792a6', '#4a5366']
+  px(x + 1, y, 8, 5, c); px(x, y + 2, 10, 3, c)
+  px(x + 1, y, 8, 1, l); px(x + 2, y, 3, 1, w); px(x, y + 2, 1, 2, l); px(x + 1, y + 1, 1, 1, l)
+  px(x + 8, y + 1, 1, 3, d); px(x + 9, y + 2, 1, 3, d); px(x, y + 4, 10, 1, d); px(x + 3, y + 2, 4, 1, d)
+  px(x, y, 1, 2, line); px(x + 9, y, 1, 2, line)
+}
+/** A cut diamond, 7 by 6: a flat top and a point below. */
+const gem = (px: Px, x: number, y: number, n: number): void => {
+  const [c, l, d] = [['#7fdcf2', '#d8f8ff', '#3a9cc4'], ['#a8e6f8', '#ffffff', '#5aaed4'], ['#8fc8f8', '#e4f2ff', '#4a86cc']][n % 3]
+  px(x + 1, y, 5, 1, l); px(x, y + 1, 7, 1, c); px(x, y + 2, 7, 1, l); px(x + 1, y + 3, 5, 1, c); px(x + 2, y + 4, 3, 1, d); px(x + 3, y + 5, 1, 1, d)
+  px(x + 2, y + 1, 3, 1, '#ffffff'); px(x + 5, y + 1, 2, 2, d); px(x + 4, y + 3, 2, 1, d); px(x + 3, y + 3, 1, 1, '#ffffff')
+}
+
+/** A shelf or the window filled from the bottom up, `level` from 0 to 1. */
+function fill(px: Px, stuff: Stuff, x: number, y: number, w: number, h: number, level: number): void {
+  if (stuff === 'coins') return fillCoins(px, x, y, w, h, level)
+  if (level <= 0) return
+  const [pw, ph] = stuff === 'cash' ? [9, 5] : stuff === 'diamonds' ? [8, 6] : [10, 5]
+  const across = Math.floor(w / pw)
+  const rows = Math.max(1, Math.floor((h + 1) / ph))
+  const n = Math.max(1, Math.round(across * rows * Math.min(1, level)))
+  const left = x + ((w - across * pw) >> 1)
+  // The back is dark behind them, so that each piece stands out.
+  for (let i = n - 1; i >= 0; i--) {
+    const row = Math.floor(i / across)
+    const cx = left + (i % across) * pw
+    const cy = y + h - ph * (row + 1)
+    if (stuff === 'cash') notes(px, cx, cy, i * 7 + row)
+    else if (stuff === 'diamonds') gem(px, cx, cy, i * 5 + row)
+    else { bar(px, cx, cy, stuff === 'gold') }
+  }
+}
+
 const STEEL = { hi: '#a3b1c6', l: '#7e8ca4', c: '#62708a', d: '#46526a', dd: '#2f384b', in: '#171c28' }
 
 /** Dial, wheel and barred window: what's on the door when it's shut. */
-function doorFront(px: Px, x: number, y: number, level: number): void {
+function doorFront(px: Px, x: number, y: number, level: number, stuff: Stuff): void {
   px(x, y, 34, 36, STEEL.c)
   px(x, y, 34, 1, STEEL.hi)
   px(x, y, 1, 36, STEEL.l)
@@ -53,7 +100,7 @@ function doorFront(px: Px, x: number, y: number, level: number): void {
   // The window: how full it is, at a glance
   px(x + 4, y + 4, 26, 15, STEEL.dd)
   px(x + 5, y + 5, 24, 13, STEEL.in)
-  fillCoins(px, x + 5, y + 5, 24, 13, level)
+  fill(px, stuff, x + 5, y + 5, 24, 13, level)
   px(x + 6, y + 6, 1, 5, 'rgba(255,255,255,0.45)')
   px(x + 8, y + 6, 1, 3, 'rgba(255,255,255,0.3)')
   for (const bx of [12, 20]) {
@@ -78,7 +125,7 @@ function doorFront(px: Px, x: number, y: number, level: number): void {
 /** 0 shut, 1 half open, 2 open. */
 export type Door = 0 | 1 | 2
 
-function safe(level: number, door: Door): HTMLCanvasElement {
+function safe(level: number, door: Door, stuff: Stuff): HTMLCanvasElement {
   // Room on the left for the open door
   return outline(paint(SAFE_W + 8, SAFE_H, (px) => {
     const x = 8
@@ -91,18 +138,18 @@ function safe(level: number, door: Door): HTMLCanvasElement {
     for (const fx of [3, SAFE_W - 10]) px(x + fx, SAFE_H - 3, 7, 3, STEEL.dd)
     px(x + 4, 5, 36, 38, STEEL.dd)
     if (door === 0) {
-      doorFront(px, x + 5, 6, level)
+      doorFront(px, x + 5, 6, level, stuff)
       for (const hy of [11, 31]) { px(x + 1, hy, 5, 6, STEEL.l); px(x + 1, hy, 5, 1, STEEL.hi); px(x + 1, hy + 5, 5, 1, STEEL.dd) }
       return
     }
-    // Inside: three shelves of coins, filled from the bottom
+    // Inside: three shelves, filled from the bottom
     px(x + 5, 6, 34, 36, STEEL.in)
     px(x + 5, 6, 34, 2, '#0e121b')
-    fillCoins(px, x + 7, 31, 30, 11, level * 3)
+    fill(px, stuff, x + 7, 31, 30, 11, level * 3)
     px(x + 5, 29, 34, 2, STEEL.c); px(x + 5, 29, 34, 1, STEEL.hi)
-    fillCoins(px, x + 7, 19, 30, 10, level * 3 - 1)
+    fill(px, stuff, x + 7, 19, 30, 10, level * 3 - 1)
     px(x + 5, 17, 34, 2, STEEL.c); px(x + 5, 17, 34, 1, STEEL.hi)
-    fillCoins(px, x + 7, 8, 30, 9, level * 3 - 2)
+    fill(px, stuff, x + 7, 8, 30, 9, level * 3 - 2)
     if (door === 1) {
       px(x + 1, 5, 16, 38, STEEL.c); px(x + 1, 5, 16, 1, STEEL.hi); px(x + 15, 5, 2, 38, STEEL.hi); px(x + 1, 42, 16, 1, STEEL.dd)
       px(x + 4, 10, 8, 14, STEEL.dd); px(x + 10, 29, 2, 7, '#d5dce8')
@@ -121,9 +168,10 @@ export function drawSafe(g: CanvasRenderingContext2D, x: number, y: number, amou
   if (amount > full) door = 2
   // Twenty steps are all that can be told apart.
   const step = amount > 0 ? Math.max(1, Math.round(level * 20)) : 0
-  const key = `${step} ${door}`
+  const stuff = stuffOf(full)
+  const key = `${stuff} ${step} ${door}`
   let c = safes.get(key)
-  if (!c) safes.set(key, (c = safe(step / 20, door)))
+  if (!c) safes.set(key, (c = safe(step / 20, door, stuff)))
   g.drawImage(c, Math.round(x) - 9, Math.round(y) - 1)
 }
 
@@ -146,16 +194,49 @@ const spots: { x: number; y: number }[] = []
   }
 }
 
-const piles = new Map<number, HTMLCanvasElement>()
+const piles = new Map<string, HTMLCanvasElement>()
+/** Bundles, bars and diamonds are worth more than a coin, so fewer of them lie outside. */
+const MAX_PIECES = 28
 
-/** How many coins lie outside. */
-export const coinsOutside = (amount: number, full = SAFE_FULL): number => (amount <= full ? 0 : Math.min(MAX_COINS, 12 + Math.ceil((amount - full) / PER_COIN)))
+/** How many coins, bundles, bars or diamonds lie outside. */
+export function coinsOutside(amount: number, full = SAFE_FULL): number {
+  if (amount <= full) return 0
+  return stuffOf(full) === 'coins' ? Math.min(MAX_COINS, 12 + Math.ceil((amount - full) / PER_COIN)) : Math.min(MAX_PIECES, 3 + Math.ceil(((amount - full) / full) * MAX_PIECES))
+}
+
+/** A stack with every row lying in the gaps of the one below: bundles and bars. Diamonds make a loose heap. */
+function stack(n: number, stuff: Stuff): HTMLCanvasElement {
+  if (stuff === 'diamonds') {
+    const mine = spots.slice(0, n).map((s) => ({ x: Math.round(s.x * 1.7), y: (s.y + 2) * 2 }))
+    const w = 2 * Math.max(...mine.map((s) => Math.abs(s.x))) + 10
+    const h = 6 - Math.min(...mine.map((s) => s.y))
+    return outline(paint(w, h, (px) => [...mine].sort((a, b) => a.y - b.y).forEach((s, i) => {
+      const [x, y] = [w / 2 + s.x - 3, h - 6 + s.y]
+      px(x, y - 1, 7, 1, '#2f6f96'); px(x - 1, y, 9, 3, '#2f6f96'); px(x, y + 3, 7, 1, '#2f6f96'); px(x + 1, y + 4, 5, 1, '#2f6f96'); px(x + 2, y + 5, 3, 1, '#2f6f96')
+      gem(px, x, y, i)
+    })), '#1f4a6b')
+  }
+  let base = 2
+  while ((base * (base + 1)) / 2 < n) base++
+  const [pw, ph] = [11, 5]
+  const at: [number, number][] = []
+  for (let row = 0; at.length < n; row++) for (let i = 0; i < base - row && at.length < n; i++) at.push([i * pw + (row * pw) / 2, row])
+  const rows = at[at.length - 1][1] + 1
+  return outline(paint(base * pw - 1, rows * ph, (px) => at.forEach(([x, row], i) => {
+    const y = (rows - row - 1) * ph
+    if (stuff === 'cash') notes(px, Math.round(x) + ((i * 3) % 2), y, i * 5)
+    else bar(px, Math.round(x), y, stuff === 'gold')
+  })), stuff === 'silver' ? '#3c4456' : stuff === 'cash' ? '#24462f' : GOLD.line)
+}
 
 /** What doesn't fit: a heap around (cx, y), y being the floor in front of it. Returns how high it is. */
 export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, full = SAFE_FULL): number {
   const n = coinsOutside(amount, full)
   if (!n) return 0
-  let c = piles.get(n)
+  const stuff = stuffOf(full)
+  const key = `${stuff} ${n}`
+  let c = piles.get(key)
+  if (!c && stuff !== 'coins') piles.set(key, (c = stack(n, stuff)))
   if (!c) {
     if (piles.size > 60) piles.clear()
     const mine = spots.slice(0, n)
@@ -165,13 +246,13 @@ export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amo
       // Higher coins sit further back, so they're drawn first.
       ;[...mine].sort((a, b) => a.y - b.y).forEach((s, i) => oneCoin(px, w / 2 + s.x - 2, h - 3 + s.y + 1, i * 7 + s.x + 200, 0.5 + s.x / w))
     }), GOLD.line)
-    piles.set(n, c)
+    piles.set(key, c)
   }
   g.fillStyle = 'rgba(60,25,10,0.28)'
   g.fillRect(Math.round(cx) - (c.width >> 1) - 2, Math.round(y) - 2, c.width + 4, 4)
   g.drawImage(c, Math.round(cx) - (c.width >> 1), Math.round(y) - c.height + 1)
-  // Coins that rolled away
-  for (let i = 0; i < Math.min(14, n / 9); i++) {
+  // Coins that rolled away. Bars don't roll.
+  if (stuff === 'coins' || stuff === 'cash') for (let i = 0; i < Math.min(14, stuff === 'cash' ? n / 4 : n / 9); i++) {
     const a = i * 2.4 + 0.6
     coin(g, cx + Math.cos(a) * (c.width / 2 + 5 + ((i * 7) % 9)), y + 1 + Math.abs(Math.sin(a)) * 7)
   }

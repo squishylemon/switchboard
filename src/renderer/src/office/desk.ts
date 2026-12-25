@@ -1,7 +1,10 @@
 /** A worker's desk with their own things on it: small, as it stands in the office, and up close in the desk cam. */
-import type { LookSpec, Screen, Toy, Workspace } from '../../../shared/office'
+import { PLAIN, type Live, type LookSpec, type Piece, type Screen, type Toy, type Workspace } from '../../../shared/office'
 import { C, outline, paint, type Px } from '../room/art'
 import { drawText, fit, fontText, textWidth, wrap } from '../room/font'
+import type { Backstage } from './backstage'
+import { PAGE_ROWS, type Desktop } from './desktop'
+import { deviceSize, drawDevice } from './devices'
 import { box, oval, WOOD, type Shade } from './furniture'
 import { SKIN, TOPS } from './people'
 import { drawScreen, type Look } from './screens'
@@ -35,6 +38,9 @@ const SMALL: Record<Workspace['monitors'], Rect[]> = {
   crt: [[12, 20, 24, 19]]
 }
 
+/** Which of their screens is on each monitor, when it isn't in this order: the middle one of three has the newest. */
+const ORDER: Partial<Record<Workspace['monitors'], number[]>> = { triple: [1, 0, 2] }
+
 export interface DeskView {
   ws: Workspace
   tint: number
@@ -48,20 +54,77 @@ export interface DeskView {
 }
 
 const tables = new Map<string, HTMLCanvasElement>()
-function table(tint: number, wide: number, front: boolean): HTMLCanvasElement {
-  const key = `${tint} ${wide} ${front}`
+/** The desk itself: 23 pixels high, the top in its first 10. A plain one has the wood it was bought in. */
+function table(tint: number, wide: number, front: boolean, desk: Workspace['desk'] = PLAIN.desk): HTMLCanvasElement {
+  const { style } = desk
+  const key = `${style === 'plain' ? tint : desk.color} ${style} ${wide} ${front}`
   let c = tables.get(key)
   if (!c) {
-    const w = WOOD[tint % WOOD.length]
+    if (tables.size > 200) tables.clear()
+    const w = style === 'plain' ? WOOD[tint % WOOD.length] : shade(desk.color)
+    const grain = (px: Px) => { for (let i = 0; i < wide / 8; i++) px(3 + ((i * 17) % (wide - 10)), 3 + ((i * 3) % 5), 5, 1, i % 2 ? w[1] : w[2]) }
     tables.set(key, (c = outline(paint(wide, 23, (px) => {
-      px(2, 10, 3, 13, w[2]); px(wide - 5, 10, 3, 13, w[2])
-      if (front) px(5, 11, wide - 10, 9, w[2])
-      else { px(5, 11, wide - 10, 3, w[2]); box(px, wide - 17, 11, 13, 11, w); px(wide - 15, 13, 9, 3, w[1]); px(wide - 15, 18, 9, 3, w[1]); px(wide - 12, 14, 3, 1, w[2]); px(wide - 12, 19, 3, 1, w[2]) }
-      px(0, 0, wide, 10, w[0]); px(0, 0, wide, 1, w[1]); px(0, 9, wide, 2, w[2])
-      for (let i = 0; i < wide / 8; i++) px(3 + ((i * 17) % (wide - 10)), 3 + ((i * 3) % 5), 5, 1, i % 2 ? w[1] : w[2])
+      if (style === 'oak') {
+        // Heavy, with a drawer on each side
+        const brass = '#e8c060'
+        px(1, 11, 14, 12, w[0]); px(wide - 15, 11, 14, 12, w[0]); px(14, 11, 1, 12, w[2]); px(wide - 15, 11, 1, 12, w[1]); px(1, 22, 14, 1, w[2]); px(wide - 15, 22, 14, 1, w[2])
+        if (front) { px(15, 11, wide - 30, 9, w[2]); px(4, 14, 8, 6, w[1]); px(5, 15, 6, 4, w[0]); px(wide - 12, 14, 8, 6, w[1]); px(wide - 11, 15, 6, 4, w[0]) } else for (const x of [3, wide - 13]) for (const y of [13, 18]) { px(x, y, 10, 4, w[1]); px(x + 1, y + 1, 9, 3, w[0]); px(x + 4, y + 2, 3, 1, brass) }
+        px(0, 0, wide, 9, w[0]); px(0, 0, wide, 1, w[1]); px(0, 9, wide, 2, w[2]); grain(px); px(2, 7, wide - 4, 1, w[2])
+      } else if (style === 'glass') {
+        const [g1, g2, g3] = [tone(desk.color, 0.45), '#f4fdff', tone(desk.color, -0.1)]
+        for (const x of [3, wide - 5]) { px(x, 10, 2, 13, '#c3ccd8'); px(x + 1, 10, 1, 13, '#7d8799') }
+        px(5, 19, wide - 10, 1, '#98a3b4')
+        px(0, 0, wide, 10, g1); px(0, 0, wide, 1, g2); px(0, 9, wide, 2, g3)
+        for (let i = 0; i < 3; i++) for (let y = 1; y < 9; y++) px(8 + i * 15 + (9 - y), y, i === 1 ? 3 : 1, 1, tone(desk.color, 0.75))
+      } else if (style === 'steel') {
+        for (const x of [1, wide - 4]) { px(x, 10, 3, 13, w[0]); px(x, 10, 1, 13, w[1]); px(x + 2, 10, 1, 13, w[2]) }
+        for (let i = 0; i < 9; i++) { px(4 + i * ((wide - 9) / 9), 12 + i, 2, 1, w[2]); px(wide - 6 - i * ((wide - 9) / 9), 12 + i, 2, 1, w[2]) }
+        if (!front) { px(wide - 17, 11, 13, 9, w[0]); px(wide - 17, 11, 13, 1, w[1]); px(wide - 13, 14, 5, 1, w[2]) }
+        px(0, 0, wide, 10, w[0]); px(0, 0, wide, 1, w[1]); px(0, 9, wide, 2, w[2])
+        for (const x of [2, wide - 3]) for (const y of [2, 7]) px(x, y, 1, 1, w[2])
+        for (let i = 0; i < 4; i++) px(6 + i * 11, 3 + (i % 2) * 3, 7, 1, w[1])
+      } else if (style === 'standing') {
+        // Two pillars that go up and down, and the button for it
+        for (const x of [8, wide - 13]) { px(x, 10, 5, 6, '#e4e8ee'); px(x + 4, 10, 1, 6, '#9aa3ad'); px(x + 1, 16, 3, 5, '#b7bfcb'); px(x - 4, 21, 13, 2, '#4a4f5c'); px(x - 4, 21, 13, 1, '#7d8799') }
+        px(13, 12, wide - 26, 2, '#7d8799')
+        px(0, 0, wide, 10, w[0]); px(0, 0, wide, 1, w[1]); px(0, 9, wide, 2, w[2]); grain(px)
+        if (!front) { px(wide - 9, 11, 7, 3, '#30333f'); px(wide - 8, 12, 1, 1, '#6cf0c0'); px(wide - 6, 12, 3, 1, '#ffffff') }
+      } else if (style === 'gaming') {
+        const lit = tone(desk.color, 0.25)
+        for (let y = 0; y < 12; y++) { const k = Math.round(Math.abs(6 - y) * 0.8); px(2 + k, 11 + y, 4, 1, '#30333f'); px(wide - 6 - k, 11 + y, 4, 1, '#30333f') }
+        px(6, 13, wide - 12, 2, '#24262e'); px(1, 22, 8, 1, '#4a4f5c'); px(wide - 9, 22, 8, 1, '#4a4f5c')
+        px(0, 0, wide, 9, '#2b2e39'); px(0, 0, wide, 1, '#4a4f5c'); px(0, 9, wide, 2, desk.color); px(0, 9, wide, 1, lit)
+        for (let y = 1; y < 9; y += 2) for (let x = (y >> 1) % 2 ? 1 : 3; x < wide - 1; x += 4) px(x, y, 1, 1, '#363a47')
+        px(0, 1, 1, 8, desk.color); px(wide - 1, 1, 1, 8, desk.color); for (let i = 0; i < 6; i++) px(wide - 14 + i, 7 - i, 2, 1, desk.color)
+      } else {
+        px(2, 10, 3, 13, w[2]); px(wide - 5, 10, 3, 13, w[2])
+        if (front) px(5, 11, wide - 10, 9, w[2])
+        else { px(5, 11, wide - 10, 3, w[2]); box(px, wide - 17, 11, 13, 11, w); px(wide - 15, 13, 9, 3, w[1]); px(wide - 15, 18, 9, 3, w[1]); px(wide - 12, 14, 3, 1, w[2]); px(wide - 12, 19, 3, 1, w[2]) }
+        px(0, 0, wide, 10, w[0]); px(0, 0, wide, 1, w[1]); px(0, 9, wide, 2, w[2])
+        grain(px)
+      }
     }))))
   }
   return c
+}
+
+/** Headsets and controllers: small on the desk in the office, bigger up close. */
+const HEADSET = (h: NonNullable<Workspace['headset']>): [number, number, (px: Px) => void] => {
+  const [a, l, d] = shade(h.color)
+  if (h.style === 'buds') return [10, 7, (px) => { px(0, 2, 10, 5, a); px(1, 1, 8, 1, a); px(1, 1, 8, 1, l); px(0, 4, 10, 1, d); px(2, 0, 2, 3, '#ffffff'); px(6, 0, 2, 3, '#ffffff'); px(3, 2, 1, 1, '#9aa3ad'); px(7, 2, 1, 1, '#9aa3ad') }]
+  if (h.style === 'over') return [11, 10, (px) => { px(2, 0, 7, 1, l); px(1, 1, 9, 1, a); px(0, 2, 2, 4, '#30333f'); px(9, 2, 2, 4, '#30333f'); px(0, 5, 3, 5, a); px(8, 5, 3, 5, a); px(0, 5, 1, 5, l); px(10, 5, 1, 5, d); px(3, 6, 1, 3, '#30333f'); px(7, 6, 1, 3, '#30333f') }]
+  return [13, 11, (px) => { px(3, 0, 7, 1, '#5b6070'); px(2, 1, 9, 1, '#30333f'); px(1, 2, 2, 4, '#30333f'); px(10, 2, 2, 4, '#30333f'); px(0, 5, 4, 5, '#30333f'); px(9, 5, 4, 5, '#30333f'); px(1, 6, 2, 3, a); px(10, 6, 2, 3, a); px(1, 6, 1, 1, l); px(4, 10, 3, 1, '#5b6070'); px(3, 9, 1, 1, '#5b6070'); px(7, 9, 2, 2, d); px(7, 9, 1, 1, l) }]
+}
+const CONTROLLER = (k: NonNullable<Workspace['controller']>): [number, number, (px: Px) => void] => {
+  const [a, l, d] = shade(k.color)
+  if (k.style === 'pad') return [13, 9, (px) => { px(1, 1, 11, 5, a); px(2, 0, 3, 1, d); px(8, 0, 3, 1, d); px(2, 1, 9, 1, l); px(0, 3, 4, 6, a); px(9, 3, 4, 6, a); px(0, 3, 1, 5, l); px(12, 3, 1, 5, d); px(4, 6, 5, 1, d); px(3, 2, 1, 3, '#30333f'); px(2, 3, 3, 1, '#30333f'); px(9, 2, 1, 1, '#f7d94a'); px(8, 3, 1, 1, '#5f9aff'); px(10, 3, 1, 1, '#e5534b'); px(9, 4, 1, 1, '#5fd38a'); px(5, 4, 1, 1, '#30333f'); px(7, 5, 1, 1, '#30333f') }]
+  if (k.style === 'retro') return [13, 7, (px) => { px(0, 0, 13, 7, a); px(0, 0, 13, 1, l); px(0, 6, 13, 1, d); px(1, 1, 11, 5, '#30333f'); px(3, 2, 1, 3, '#d5dce3'); px(2, 3, 3, 1, '#d5dce3'); px(6, 4, 2, 1, '#9aa3ad'); px(9, 3, 1, 2, '#e5534b'); px(11, 2, 1, 2, '#e5534b') }]
+  return [14, 11, (px) => { px(0, 6, 14, 5, a); px(0, 6, 14, 1, l); px(0, 10, 14, 1, d); px(3, 2, 1, 5, '#d5dce3'); px(2, 0, 3, 3, '#e5534b'); px(2, 0, 1, 1, '#ffb0a0'); for (const [x, y, c] of [[7, 7, '#f7d94a'], [9, 7, '#5fd38a'], [11, 7, '#5f9aff'], [7, 9, '#ffffff'], [9, 9, '#e5534b'], [11, 9, '#c78aff']] as const) px(x, y, 1, 1, c) }]
+}
+/** Something from the lists above, as wide as it is there, once per design. */
+const extra = (what: 'headset' | 'controller', ws: Workspace): HTMLCanvasElement | null => {
+  const v = ws[what]
+  return v && small(`${what} ${v.style} ${v.color}`, ...(what === 'headset' ? HEADSET(ws.headset!) : CONTROLLER(ws.controller!)))
 }
 
 const smalls = new Map<string, HTMLCanvasElement>()
@@ -114,7 +177,7 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   const off = (wide - 48) >> 1
   // Light behind the desk
   if (ws.strip && d.state !== 'off') { g.globalAlpha = 0.35; rect(g, x + 1, top - 5, wide - 2, 4, ws.strip); g.globalAlpha = 0.18; rect(g, x - 1, top - 9, wide + 2, 5, ws.strip); g.globalAlpha = 1 }
-  g.drawImage(table(d.tint, wide - 2, turned), x, top - 1)
+  g.drawImage(table(d.tint, wide - 2, turned, ws.desk), x, top - 1)
   const look: Look = { editor: ws.editor, colors: [ws.pad.colors[0], ws.keyboard.accent, ws.mouse.accent] }
   const monitors = () => SMALL[ws.monitors].forEach(([mx, up, w, h], i) => {
     const sx = x + off + mx
@@ -134,7 +197,7 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
       return
     }
     const p = crt ? 3 : 1
-    drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[i] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now, false)
+    drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[ORDER[ws.monitors]?.[i] ?? i] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now)
   })
   const put = (img: HTMLCanvasElement, cx: number, base: number) => g.drawImage(img, Math.round(x + off + cx - img.width / 2), Math.round(top + base - img.height + 1))
   const things = () => {
@@ -170,24 +233,116 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   rect(g, x + off + 37, top + 4, 3, 3, ws.mouse.color)
   rect(g, x + off + 38, top + 4, 1, 1, ws.mouse.accent)
   put(small('mug' + ws.mug, 4, 4, (px) => { px(0, 0, 3, 4, ws.mug); px(0, 0, 3, 1, '#4b2517'); px(3, 1, 1, 2, ws.mug) }), 30, 9)
+  // Headphones hang from the edge; earbuds lie in their case. The controller is beside the papers.
+  const hung = ws.headset && ws.headset.style !== 'buds' && extra('headset', ws)
+  if (hung) { rect(g, x + off + 41, top + 10, 1, 2, '#30333f'); g.drawImage(hung, x + off + 41 - (hung.width >> 1), top + 11) }
+  else if (ws.headset) put(small('buds' + ws.headset.color, 4, 3, (px) => { px(0, 0, 4, 3, ws.headset!.color); px(0, 0, 4, 1, tone(ws.headset!.color, 0.4)); px(1, 1, 1, 1, '#ffffff'); px(3, 1, 1, 1, '#ffffff') }), 27, 1)
+  const k = ws.controller
+  if (k) put(small(`${k.style} ${k.color}`, 7, 5, (px) => {
+    const [a, l, dd] = shade(k.color)
+    if (k.style === 'stick') { px(0, 3, 7, 2, a); px(0, 3, 7, 1, l); px(1, 1, 1, 2, '#d5dce3'); px(1, 0, 2, 2, '#e5534b'); px(4, 4, 1, 1, '#f7d94a'); px(6, 4, 1, 1, '#5fd38a') }
+    else if (k.style === 'retro') { px(0, 2, 7, 3, a); px(0, 2, 7, 1, l); px(1, 3, 2, 1, '#30333f'); px(5, 3, 1, 1, '#e5534b') }
+    else { px(1, 1, 5, 2, a); px(1, 1, 5, 1, l); px(0, 2, 2, 3, a); px(5, 2, 2, 3, dd); px(1, 2, 1, 1, '#30333f'); px(5, 2, 1, 1, '#f7d94a') }
+  }), d.papers ? 13 : 9, 9)
   if (d.writing) { rect(g, x + off + 27, top + 2, 7, 7, '#fff6dc'); rect(g, x + off + 28, top + 4, 4, 1, '#8c7b5b') }
   drawPapers(g, x + off + 1, top + 9, pileSizes(d.papers)[0])
   if (turned) monitors()
 }
 
 const chairs = new Map<string, HTMLCanvasElement>()
-/** An office chair seen from behind, with (cx, y) the middle of its feet. Sitting people go in front of it from the other side. */
-export function drawChair(g: G, cx: number, y: number, color: string, back: boolean): void {
-  const key = color + back
+/** Wheels on five feet. */
+const feet = (px: Px, y: number) => { px(7, y - 3, 2, 3, '#4a4f5c'); px(2, y, 12, 2, '#30303a'); px(1, y + 2, 3, 2, '#1c1e27'); px(12, y + 2, 3, 2, '#1c1e27'); px(7, y + 2, 2, 2, '#1c1e27') }
+/**
+ * A chair with (cx, y) the middle of its feet: seen from behind, or from the front with the seat towards us. Sitting
+ * people go in front of it from the other side. With only a colour it's an ordinary office chair.
+ */
+export function drawChair(g: G, cx: number, y: number, chair: string | Workspace['chair'], back: boolean): void {
+  const { style, color } = typeof chair === 'string' ? { style: 'basic' as const, color: chair } : chair
+  const key = `${style} ${color} ${back}`
   let c = chairs.get(key)
   if (!c) {
+    if (chairs.size > 200) chairs.clear()
     const [a, l, d] = shade(color)
     chairs.set(key, (c = outline(paint(16, back ? 16 : 24, (px) => {
-      if (back) { px(3, 0, 10, 9, a); px(4, 0, 8, 1, l); px(3, 0, 1, 8, l); px(12, 1, 1, 8, d); px(3, 8, 10, 1, d); px(5, 2, 6, 4, d); px(1, 6, 2, 3, '#30303a'); px(13, 6, 2, 3, '#30303a'); px(7, 9, 2, 3, '#4a4f5c'); px(2, 12, 12, 2, '#30303a'); px(1, 14, 3, 2, '#1c1e27'); px(12, 14, 3, 2, '#1c1e27'); px(7, 14, 2, 2, '#1c1e27') }
+      if (style === 'stool') {
+        const o = back ? 0 : 8
+        px(3, 2 + o, 10, 4, a); px(4, 1 + o, 8, 1, l); px(3, 2 + o, 1, 3, l); px(3, 5 + o, 10, 1, d); px(4, 6 + o, 2, 10, '#8f5330'); px(10, 6 + o, 2, 10, '#8f5330'); px(4, 11 + o, 8, 1, '#6b3a22'); px(4, 6 + o, 1, 10, '#cf8f54')
+      } else if (style === 'ball') {
+        const cy = back ? 8 : 16
+        oval(px, 8, cy, 8, 7.5, a); oval(px, 7, cy - 1, 6, 5.5, tone(color, 0.12)); px(4, cy - 5, 4, 1, l); px(3, cy - 4, 2, 2, l); px(1, cy + 2, 14, 1, d); px(2, cy - 2, 12, 1, d); px(4, cy + 6, 8, 1, d)
+      } else if (style === 'mesh') {
+        // You can see through it
+        const net = (x: number, y0: number, w: number, h: number) => { for (let j = 0; j < h; j++) for (let i = j % 2; i < w; i += 2) px(x + i, y0 + j, 1, 1, a) }
+        if (back) { net(4, 1, 8, 7); px(3, 0, 10, 1, l); px(3, 0, 1, 9, a); px(12, 0, 1, 9, d); px(3, 8, 10, 1, d); px(7, 1, 2, 8, '#4a4f5c'); px(5, 5, 6, 1, '#4a4f5c'); px(1, 5, 2, 1, '#30303a'); px(13, 5, 2, 1, '#30303a'); feet(px, 12) } else { net(3, 1, 10, 11); px(2, 0, 12, 1, l); px(2, 0, 1, 13, a); px(13, 0, 1, 13, d); px(2, 12, 12, 1, d); px(0, 9, 2, 1, '#30303a'); px(14, 9, 2, 1, '#30303a'); px(1, 14, 14, 3, a); px(1, 14, 14, 1, l); px(1, 16, 14, 1, d); feet(px, 20) }
+      } else if (style === 'leather') {
+        // High, soft and buttoned
+        const gold = '#e8c060'
+        if (back) { px(2, 1, 12, 9, a); px(3, 0, 10, 1, l); px(2, 1, 1, 8, l); px(13, 1, 1, 8, d); px(2, 9, 12, 1, d); px(0, 5, 2, 5, a); px(14, 5, 2, 5, d); for (const [x, y2] of [[5, 3], [10, 3], [7, 6]]) px(x, y2, 1, 1, d); feet(px, 12); px(2, 12, 12, 1, gold) } else { px(1, 1, 14, 12, a); px(2, 0, 12, 1, l); px(1, 1, 1, 11, l); px(14, 1, 1, 11, d); for (const [x, y2] of [[4, 3], [8, 3], [12, 3], [6, 6], [10, 6], [4, 9], [8, 9], [12, 9]]) { px(x, y2, 1, 1, d); px(x - 1, y2 - 1, 1, 1, l) } px(0, 9, 3, 6, a); px(0, 9, 3, 1, l); px(13, 9, 3, 6, a); px(13, 9, 3, 1, l); px(2, 13, 12, 4, l); px(2, 14, 12, 3, a); px(2, 16, 12, 1, d); feet(px, 20); px(2, 20, 12, 1, gold) }
+      } else if (style === 'gaming') {
+        const k = '#262933'
+        if (back) { px(3, 0, 10, 10, k); px(2, 2, 2, 6, a); px(12, 2, 2, 6, a); px(5, 0, 6, 1, '#4a4f5c'); px(5, 2, 2, 1, a); px(9, 2, 2, 1, a); px(7, 4, 2, 5, a); px(7, 4, 1, 5, l); px(1, 7, 2, 2, '#30303a'); px(13, 7, 2, 2, '#30303a'); feet(px, 12); px(3, 12, 10, 1, a) } else { px(3, 0, 10, 13, k); px(1, 2, 3, 9, a); px(12, 2, 3, 9, a); px(1, 2, 1, 9, l); px(14, 2, 1, 9, d); px(5, 1, 6, 3, a); px(5, 1, 6, 1, l); px(7, 5, 2, 7, a); px(5, 9, 6, 3, l); px(5, 11, 6, 1, a); px(1, 13, 14, 4, a); px(4, 13, 8, 4, k); px(1, 13, 14, 1, l); px(1, 16, 14, 1, d); feet(px, 20); px(3, 20, 10, 1, a) }
+      } else if (back) { px(3, 0, 10, 9, a); px(4, 0, 8, 1, l); px(3, 0, 1, 8, l); px(12, 1, 1, 8, d); px(3, 8, 10, 1, d); px(5, 2, 6, 4, d); px(1, 6, 2, 3, '#30303a'); px(13, 6, 2, 3, '#30303a'); px(7, 9, 2, 3, '#4a4f5c'); px(2, 12, 12, 2, '#30303a'); px(1, 14, 3, 2, '#1c1e27'); px(12, 14, 3, 2, '#1c1e27'); px(7, 14, 2, 2, '#1c1e27') }
       else { px(2, 0, 12, 13, a); px(3, 0, 10, 1, l); px(13, 1, 1, 12, d); px(1, 13, 14, 4, l); px(1, 16, 14, 1, d); px(7, 17, 2, 3, '#4a4f5c'); px(2, 20, 12, 2, '#30303a'); px(1, 22, 3, 2, '#1c1e27'); px(12, 22, 3, 2, '#1c1e27') }
     }))))
   }
   g.drawImage(c, Math.round(cx) - (c.width >> 1), Math.round(y) - c.height + 1)
+}
+
+/* ---------- One piece at a time, for the shops ---------- */
+
+/** The smallest picture around everything that was drawn. */
+function trim(c: HTMLCanvasElement): HTMLCanvasElement {
+  const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+  let [x0, y0, x1, y1] = [c.width, c.height, -1, -1]
+  for (let i = 3; i < d.length; i += 4) if (d[i]) { const x = (i >> 2) % c.width; const y = Math.floor((i >> 2) / c.width); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+  if (x1 < 0) return paint(1, 1, () => {})
+  return paint(x1 - x0 + 1, y1 - y0 + 1, (_, g) => g.drawImage(c, -x0, -y0))
+}
+
+/** A picture of one piece the way a workspace has it, at most 90 by 56 pixels. Empty when there's none. */
+export function drawPiece(p: Piece, ws: Workspace): HTMLCanvasElement {
+  const bare: Workspace = { ...PLAIN, bezel: ws.bezel, editor: ws.editor, mouse: ws.mouse }
+  if (p === 'desk') return table(0, 46, false, ws.desk)
+  if (p === 'chair') return trim(paint(24, 30, (_, g) => drawChair(g, 12, 27, ws.chair, false)))
+  if (p === 'headset' || p === 'controller') return extra(p, ws) ?? paint(1, 1, () => {})
+  if (p === 'toys') return trim(paint(60, 26, (_, g) => ws.toys.forEach((k, i) => { const [w, h, fn] = TOY[k]; const img = small('t' + k, w, h, fn); g.drawImage(img, 2 + (i % 6) * 9, 11 + (i > 5 ? 12 : 0) - img.height) })))
+  if (p === 'strip') return ws.strip ? paint(60, 22, (px) => { px(0, 0, 60, 22, '#2b2430'); for (let i = 0; i < 9; i++) { px(4 + i, 11 - i, 52 - i * 2, 1, ws.strip! + ['ff', 'aa', '88', '66', '55', '44', '33', '22', '11'][i]) } px(3, 12, 54, 3, tone(ws.strip!, 0.5)); px(3, 15, 54, 1, ws.strip!) }) : paint(1, 1, () => {})
+  if (p === 'monitors') return trim(paint(60, 50, (px, g) => {
+    const big = ws.monitors === 'crt' ? 2 : 1
+    const y1 = 46
+    for (const [x, up, w, h] of SMALL[ws.monitors]) {
+      const [a, l, d] = shade(ws.bezel)
+      const [X, Y] = [x + 6, y1 - up]
+      if (up - h > 0 && ws.monitors !== 'laptop' && !(ws.monitors === 'stacked' && up > 20)) { px(X + (w >> 1) - 2, Y + h, 4, up - h + 1, d); px(X + (w >> 1) - 5, y1, 10, 2, C.line) }
+      px(X - 1, Y - 1, w + 2, h + 2, C.line); px(X, Y, w, h, a); px(X, Y, w, 1, l); px(X, Y + h - 1, w, 1, d)
+      px(X + big, Y + big, w - big * 2, h - big * 2, ws.editor[0])
+      for (let i = 0; i < (h - big * 2 - 2) / 2; i++) { const o = (i % 3) * 2; px(X + big + 1 + o, Y + big + 1 + i * 2, Math.max(2, Math.min(w - big * 2 - 2 - o, 4 + ((i * 5 + x) % 7))), 1, ws.editor[2 + ((i + x) % 3)]) }
+    }
+    if (ws.monitors === 'laptop') { px(17, y1, 26, 4, C.line); px(18, y1, 24, 3, ws.bezel); px(20, y1 + 1, 20, 1, ws.keyboard.keys) }
+    void g
+  }))
+  if (p === 'keyboard') {
+    const k = ws.keyboard
+    const rows = ROWS[k.size]
+    const u = k.size === 'tiny' ? 5 : k.size === 'compact' ? 4 : 3
+    return trim(paint(90, 30, (px) => {
+      const len = (r: string) => [...r].reduce((n, c) => n + (c === ' ' ? 0.5 : Number(c)), 0) * u
+      const wide = Math.max(...rows.map(len))
+      const h = rows.length * 4 + 3
+      const plate = (x: number, w: number) => { if (k.glow) px(x - 2, 2, w + 4, h + 4, k.glow + '66'); px(x - 1, 3, w + 2, h + 2, C.line); px(x, 4, w, h, k.case); px(x, 4, w, 1, tone(k.case, 0.4)); px(x, 3 + h, w, 1, tone(k.case, -0.4)) }
+      const half = Math.round(wide / 2)
+      if (k.size === 'split') { plate(4, half - 2); plate(8 + half, half - 1) } else plate(4, Math.round(wide) + 3)
+      rows.forEach((row, j) => { let x = 6 + (wide - len(row)) / 2; let i = 0; for (const c of row) { const w = (c === ' ' ? 0.5 : Number(c)) * u; if (c !== ' ') { const col = !i || Number(c) > 1 && i % 3 !== 1 ? k.accent : k.keys; px(Math.round(x), 6 + j * 4, w - 1, 3, col); px(Math.round(x), 8 + j * 4, w - 1, 1, k.glow ?? tone(col, -0.35)); i++ } x += w } })
+    }))
+  }
+  // The rest is taken from the close-up.
+  return trim(paint(CAM_W, CAM_H, (px, g) => {
+    if (p === 'pad') { g.beginPath(); g.rect(184, 119, 64, 56); g.clip(); drawPad(px, { ...ws, pad: { ...ws.pad, wide: false } }) }
+    else if (p === 'mouse') mouse(g, ws, 100, 60)
+    else if (p === 'mug') drawMug(g, ws.mug, mugAt(0, 0))
+    else if (p === 'lamp') { drawPlantAndLamp(px, { ...bare, lamp: ws.lamp }); if (ws.lamp === 'lava') [[17, 88, 6], [15, 98, 5], [20, 104, 4]].forEach(([x, y, w]) => px(x, y, w, 5, '#ff7ab8')) }
+    else drawPlantAndLamp(px, { ...bare, plant: ws.plant })
+  }))
 }
 
 /* ---------- The desk cam ---------- */
@@ -212,21 +367,61 @@ export interface Cam {
   look: LookSpec
   tint: number
   papers: number
-  /** What they're writing down. */
-  thought: string
-  hands: 'type' | 'write' | 'mouse' | 'rest' | 'away'
+  live: Live
+  seated: boolean
+  /** Has nothing to do, but plays about with the mouse. */
+  playing: boolean
   state: 'off' | 'rest' | 'on'
-  screens: Screen[]
   wall: [string, string]
+  /** Their computer, which remembers its windows between frames. */
+  desktop: Desktop
+  /** Nothing moves by itself. */
+  still: boolean
+  /** The manager's: what's on their monitor when there's no work. */
+  office?: Backstage
+}
+
+/** The wall goes on a little above the picture, for when they lean back. */
+const LEAN = 6
+
+/** The desk top up close, in what it's made of. */
+function deskTop(px: Px, desk: Workspace['desk'], w: Shade): void {
+  const H = CAM_H - EDGE
+  const { style, color } = desk
+  if (style === 'glass') {
+    const c = tone(color, 0.45)
+    px(0, EDGE, CAM_W, H, c); px(0, EDGE, CAM_W, 2, '#f4fdff'); px(0, EDGE + 2, CAM_W, 2, tone(color, -0.1))
+    for (const [x, k] of [[40, 22], [70, 5], [190, 34], [232, 6]]) for (let y = 4; y < H; y++) px(x + Math.round((H - y) * 0.8), EDGE + y, k, 1, 'rgba(255,255,255,0.28)')
+    return
+  }
+  if (style === 'steel') {
+    px(0, EDGE, CAM_W, H, w[0]); px(0, EDGE, CAM_W, 1, w[1]); px(0, EDGE + 1, CAM_W, 2, w[2])
+    for (let i = 0; i < 130; i++) px((i * 61) % CAM_W, EDGE + 4 + ((i * 23) % (H - 5)), 20 + ((i * 11) % 34), 1, i % 2 ? w[1] + '44' : w[2] + '33')
+    for (const x of [6, CAM_W - 10]) for (const y of [EDGE + 8, CAM_H - 10]) { px(x, y, 4, 4, w[2]); px(x, y, 3, 1, w[1]) }
+    return
+  }
+  if (style === 'gaming') {
+    px(0, EDGE, CAM_W, H, '#23252f'); px(0, EDGE, CAM_W, 1, tone(color, 0.5)); px(0, EDGE + 1, CAM_W, 2, color)
+    for (let y = EDGE + 5; y < CAM_H; y += 4) for (let x = (((y - EDGE - 5) / 4) % 2) * 4; x < CAM_W; x += 8) { px(x, y, 3, 2, '#2d303c'); px(x + 4, y, 3, 1, '#1b1d25') }
+    for (let i = 0; i < 34; i++) { px(CAM_W - 36 + i, EDGE + 38 - i, 5, 1, color); px(CAM_W - 24 + i, EDGE + 38 - i, 2, 1, color) }
+    return
+  }
+  px(0, EDGE, CAM_W, H, w[0])
+  px(0, EDGE, CAM_W, 1, w[1]); px(0, EDGE + 1, CAM_W, 2, 'rgba(0,0,0,0.12)')
+  for (let y = EDGE + 14; y < CAM_H; y += 18) px(0, y, CAM_W, 1, 'rgba(60,25,10,0.16)')
+  for (let i = 0; i < 90; i++) px((i * 53) % CAM_W, EDGE + 4 + ((i * 29) % (H - 6)), 8 + ((i * 7) % 16), 1, i % 2 ? w[1] + '88' : w[2] + '88')
+  // Oak has knots
+  if (style === 'oak') for (const [x, y] of [[58, 60], [170, 12], [282, 66]]) for (const [r, c] of [[7, w[2]], [6, w[0]], [4, w[2]], [2, w[0]]] as const) oval(px, x, EDGE + y, r * 1.6, r * 0.7, c)
 }
 
 /** Everything that doesn't move, painted once per design. */
-function backdrop(c: Cam): HTMLCanvasElement {
+function backdrop(c: Cam, devices: boolean): HTMLCanvasElement {
   const { ws } = c
-  const w = WOOD[c.tint % WOOD.length]
-  return paint(CAM_W, CAM_H, (px, g) => {
-    px(0, 0, CAM_W, EDGE, c.wall[0])
-    for (let x = 0; x < CAM_W; x += 24) px(x, 0, 12, EDGE, c.wall[1])
+  const w = ws.desk.style === 'plain' ? WOOD[c.tint % WOOD.length] : shade(ws.desk.color)
+  return paint(CAM_W, CAM_H + LEAN, (px, g) => {
+    g.translate(0, LEAN)
+    px(0, -LEAN, CAM_W, EDGE + LEAN, c.wall[0])
+    for (let x = 0; x < CAM_W; x += 24) px(x, -LEAN, 12, EDGE + LEAN, c.wall[1])
     if (ws.strip) {
       const gr = g.createLinearGradient(0, EDGE, 0, 20)
       gr.addColorStop(0, ws.strip + 'cc'); gr.addColorStop(1, ws.strip + '00')
@@ -234,11 +429,7 @@ function backdrop(c: Cam): HTMLCanvasElement {
       g.fillRect(0, 0, CAM_W, EDGE)
       px(0, EDGE - 2, CAM_W, 2, tone(ws.strip, 0.5))
     }
-    // Desk top
-    px(0, EDGE, CAM_W, CAM_H - EDGE, w[0])
-    px(0, EDGE, CAM_W, 1, w[1]); px(0, EDGE + 1, CAM_W, 2, 'rgba(0,0,0,0.12)')
-    for (let y = EDGE + 14; y < CAM_H; y += 18) px(0, y, CAM_W, 1, 'rgba(60,25,10,0.16)')
-    for (let i = 0; i < 90; i++) px((i * 53) % CAM_W, EDGE + 4 + ((i * 29) % (CAM_H - EDGE - 6)), 8 + ((i * 7) % 16), 1, i % 2 ? w[1] + '88' : w[2] + '88')
+    deskTop(px, ws.desk, w)
     // Monitors with stands and bezels; their screens are drawn live
     for (const [x, y, mw, mh] of LARGE[ws.monitors]) {
       const [a, l, d] = shade(ws.bezel)
@@ -251,11 +442,11 @@ function backdrop(c: Cam): HTMLCanvasElement {
     if (ws.monitors === 'laptop') { const [a, l, d] = shade(ws.bezel); px(68, EDGE, 164, 46, C.line); px(69, EDGE, 162, 45, a); px(69, EDGE, 162, 2, l); px(69, EDGE + 43, 162, 2, d); px(126, EDGE + 32, 48, 11, d); px(127, EDGE + 33, 46, 9, l) }
     drawPad(px, ws)
     drawPlantAndLamp(px, ws)
-    ws.toys.slice(0, 4).forEach((k, i) => bigToy(px, k, [38, 262, 66, 238][i], [EDGE + 12, EDGE + 14, EDGE + 7, EDGE + 7][i]))
+    // Devices take the place of the toys in front
+    ws.toys.slice(0, devices ? 2 : 4).forEach((k, i) => bigToy(px, k, [38, 262, 66, 238][i], [EDGE + 12, EDGE + 14, EDGE + 7, EDGE + 7][i]))
+    if (ws.headset) twice(px, HEADSET(ws.headset), 26, EDGE + 48)
+    if (ws.controller) twice(px, CONTROLLER(ws.controller), 278, CAM_H - 5)
     keyboard(px, g, ws)
-    // The mug, from a little above
-    const [a, l, d] = shade(ws.mug)
-    px(252, 134, 20, 22, C.line); px(253, 135, 18, 20, a); px(253, 135, 4, 20, l); px(267, 135, 4, 20, d); px(271, 140, 6, 11, C.line); px(272, 142, 3, 7, a); px(272, 144, 2, 3, w[0]); oval(px, 262, 135, 10, 4, C.line); oval(px, 262, 135, 9, 3, l); oval(px, 262, 135, 7, 2, '#4b2517')
   })
 }
 
@@ -367,8 +558,10 @@ function drawPlantAndLamp(px: Px, ws: Workspace): void {
 
 function bigToy(px: Px, k: Toy, cx: number, base: number): void {
   // The small ones, three times the size, are charming enough up close.
-  const [w, h, fn] = TOY[k]
-  const s = 3
+  twice(px, TOY[k], cx, base, 3)
+}
+/** A small drawing with every pixel `s` times as big, standing on `base`. */
+function twice(px: Px, [w, h, fn]: [number, number, (px: Px) => void], cx: number, base: number, s = 2): void {
   const img = outline(paint(w, h, fn))
   const d = img.getContext('2d')!.getImageData(0, 0, img.width, img.height).data
   const x0 = Math.round(cx - (img.width * s) / 2)
@@ -379,68 +572,254 @@ function bigToy(px: Px, k: Toy, cx: number, base: number): void {
   }
 }
 
-const backs = new WeakMap<Workspace, { key: string; img: HTMLCanvasElement }>()
+const backs = new WeakMap<Workspace, { key: string; img: HTMLCanvasElement; keys: Rect[] }>()
+
+/** Where their arms are, so they move from one thing to the next instead of jumping. */
+interface Body {
+  at: number
+  mode: string
+  /** Each hand's place, and how far it still is from where it's going. */
+  left: Reach
+  right: Reach
+  /** The mug: 0 on the desk, 1 at the mouth. */
+  mug: number
+  sipAt: number
+  lean: number
+  /** The page: 0 out of sight, 1 in front of them. */
+  page: number
+}
+interface Reach { x: number; y: number; dx: number; dy: number; to: string }
+const bodies = new WeakMap<Desktop, Body>()
+
+/** A place in the middle of a movement that was somewhere else a moment ago. Once it's there it follows exactly. */
+function reach(r: Reach, to: string, x: number, y: number, dt: number, still: boolean): [number, number] {
+  if (r.to !== to) { r.dx = r.to ? r.x - x : 0; r.dy = r.to ? r.y - y : 40; r.to = to }
+  const k = still ? 0 : Math.exp(-dt / 75)
+  r.dx = Math.abs(r.dx) < 0.6 ? 0 : r.dx * k
+  r.dy = Math.abs(r.dy) < 0.6 ? 0 : r.dy * k
+  r.x = x + r.dx
+  r.y = y + r.dy
+  return [r.x, r.y]
+}
+const ease = (k: number) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k))
+
+/** Drinking: reach for the mug, lift it, drink, put it down, and sit back for a while. */
+const SIP = 9500
+function sipping(ms: number): { mug: number; drink: number; holds: boolean } {
+  const c = ms % SIP
+  return { mug: c < 1500 ? ease((c - 550) / 950) : c < 3300 ? 1 : 1 - ease((c - 3300) / 1000), drink: c > 1500 && c < 3300 ? Math.sin(((c - 1500) / 1800) * Math.PI) : 0, holds: c < 4500 }
+}
+
+/** The main monitor of each setup. */
+const MAIN: Partial<Record<Workspace['monitors'], number>> = { triple: 1 }
+/** The page they write on. */
+const PAGE = { x: 84, y: 121, w: 120, h: 65 }
 
 /** The close-up. Whatever's on the monitors can be read here. */
 export function drawCam(g: G, c: Cam, t: number, now: number): void {
-  const { ws } = c
-  const key = `${c.tint} ${c.wall.join()}`
+  const { ws, live, desktop, still } = c
+  const devices = live.devices.filter((d) => deviceSize(d, 'big')).slice(0, 3)
+  const key = `${c.tint} ${c.wall.join()} ${devices.length > 0}`
   let b = backs.get(ws)
-  if (b?.key !== key) backs.set(ws, (b = { key, img: backdrop(c) }))
+  if (b?.key !== key) backs.set(ws, (b = { key, img: backdrop(c, devices.length > 0), keys: keyBoxes(ws) }))
+  const { keys } = b!
+
+  desktop.step({ live, seated: c.seated, on: c.state === 'on', playing: c.playing, still, office: c.office }, now)
+  const hands = desktop.hands
+  let body = bodies.get(desktop)
+  if (!body || now - body.at > 4000) bodies.set(desktop, (body = { at: now, mode: '', left: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, right: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, mug: 0, sipAt: 0, lean: 0, page: 0 }))
+  const dt = Math.min(200, now - body.at)
+  body.at = now
+  if (hands.do === 'sip' && body.mode !== 'sip') body.sipAt = now
+  body.mode = hands.do
+  const sip = hands.do === 'sip' ? sipping(now - body.sipAt) : { mug: Math.max(0, body.mug - dt / 380), drink: 0, holds: false }
+  body.mug = still ? 0 : sip.mug
+  body.lean = still ? 0 : body.lean + ((hands.do === 'sip' ? LEAN : 0) - body.lean) * (1 - Math.exp(-dt / 260))
+
   g.imageSmoothingEnabled = false
-  g.drawImage(b.img, 0, 0)
-  const look: Look = { editor: ws.editor, colors: [ws.pad.colors[0], ws.keyboard.accent, ws.mouse.accent] }
+  g.save()
+  g.translate(0, Math.round(body.lean))
+  g.drawImage(b!.img, 0, -LEAN)
+  let side = 0
   LARGE[ws.monitors].forEach(([x, y, w, h], i) => {
     const p = ws.monitors === 'crt' ? 9 : 3
-    const s = c.screens[i] ?? null
-    drawScreen(g, x + p, y + p, w - p * 2, h - p * 2 - (ws.monitors === 'crt' ? 4 : 1), s, look, c.state === 'on' && !s ? 'rest' : c.state, t + i * 5, now, true)
+    const box = [x + p, y + p, w - p * 2, h - p * 2 - (ws.monitors === 'crt' ? 4 : 1)] as const
+    if (c.state === 'off') drawScreen(g, ...box, null, { editor: ws.editor, colors: ws.pad.colors }, 'off', t, now)
+    else if (i === (MAIN[ws.monitors] ?? 0)) desktop.draw(g, ...box, ws, t, now)
+    else desktop.drawSide(g, ...box, side++, ws, t, now)
   })
+  cables(g, ws, devices)
   note(g, ws)
   if (ws.lamp === 'lava' && c.state !== 'off') for (let i = 0; i < 3; i++) { const k = (t * 0.12 + i / 3) % 1; rect(g, 16 + Math.sin(k * 9 + i) * 2, EDGE + 2 - k * 28, 6 - i, 5, '#ff7ab8') }
-  // The papers: the pile on the left, and the one being written on
+  devicesOn(g, ws, devices, t)
+  papers(g, c)
+  steam(g, body.mug, t, still || c.state === 'off')
+
+  // The mouse is where the pointer is, on a pad instead of a screen.
+  const p = desktop.pointer(now)
+  const lap = ws.monitors === 'laptop'
+  const mx = Math.round((lap ? 198 : 201) + p.x * 27)
+  const my = Math.round((lap ? 151 : 124) + p.y * (lap ? 9 : 22))
+  const mid = keys.reduce((m, q) => m + q[0] + q[2] / 2, 0) / keys.length
+  const ky = keys[0][1] + 24
+  // The page comes in while they write, and stays until they're back at the keys.
+  const w = c.state === 'on' && live.doing === 'think' ? desktop.writing() : null
+  const wantPage = w && (hands.do === 'write' || (w.done && hands.do === 'rest')) ? 1 : 0
+  body.page = still ? wantPage : Math.max(0, Math.min(1, body.page + (wantPage ? dt : -dt) / 260))
+  if (hands.do === 'type') for (const i of [(hands.keys * 7) % keys.length, (hands.keys * 13 + 5) % keys.length]) press(g, ws, keys[i])
+  if (hands.do === 'tab') {
+    const row = rowStart(keys, 1)
+    const last = rowStart(keys, 99)
+    press(g, ws, keys[last + 1])
+    if (hands.pressed) press(g, ws, keys[row])
+  }
+  mouse(g, ws, mx, my)
+  if (hands.do === 'mouse' && hands.click) { rect(g, mx + 1, my + 1, 5, 6, 'rgba(255,255,255,0.45)') }
+  const pen = body.page > 0 && desktop.page ? page(g, desktop, w ?? desktop.writing(), Math.round((1 - ease(body.page)) * 72)) : null
+  // The mug stands on the desk until it's lifted, then it's nearer than everything else.
+  const mug = mugAt(body.mug, sip.drink)
+  if (body.mug < 0.05) drawMug(g, ws.mug, mug)
+
+  if (hands.do === 'away') {
+    body.left.to = body.right.to = ''
+    if (c.state !== 'on') { const text = 'Away from the desk'; const tw = textWidth(text) + 14; rect(g, 150 - tw / 2, 166, tw, 15, C.line); rect(g, 151 - tw / 2, 167, tw - 2, 13, C.paper); drawText(g, text, 157 - tw / 2, 170, C.ink) }
+    g.restore()
+    return
+  }
+  const move = (r: Reach, to: string, x: number, y: number) => reach(r, to, x, y, dt, still)
+  const k = hands.do === 'type' ? hands.keys : 0
+
+  // Left hand
+  if (hands.do === 'type') hand(g, c, ...move(body.left, 'keys', mid - 26 + ((k * 5) % 9), ky - (k % 2) * 2), 'keys', -1, k)
+  else if (hands.do === 'tab') { const [a] = [keys[rowStart(keys, 1)]]; hand(g, c, ...move(body.left, 'tab', a[0] + 9, a[1] + 8 - (hands.pressed ? 0 : 3)), 'tab', -1, hands.pressed ? 1 : 0) }
+  else if (body.page > 0.5) hand(g, c, ...move(body.left, 'page', PAGE.x - 2, PAGE.y + 44), 'flat', -1, 0)
+  else hand(g, c, ...move(body.left, 'rest', mid - 34, 164), 'flat', -1, 0)
+
+  // Right hand
+  if (hands.do === 'sip' ? sip.holds : body.mug > 0.05) {
+    const [hx, hy] = move(body.right, 'mug', mug.x + mug.w / 2 + 3 * mug.s, mug.y + 6 * mug.s)
+    if (body.mug >= 0.05) drawMug(g, ws.mug, mug)
+    hand(g, c, hx, hy, 'fist', 1, 0)
+  } else if (hands.do === 'mouse') hand(g, c, ...move(body.right, 'mouse', mx + 7, my + 11), 'mouse', 1, hands.click ? 1 : 0)
+  else if (pen && hands.do === 'write') hand(g, c, ...move(body.right, 'pen', pen.x + 11, pen.y), 'pen', 1, 0)
+  else if (hands.do === 'type') hand(g, c, ...move(body.right, 'keys', mid + 26 - ((k * 3) % 9), ky - ((k + 1) % 2) * 2), 'keys', 1, k + 1)
+  else hand(g, c, ...move(body.right, 'rest', body.page > 0.5 ? 219 : mid + 34, 164), 'flat', 1, 0)
+  g.restore()
+}
+
+/** The first key of a row; the last row for anything beyond. */
+function rowStart(keys: Rect[], row: number): number {
+  let n = 0
+  let at = 0
+  for (let i = 1; i < keys.length; i++) if (keys[i][1] !== keys[i - 1][1]) { at = i; if (++n === row) break }
+  return at
+}
+function press(g: G, ws: Workspace, [x, y, w, h]: Rect): void {
+  rect(g, x, y + 1, w, h - 1, ws.keyboard.glow ?? tone(ws.keyboard.keys, parseInt(ws.keyboard.keys.slice(1, 3), 16) > 200 ? -0.3 : 0.6))
+}
+
+/** What they're working with, switched on, between the monitors and the keyboard, and beside the sticky note (see note). */
+const spotsOf = (ws: Workspace): number[][] => {
+  if (ws.monitors === 'laptop') return [[36, EDGE + 33], [262, EDGE + 27], [36, EDGE + 12]]
+  const [second, third] = ws.monitors === 'dual' || ws.monitors === 'portrait' ? [82, 36] : [150, 58]
+  return [[207, EDGE + 18], [second, EDGE + 17], [third, EDGE + 20]]
+}
+function devicesOn(g: G, ws: Workspace, ids: string[], t: number): void {
+  ids.forEach((id, i) => drawDevice(g, id, spotsOf(ws)[i][0], spotsOf(ws)[i][1], 'big', t + i))
+}
+/** What they're plugged in with, behind everything else on the desk. */
+function cables(g: G, ws: Workspace, ids: string[]): void {
+  ids.forEach((id, i) => {
+    const [x, y] = spotsOf(ws)[i]
+    // Power goes over the edge, the picture to the monitor
+    const { h } = deviceSize(id, 'big')!
+    const side = x < 150 ? 1 : -1
+    rect(g, x + side * 6, EDGE, 2, y - EDGE - 3, '#24262e'); rect(g, x - side * 7, EDGE, 1, y - EDGE - 3, '#3a3d48')
+    if (h < 24) { rect(g, Math.min(x + side * 6, 150), EDGE + 1, Math.abs(150 - x - side * 6), 2, '#24262e') }
+  })
+}
+
+/** The pile on the left. */
+function papers(g: G, c: Cam): void {
   let y = EDGE + 74
   const sheets = Math.min(30, c.papers)
   for (let i = 0; i < sheets; i++) { const dx = ((i * 7) % 5) - 2; rect(g, 5 + dx, y - i, 44, 1, i % 2 ? '#fff6dc' : '#d9c49a') }
   y -= sheets
-  if (sheets) {
-    rect(g, 4, y - 30, 47, 32, C.line); rect(g, 5, y - 29, 45, 30, C.paperL); rect(g, 5, y - 29, 45, 1, '#ffffff')
-    for (let i = 0; i < 6; i++) rect(g, 9, y - 25 + i * 4, [34, 30, 36, 22, 33, 14][i], 1, '#9c8a68')
-    if (c.papers > sheets) drawText(g, `+${c.papers - sheets}`, 47 - textWidth(`+${c.papers - sheets}`), y - 8, '#a83f39')
+  if (!sheets) return
+  rect(g, 4, y - 30, 47, 32, C.line); rect(g, 5, y - 29, 45, 30, C.paperL); rect(g, 5, y - 29, 45, 1, '#ffffff')
+  for (let i = 0; i < 6; i++) rect(g, 9, y - 25 + i * 4, [34, 30, 36, 22, 33, 14][i], 1, '#9c8a68')
+  if (c.papers > sheets) drawText(g, `+${c.papers - sheets}`, 47 - textWidth(`+${c.papers - sheets}`), y - 8, '#a83f39')
+}
+
+/** The page in front of them, written from the top. Returns where the tip of the pencil is. */
+function page(g: G, d: Desktop, w: ReturnType<Desktop['writing']>, down: number): { x: number; y: number } {
+  const { x, y: y0, w: pw, h } = PAGE
+  const y = y0 + down
+  const sheet = () => {
+    rect(g, x - 1, y - 1, pw + 2, h + 2, C.line); rect(g, x, y, pw, h, C.paperL); rect(g, x, y, pw, 1, '#ffffff'); rect(g, x + 10, y, 1, h, '#f0b0a0')
+    for (let i = 1; i <= PAGE_ROWS; i++) rect(g, x, y + 1 + i * 11, pw, 1, '#cfe0ea')
   }
-  if (c.hands === 'write' && c.thought) {
-    const px0 = 84
-    const py = 122
-    rect(g, px0 - 1, py - 1, 122, 66, C.line); rect(g, px0, py, 120, 64, C.paperL); rect(g, px0, py, 120, 1, '#ffffff'); rect(g, px0 + 10, py, 1, 64, '#f0b0a0')
-    for (let i = 1; i < 6; i++) rect(g, px0, py + 1 + i * 11, 120, 1, '#cfe0ea')
-    const all = wrap(fontText(c.thought.replace(/\s+/g, ' ')), 102, 60)
-    // Written at a steady pace, turning the page when it's full
-    const chars = all.join('').length
-    const at = Math.floor((t * 26) % (chars + 90))
-    let left = at
-    let line = 0
-    while (line < all.length && left > all[line].length) left -= all[line++].length
-    const from = Math.max(0, Math.min(line, all.length - 1) - 4)
-    for (let i = from; i <= Math.min(line, all.length - 1); i++) drawText(g, i < line ? all[i] : all[i].slice(0, left), px0 + 14, py + 3 + (i - from) * 11, '#3f5a8c')
-    const row = Math.min(line, all.length - 1)
-    hand(g, c, px0 + 16 + Math.min(100, textWidth(all[row]?.slice(0, left) ?? '')), py + 12 + (row - from) * 11, t, true)
-    return
+  rect(g, x + 2, y + 2, pw + 1, h, 'rgba(40,20,10,0.3)')
+  sheet()
+  const lines = d.page!.lines
+  if (!w) return { x: x + 14, y: y + 10 }
+  const text = () => { for (let i = 0; i <= w.row; i++) drawText(g, i < w.row ? lines[w.from + i] : lines[w.from + i].slice(0, w.chars), x + 14, y + 3 + i * 11, '#3f5a8c') }
+  if (w.turn > 0) {
+    // Turning: the page goes up from the bottom, with a clean one below it.
+    const left = Math.round(h * (1 - ease(w.turn)))
+    g.save()
+    g.beginPath()
+    g.rect(x - 1, y - 1, pw + 2, left + 1)
+    g.clip()
+    sheet()
+    text()
+    g.restore()
+    const curl = Math.min(9, h - left)
+    rect(g, x, y + left, pw, 3, 'rgba(60,40,20,0.25)'); rect(g, x, y + left - curl, pw, curl, '#f1e2bb'); rect(g, x, y + left - curl, pw, 1, '#ffffff'); rect(g, x, y + left, pw, 1, C.line)
+    return { x: x + pw - 14, y: y + left - 2 }
   }
-  // A mouse, wherever the pad is
-  const mx = 214 + (c.hands === 'mouse' ? Math.round(Math.sin(t * 2.3) * 5) : 0)
-  const my = 138 + (c.hands === 'mouse' ? Math.round(Math.cos(t * 1.7) * 4) : 0)
-  mouse(g, ws, mx, my)
-  const s = c.screens[0]
-  if (c.hands === 'type') {
-    const keys = keyBoxes(ws)
-    const k = Math.floor(t * 11)
-    for (const i of [(k * 7) % keys.length, (k * 13 + 5) % keys.length]) { const [a, b2, w, h] = keys[i]; rect(g, a, b2 + 1, w, h - 1, ws.keyboard.glow ?? tone(ws.keyboard.keys, 0.6)) }
-    const mid = keys.reduce((m, q) => m + q[0] + q[2] / 2, 0) / keys.length
-    const ky = keys[0][1] + 24
-    hand(g, c, mid - 26 + ((k * 5) % 9), ky - (k % 2) * 2, t, false, -1)
-    hand(g, c, mid + 26 - ((k * 3) % 9), ky - ((k + 1) % 2) * 2, t, false, 1)
-  } else if (c.hands === 'mouse') hand(g, c, mx + 7, my + 12, t, false, 1)
-  if (c.state === 'on' && s) return
-  if (c.hands === 'away') { const text = 'Away from the desk'; const w = textWidth(text) + 14; rect(g, 150 - w / 2, 166, w, 15, C.line); rect(g, 151 - w / 2, 167, w - 2, 13, C.paper); drawText(g, text, 157 - w / 2, 170, C.ink) }
+  text()
+  const line = lines[w.from + w.row]
+  const now = line.slice(0, w.chars)
+  const tx = x + 15 + textWidth(now)
+  const ty = y + 10 + w.row * 11
+  if (w.done) {
+    // The pencil lies on the page.
+    const yy = y + Math.min(h - 6, 17 + w.row * 11)
+    rect(g, x + 78, yy, 32, 4, C.line); rect(g, x + 80, yy + 1, 25, 2, '#e0b23c'); rect(g, x + 78, yy + 1, 3, 2, '#f7e6bd'); rect(g, x + 105, yy + 1, 4, 2, '#e58a8a')
+  }
+  // Up between words, a small stroke for each letter
+  return { x: tx + (now.length % 2), y: now.endsWith(' ') || !now ? ty - 3 : ty - (now.length % 3 === 1 ? 2 : 0) }
+}
+
+interface Mug { x: number; y: number; w: number; h: number; s: number; drink: number }
+/** The mug's middle and size, on its way from the desk to the mouth. */
+function mugAt(k: number, drink: number): Mug {
+  const s = 1 + k * 1.3
+  return { x: Math.round(262 - k * 96), y: Math.round(145 + k * 24 - Math.sin(k * Math.PI) * 16 - drink * 15), w: Math.round(20 * s), h: Math.round(22 * s), s, drink }
+}
+function drawMug(g: G, color: string, m: Mug): void {
+  const [a, l, d] = shade(color)
+  const { s } = m
+  const x = Math.round(m.x - m.w / 2)
+  const y = Math.round(m.y - m.h / 2)
+  const px: Px = (qx, qy, w, h, c) => rect(g, qx, qy, w, h, c)
+  // The handle
+  const hw = Math.round(6 * s)
+  const hh = Math.round(12 * s)
+  rect(g, x + m.w - 1, y + Math.round(5 * s), hw, hh, C.line); rect(g, x + m.w - 1, y + Math.round(6 * s), hw - 1, hh - 2, a); rect(g, x + m.w - 1, y + Math.round(8 * s), Math.max(1, hw - 3), Math.max(2, hh - Math.round(6 * s)), tone(color, -0.6))
+  rect(g, x, y, m.w, m.h, C.line); rect(g, x + 1, y + 1, m.w - 2, m.h - 2, a)
+  rect(g, x + 1, y + 1, Math.round(4 * s), m.h - 2, l); rect(g, x + m.w - 1 - Math.round(4 * s), y + 1, Math.round(4 * s), m.h - 2, d)
+  const rx = m.w / 2
+  // Tilted towards them, more of the coffee shows, and then less of it
+  const ry = 4 * s * (1 + m.drink * 0.7)
+  oval(px, m.x, y + 1, rx, ry, C.line); oval(px, m.x, y + 1, rx - 1, ry - 1, l); oval(px, m.x, y + 1, rx - 2.5 * s, Math.max(1, ry - 1.6 * s), tone(color, -0.45)); oval(px, m.x, y + 1 + m.drink * 3, rx - 3 * s, Math.max(1, ry - 2 * s - m.drink * 2), '#4b2517')
+  if (s > 1.6) rect(g, m.x - Math.round(rx * 0.4), y - 1 + m.drink * 2, Math.round(rx * 0.5), 1, '#8a5232')
+}
+function steam(g: G, mug: number, t: number, off: boolean): void {
+  if (off || mug > 0.05) return
+  for (let i = 0; i < 9; i++) { const k = (i + t * 3) % 9; g.globalAlpha = 0.4 * (1 - k / 9); rect(g, 262 + Math.sin(k / 1.6 + (i % 2) * 2) * 2 + (i % 2 ? 3 : -3), 128 - k * 1.7, 1, 2, '#ffffff') }
+  g.globalAlpha = 1
 }
 
 function mouse(g: G, ws: Workspace, x: number, y: number): void {
@@ -453,8 +832,8 @@ function mouse(g: G, ws: Workspace, x: number, y: number): void {
   if (m.shape === 'gaming') { rect(g, x + 4, y + 13, 6, 5, m.accent); rect(g, x, y + 8, 2, 5, m.accent); rect(g, x + 5, y + 14, 4, 3, tone(m.accent, 0.4)) }
 }
 
-/** A hand and its sleeve, coming in from below. */
-function hand(g: G, c: Cam, x: number, y: number, t: number, pen: boolean, side = 1): void {
+/** A hand and its sleeve, coming in from below. `n` picks which fingers are down. */
+function hand(g: G, c: Cam, x: number, y: number, pose: 'keys' | 'flat' | 'pen' | 'mouse' | 'tab' | 'fist', side: 1 | -1, n: number): void {
   const [s, sl, sd] = SKIN[c.look.skin % SKIN.length].split(' ')
   const [a, l, d] = TOPS[c.look.top % TOPS.length].split(' ')
   x = Math.round(x)
@@ -462,10 +841,36 @@ function hand(g: G, c: Cam, x: number, y: number, t: number, pen: boolean, side 
   const wx = x + side * 6
   // Sleeve down to the edge
   for (let i = 0; y + 15 + i < CAM_H + 2; i++) { const o = Math.round(i * 0.45) * side; rect(g, wx - 9 + o, y + 14 + i, 18, 1, C.line); rect(g, wx - 8 + o, y + 14 + i, 16, 1, i === 1 ? l : a); rect(g, wx + 5 + o, y + 14 + i, 3, 1, d) }
-  rect(g, x - 8, y, 17, 16, C.line); rect(g, x - 7, y + 1, 15, 14, s); rect(g, x - 7, y + 1, 15, 2, sl); rect(g, x + 5, y + 4, 3, 11, sd)
-  if (pen) { rect(g, x - 9, y - 4, 7, 7, C.line); rect(g, x - 8, y - 3, 5, 6, s); for (let i = 0; i < 18; i++) rect(g, x - 11 + Math.round(i * 0.6), y - 1 - i, 3, 1, i < 3 ? '#f7e6bd' : i > 15 ? '#e58a8a' : '#e0b23c'); return }
-  // Fingers: up and down over the keys
-  for (let i = 0; i < 4; i++) { const up = Math.floor(t * 9 + i * 1.7) % 3 === 0 ? 2 : 0; rect(g, x - 8 + i * 4, y - 6 - up, 5, 8, C.line); rect(g, x - 7 + i * 4, y - 5 - up, 3, 8, s); rect(g, x - 7 + i * 4, y - 5 - up, 3, 1, sl) }
+  const finger = (fx: number, fy: number, len: number) => { rect(g, fx - 1, fy - 1, 5, len + 2, C.line); rect(g, fx, fy, 3, len + 2, s); rect(g, fx, fy, 3, 1, sl); rect(g, fx + 1, fy + 1, 1, 1, sl) }
+  const back = () => { rect(g, x - 8, y, 17, 16, C.line); rect(g, x - 7, y + 1, 15, 14, s); rect(g, x - 7, y + 1, 15, 2, sl); rect(g, x + 5, y + 4, 3, 11, sd) }
+  if (pose === 'mouse') {
+    // The palm covers the back of the mouse; two fingers lie on its buttons.
+    finger(x - 6, y - 10 + n, 10 - n)
+    finger(x + 1, y - 10, 10)
+    back()
+    rect(g, x - 10, y + 3, 4, 8, C.line); rect(g, x - 9, y + 4, 3, 6, s); rect(g, x - 9, y + 4, 3, 1, sl)
+    rect(g, x - 2, y + 1, 1, 5, sd)
+    return
+  }
+  back()
+  if (pose === 'pen') {
+    rect(g, x - 9, y - 4, 7, 7, C.line); rect(g, x - 8, y - 3, 5, 6, s)
+    for (let i = 0; i < 18; i++) rect(g, x - 11 + Math.round(i * 0.6), y - 1 - i, 3, 1, i < 3 ? '#f7e6bd' : i > 15 ? '#e58a8a' : '#e0b23c')
+    rect(g, x - 11, y - 1, 1, 1, '#30303a')
+    return
+  }
+  if (pose === 'fist') {
+    // Around the handle, coming from the right
+    for (let i = 0; i < 3; i++) { rect(g, x - 12, y - 1 + i * 5, 9, 6, C.line); rect(g, x - 11, y + i * 5, 9, 4, s); rect(g, x - 11, y + i * 5, 7, 1, sl) }
+    return
+  }
+  if (pose === 'tab') {
+    // One on Tab, the thumb on Alt
+    finger(x - 7, y - 6 + n * 2, 7 - n * 2); finger(x - 3, y - 5, 5); finger(x + 1, y - 3, 3); finger(x + 5, y - 2, 2)
+    rect(g, x + 7, y + 7, 9, 6, C.line); rect(g, x + 7, y + 8, 8, 4, s); rect(g, x + 7, y + 8, 8, 1, sl)
+    return
+  }
+  for (let i = 0; i < 4; i++) { const up = pose === 'keys' && n % 4 === i ? 2 : pose === 'flat' ? [0, 2, 2, 1][side > 0 ? i : 3 - i] : 0; finger(x - 7 + i * 4, y - 5 - up, 6 + up) }
 }
 
 /** Their name on a small plate at the desk. */

@@ -82,10 +82,13 @@ export function fmtRel(ts: number): string {
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+/** Looks up a name that comes from a text. A plain `list[name]` also finds what every object has, such as `constructor`. */
+export const own = <T,>(list: Readonly<Record<string, T>>, name: string): T | undefined => (Object.hasOwn(list, name) ? list[name] : undefined)
+
 export function planName(t: string | null | undefined): string {
   if (!t) return ''
   const map: Record<string, string> = { pro: 'Pro', max: 'Max', team: 'Team', enterprise: 'Enterprise', free: 'Free' }
-  return map[t.toLowerCase()] ?? t
+  return own(map, t.toLowerCase()) ?? t
 }
 
 export const emptyStats = (): DayStats => ({ turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estCostUsd: 0 })

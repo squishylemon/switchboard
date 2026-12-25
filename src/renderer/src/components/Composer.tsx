@@ -12,6 +12,7 @@ import { MAX_ATTACHMENTS, fmtBytes, toAttachment, type PendingAttachment } from 
 import { NEW_SESSION, supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
 import { accountColor, basename, fmtPct, isLimited, usageScore } from '../util'
 import { stopSpeaking } from '../voice'
+import { ContinueCard } from './Continuing'
 import { CONNECTOR_STATUS } from './ExtensionsTab'
 import { Dropdown, MenuHeading, MenuItem, MenuSeparator, SubMenu } from './Menu'
 import { useSlashMenu } from './SlashMenu'
@@ -455,6 +456,7 @@ function AttachmentChip({ a, onRemove, onOpen }: { a: PendingAttachment; onRemov
 /** Messages written while Claude was working. Each sends when the turn ends, or now on request. */
 function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolean }) {
   const queue = useApp((s) => s.queues[sessionKey])
+  const limited = useApp((s) => !!s.runtimes[sessionKey]?.continuing)
   if (!queue?.length) return null
   return (
     <div className="queue" aria-label="Queued messages">
@@ -469,7 +471,7 @@ function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolea
                   'Sending…'
                 ) : (
                   <>
-                    {busy ? (i === 0 ? 'Sends when Claude finishes. ' : 'Queued. ') : 'Queued. '}
+                    {i > 0 ? 'Queued. ' : busy ? 'Sends when Claude finishes. ' : limited ? 'Sends after Claude has continued. ' : 'Queued. '}
                     {m.text && files > 0 && `${files} ${files === 1 ? 'attachment' : 'attachments'}. `}
                     <button
                       className="link-btn"
@@ -635,6 +637,7 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
 
   return (
     <div className="composer-area">
+      <ContinueCard key={sessionKey} sessionId={sessionKey} />
       <QueuedMessages sessionKey={sessionKey} busy={busy} />
       <div className="composer">
         {slash.menu}

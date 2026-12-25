@@ -1,5 +1,5 @@
 /** Everything that can stand, hang or lie in the office, drawn in code. Tiles are 16 pixels. */
-import { ITEM, sizeOf, type Placed } from '../../../shared/office'
+import { ITEM, sideways, sizeOf, type Placed } from '../../../shared/office'
 import { C, outline, paint, type Px } from '../room/art'
 
 /** Normal, light, dark. */
@@ -10,6 +10,7 @@ const WOOD: Shade[] = ['#ad6a3c #cf8f54 #8f5330', '#6b3a22 #8f5330 #4b2517', '#e
 const POTS: Shade[] = ['#b9603c #eea874 #8d4329', '#e8e2d4 #ffffff #b9b19c', '#3f6ea8 #6f9cd6 #2a4a78', '#d8a13c #f3d27a #a87820'].map(s3)
 const LEAF: Shade = ['#4f8f4a', '#86c06a', '#336b38']
 const METAL: Shade = ['#9aa3ad', '#d5dce3', '#6b737d']
+const FELT = ['#2f7d5b #45a077 #215a41', '#3f6ea8 #6494cc #2c4f7e', '#a83f39 #cf6a58 #7a2a2a'].map(s3)
 
 const box = (px: Px, x: number, y: number, w: number, h: number, [c, l, d]: Shade): void => {
   px(x, y, w, h, c)
@@ -53,6 +54,8 @@ interface Art {
   up?: number
   /** No dark outline around it. */
   bare?: true
+  /** A quarter turn from this, or facing left. Facing right is the same mirrored. */
+  side?: Art
 }
 
 /** Hanging on the wall: `up` is then the distance from the floor. */
@@ -89,6 +92,13 @@ export const ART: Record<string, Art> = {
     box(px, 0, 0, 15, 42, ['#30333f', '#565b6d', '#1c1e27'])
     for (let y = 3; y < 38; y += 5) { px(2, y, 11, 4, '#191b23'); px(2, y, 11, 1, '#454a5a'); for (let x = 8; x < 12; x += 2) px(x, y + 2, 1, 1, '#2f3340') }
   } },
+  network: { w: 15, h: 34, up: 1, draw: (px) => {
+    box(px, 0, 5, 15, 29, ['#3a3e4a', '#686e80', '#22252e'])
+    px(1, 8, 13, 11, '#15171f'); px(1, 20, 13, 6, '#15171f')
+    // Loose ends, neatly tied
+    for (const [i, c] of ['#3f6ea8', '#c9a23a', '#5a9a52', '#b0504a'].entries()) { px(3 + i * 3, 20, 1, 4 + (i % 2), c); px(3, 22 + (i % 2), 10, 1, i % 2 ? c : '#565b6d') }
+    px(1, 28, 13, 4, '#2b2e38'); px(2, 29, 5, 1, '#565b6d'); px(2, 31, 5, 1, '#565b6d'); px(11, 29, 2, 2, '#5fe39a')
+  } },
   meeting: { w: 62, h: 34, up: 3, draw: (px, t) => {
     const w = WOOD[[0, 1, 2][t] ?? 0]
     for (const x of [7, 51]) px(x, 22, 4, 12, w[2])
@@ -97,7 +107,15 @@ export const ART: Record<string, Art> = {
     px(0, 18, 62, 3, w[2]); px(2, 20, 58, 2, w[2])
     for (const [x, y] of [[8, 5], [26, 4], [44, 6], [14, 12], [36, 12]]) { px(x, y, 8, 5, C.paperL); px(x + 1, y + 1, 5, 1, '#b9a98c'); px(x + 1, y + 3, 4, 1, '#b9a98c') }
     px(24, 11, 4, 4, '#f7f3ea'); px(25, 11, 2, 1, '#6b3a22')
-  } },
+  }, side: { w: 32, h: 66, up: 1, draw: (px, t) => {
+    const w = WOOD[[0, 1, 2][t] ?? 0]
+    for (const x of [4, 24]) px(x, 52, 4, 14, w[2])
+    px(2, 0, 28, 52, w[0]); px(0, 2, 32, 48, w[0]); px(2, 0, 28, 1, w[1]); px(0, 2, 1, 48, w[1])
+    grain(px, 2, 3, 27, 46, w)
+    px(0, 50, 32, 3, w[2]); px(2, 52, 28, 2, w[2])
+    for (const [x, y] of [[4, 5], [18, 11], [5, 21], [18, 30], [6, 39]]) { px(x, y, 8, 6, C.paperL); px(x + 1, y + 1, 5, 1, '#b9a98c'); px(x + 1, y + 3, 4, 1, '#b9a98c') }
+    px(22, 21, 4, 4, '#f7f3ea'); px(23, 21, 2, 1, '#6b3a22')
+  } } },
   easel: { w: 18, h: 34, up: 1, draw: (px) => {
     for (let i = 0; i < 18; i++) { px(4 - Math.floor(i / 6), 16 + i, 2, 1, C.wood); px(12 + Math.floor(i / 6), 16 + i, 2, 1, C.woodD) }
     px(8, 0, 2, 32, C.woodD)
@@ -181,7 +199,13 @@ export const ART: Record<string, Art> = {
     px(0, 2, 62, 20, c[0]); px(0, 2, 62, 1, c[1]); px(0, 22, 62, 3, c[2])
     px(0, 2, 62, 1, '#ffffff'); px(0, 21, 62, 1, '#ffffff'); px(0, 2, 1, 20, '#ffffff'); px(61, 2, 1, 20, '#ffffff'); px(1, 11, 60, 1, 'rgba(255,255,255,0.7)')
     px(30, 0, 2, 22, '#e8e8f0'); for (let y = 0; y < 22; y += 2) px(30, y, 1, 1, '#9aa3ad'); px(29, 0, 4, 1, '#ffffff')
-  } },
+  }, side: { w: 32, h: 66, up: 1, draw: (px, t) => {
+    const c = FELT[t] ?? FELT[0]
+    for (const x of [3, 26]) px(x, 54, 3, 12, '#30303a')
+    px(0, 0, 32, 53, c[0]); px(0, 53, 32, 3, c[2])
+    px(0, 0, 32, 1, '#ffffff'); px(0, 52, 32, 1, '#ffffff'); px(0, 0, 1, 53, '#ffffff'); px(31, 0, 1, 53, '#ffffff'); px(16, 1, 1, 51, 'rgba(255,255,255,0.7)')
+    px(0, 27, 32, 2, c[2]); px(0, 21, 32, 6, '#e8e8f0'); for (let x = 0; x < 32; x += 2) for (const y of [23, 25]) px(x + (y % 4 === 3 ? 1 : 0), y, 1, 1, '#9aa3ad'); px(0, 21, 32, 1, '#ffffff'); px(0, 20, 1, 8, '#6b737d'); px(31, 20, 1, 8, '#6b737d')
+  } } },
   pool: { w: 62, h: 36, up: 2, draw: (px, t) => {
     const c = ([s3('#2f7d5b #45a077 #215a41'), s3('#3f6ea8 #6494cc #2c4f7e'), s3('#8a2c2a #b04a42 #641e1e')] as Shade[])[t]
     for (const x of [4, 52]) { px(x, 24, 6, 12, C.woodD); px(x, 24, 2, 12, C.wood) }
@@ -190,7 +214,15 @@ export const ART: Record<string, Art> = {
     for (const x of [3, 30, 57]) for (const y of [2, 20]) px(x, y, 3, 3, '#15171f')
     ;[['#fff6dc', 14, 11], ['#f0c75e', 42, 8], ['#c0453c', 45, 11], ['#3f6ea8', 42, 14], ['#30303a', 48, 9], ['#7d4f94', 48, 13], ['#e07fa6', 25, 7]].forEach(([k, x, y]) => { px(x as number, y as number, 3, 3, k as string); px(x as number, y as number, 1, 1, '#ffffff') })
     for (let i = 0; i < 16; i++) px(16 + i, 16 + Math.floor(i / 6), 1, 1, C.woodH)
-  } },
+  }, side: { w: 32, h: 68, up: 0, draw: (px, t) => {
+    const c = ([FELT[0], FELT[1], s3('#8a2c2a #b04a42 #641e1e')] as Shade[])[t] ?? FELT[0]
+    for (const x of [2, 24]) { px(x, 55, 6, 13, C.woodD); px(x, 55, 2, 13, C.wood) }
+    px(0, 0, 32, 55, C.woodM); px(0, 0, 32, 1, C.woodH); px(0, 55, 32, 5, C.woodD); px(0, 55, 32, 1, C.wood)
+    px(4, 3, 24, 49, c[0]); px(4, 3, 24, 1, c[2]); px(4, 3, 1, 49, c[2])
+    for (const x of [2, 27]) for (const y of [2, 26, 50]) px(x, y, 3, 3, '#15171f')
+    ;[['#fff6dc', 14, 40], ['#f0c75e', 14, 17], ['#c0453c', 11, 13], ['#3f6ea8', 17, 13], ['#30303a', 14, 10], ['#7d4f94', 20, 9], ['#e07fa6', 7, 30]].forEach(([k, x, y]) => { px(x as number, y as number, 3, 3, k as string); px(x as number, y as number, 1, 1, '#ffffff') })
+    for (let i = 0; i < 16; i++) px(20 + Math.floor(i / 6), 28 + i, 1, 1, C.woodH)
+  } } },
   tv: { w: 32, h: 34, up: 1, draw: (px) => {
     box(px, 0, 22, 32, 12, WOOD[1])
     px(3, 25, 10, 6, C.woodD); px(19, 25, 10, 6, C.woodD); px(14, 27, 4, 3, '#30303a'); px(15, 28, 1, 1, '#6cf0c0')
@@ -246,7 +278,16 @@ export const ART: Record<string, Art> = {
     for (const x of [0, 43]) { px(x, 7, 5, 17, c[0]); px(x, 7, 5, 2, c[1]); px(x + 4, 9, 1, 15, c[2]) }
     const p = CLOTH[(t + 2) % 6]
     px(7, 6, 7, 7, p[0]); px(7, 6, 7, 1, p[1]); px(13, 7, 1, 6, p[2])
-  } },
+  }, side: { w: 22, h: 60, up: 0, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    const p = CLOTH[(t + 2) % 6]
+    px(2, 57, 3, 3, C.woodD); px(17, 57, 3, 3, C.woodD)
+    px(12, 0, 10, 50, c[0]); px(12, 0, 10, 1, c[1]); px(12, 1, 2, 48, c[1]); px(21, 1, 1, 50, c[2])
+    px(2, 10, 11, 36, c[1]); px(1, 10, 2, 36, c[0]); px(2, 28, 11, 1, c[2]); px(12, 10, 1, 36, c[2]); px(14, 27, 7, 1, c[2])
+    px(0, 4, 17, 7, c[0]); px(0, 4, 17, 2, c[1]); px(0, 11, 13, 1, c[2])
+    px(8, 14, 6, 8, p[0]); px(8, 14, 6, 1, p[1]); px(13, 15, 1, 7, p[2])
+    px(0, 42, 17, 6, c[1]); px(0, 45, 22, 12, c[0]); px(0, 45, 17, 1, c[1]); px(0, 56, 22, 1, c[2]); px(21, 45, 1, 12, c[2]); px(16, 47, 1, 9, c[2])
+  } } },
   armchair: { w: 20, h: 26, up: 0, draw: (px, t, turn) => {
     const c = CLOTH[t % 6]
     px(2, 23, 3, 3, C.woodD); px(15, 23, 3, 3, C.woodD)
@@ -254,7 +295,14 @@ export const ART: Record<string, Art> = {
     px(2, 1, 16, 12, c[0]); px(4, 0, 12, 1, c[1]); px(5, 3, 10, 1, c[1])
     px(4, 12, 12, 7, c[1]); px(4, 12, 12, 1, c[2]); px(4, 18, 12, 5, c[0]); px(4, 22, 12, 1, c[2])
     for (const x of [0, 16]) { px(x, 8, 4, 15, c[0]); px(x, 8, 4, 2, c[1]); px(x + 3, 10, 1, 13, c[2]) }
-  } },
+  }, side: { w: 20, h: 32, up: 0, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    px(2, 29, 3, 3, C.woodD); px(15, 29, 3, 3, C.woodD)
+    px(11, 0, 9, 24, c[0]); px(11, 0, 9, 1, c[1]); px(11, 1, 2, 20, c[1]); px(19, 1, 1, 24, c[2])
+    px(2, 9, 10, 10, c[1]); px(1, 9, 2, 10, c[0]); px(11, 9, 1, 10, c[2])
+    px(0, 5, 14, 5, c[0]); px(0, 5, 14, 1, c[1]); px(0, 10, 12, 1, c[2])
+    px(0, 17, 15, 4, c[1]); px(0, 20, 20, 9, c[0]); px(0, 20, 15, 1, c[1]); px(0, 28, 20, 1, c[2]); px(19, 20, 1, 9, c[2]); px(14, 22, 1, 6, c[2])
+  } } },
   beanbag: { w: 18, h: 16, up: 1, draw: (px, t) => {
     const c = CLOTH[t % 6]
     px(2, 5, 14, 11, c[0]); px(0, 8, 18, 7, c[0]); px(5, 1, 8, 5, c[0]); px(7, 0, 4, 2, c[1]); px(3, 6, 6, 1, c[1]); px(2, 7, 2, 3, c[1]); px(1, 14, 16, 2, c[2]); px(16, 9, 2, 5, c[2]); px(9, 2, 1, 9, c[2])
@@ -264,7 +312,12 @@ export const ART: Record<string, Art> = {
     for (const x of [2, 25]) px(x, 10, 3, 7, w[2])
     px(0, 2, 30, 9, w[0]); px(0, 2, 30, 1, w[1]); px(0, 10, 30, 2, w[2]); grain(px, 2, 3, 26, 7, w)
     px(4, 4, 8, 5, '#3f6ea8'); px(4, 4, 8, 1, '#6f9cd6'); px(5, 6, 4, 1, '#fff6dc'); px(20, 1, 5, 5, '#f7f3ea'); px(21, 1, 3, 1, '#6b3a22'); px(25, 2, 1, 2, '#d5cdbb')
-  } },
+  }, side: { w: 15, h: 33, up: 1, draw: (px, t) => {
+    const w = WOOD[[0, 1, 2][t] ?? 0]
+    for (const x of [1, 11]) px(x, 25, 3, 8, w[2])
+    px(0, 0, 15, 25, w[0]); px(0, 0, 15, 1, w[1]); px(0, 25, 15, 2, w[2]); grain(px, 0, 1, 14, 22, w)
+    px(4, 4, 6, 8, '#3f6ea8'); px(4, 4, 6, 1, '#6f9cd6'); px(5, 7, 3, 1, '#fff6dc'); px(5, 16, 5, 5, '#f7f3ea'); px(6, 16, 3, 1, '#6b3a22'); px(10, 17, 1, 2, '#d5cdbb')
+  } } },
   lamp: { w: 14, h: 42, up: 1, draw: (px, t) => {
     const c = ([s3('#f4d58a #fff2c4 #d6a951'), s3('#e58a8a #ffc2b8 #b85f5a'), s3('#a8d8c4 #d8f4e6 #6fa890'), s3('#c9b8f0 #ece2ff #9480c8')] as Shade[])[t]
     px(6, 12, 2, 28, '#8d6420'); px(6, 12, 1, 28, '#c79a3e'); px(3, 39, 8, 3, '#8d6420'); px(3, 39, 8, 1, '#c79a3e')
@@ -302,12 +355,21 @@ export const ART: Record<string, Art> = {
     for (let i = 0; i < 6; i++) { leaf(px, i * 5, 4 + ((i * 5) % 4), 6, 6); leaf(px, 1 + i * 5, 9, 5, 5) }
     for (const [x, y, c] of [[4, 3, '#e58a8a'], [14, 5, '#f0c75e'], [23, 2, '#e58a8a'], [27, 7, '#f7f3ea']] as const) { px(x, y, 3, 3, c); px(x + 1, y + 1, 1, 1, '#d98a2c') }
     box(px, 0, 14, 32, 12, w); px(0, 14, 32, 2, w[1]); grain(px, 1, 16, 30, 8, w)
-  } },
+  }, side: { w: 16, h: 42, up: 1, draw: (px, t) => {
+    const w = WOOD[[0, 2, 3][t] ?? 0]
+    px(0, 13, 16, 18, w[0]); px(0, 13, 1, 18, w[1]); px(15, 13, 1, 18, w[2]); px(2, 13, 12, 17, '#4b2f1e')
+    for (let i = 0; i < 6; i++) { leaf(px, (i % 2) * 7 + 1, 1 + i * 4, 7, 6); leaf(px, 5 - (i % 2) * 4, 4 + i * 4, 6, 5) }
+    for (const [x, y, c] of [[3, 3, '#e58a8a'], [10, 9, '#f0c75e'], [4, 16, '#e58a8a'], [11, 22, '#f7f3ea']] as const) { px(x, y, 3, 3, c); px(x + 1, y + 1, 1, 1, '#d98a2c') }
+    box(px, 0, 29, 16, 13, w); px(0, 29, 16, 2, w[1]); grain(px, 0, 31, 15, 9, w)
+  } } },
   glass: { w: 16, h: 38, up: 4, bare: true, draw: (px) => {
     px(0, 0, 16, 38, 'rgba(190,230,240,0.28)'); px(0, 0, 16, 2, '#8a949e'); px(0, 36, 16, 2, '#6b737d'); px(0, 2, 1, 34, 'rgba(255,255,255,0.5)'); px(15, 2, 1, 34, 'rgba(90,110,120,0.55)')
     for (let i = 0; i < 9; i++) { px(4 + i, 18 - i, 2, 1, 'rgba(255,255,255,0.5)'); px(8 + Math.floor(i / 2), 30 - i, 1, 1, 'rgba(255,255,255,0.45)') }
     px(0, 21, 16, 2, 'rgba(255,255,255,0.35)')
-  } },
+  }, side: { w: 4, h: 52, up: 0, bare: true, draw: (px) => {
+    px(0, 0, 4, 16, 'rgba(190,230,240,0.55)'); px(0, 0, 1, 16, '#d5dce3'); px(1, 0, 2, 16, '#8a949e'); px(3, 0, 1, 16, '#5b6470')
+    px(0, 16, 4, 34, 'rgba(190,230,240,0.42)'); px(0, 16, 1, 34, 'rgba(255,255,255,0.65)'); px(3, 16, 1, 34, 'rgba(90,110,120,0.6)'); px(0, 16, 4, 1, '#d5dce3'); px(0, 50, 4, 2, '#6b737d')
+  } } },
   screen: { w: 32, h: 38, up: 1, draw: (px, t) => {
     const c = ([s3('#f4ead0 #fffaf0 #d2c39c'), s3('#a8434a #cf6a68 #7a2f3a'), s3('#3f6b6a #5b908c #2b4e50'), s3('#2b2d42 #4a4f6c #1a1b2a')] as Shade[])[t]
     for (let i = 0; i < 3; i++) {
@@ -398,27 +460,212 @@ export const ART: Record<string, Art> = {
     px(2, 2, 78, 44, 'rgba(60,25,10,0.22)'); px(1, 0, 78, 44, c[0]); for (let y = 1; y < 44; y += 2) { px(0, y, 1, 1, '#e8cf96'); px(79, y, 1, 1, '#e8cf96') }
     px(4, 3, 72, 1, '#e8cf96'); px(4, 40, 72, 1, '#e8cf96'); px(4, 3, 1, 38, '#e8cf96'); px(75, 3, 1, 38, '#e8cf96'); px(7, 6, 66, 32, c[2])
     for (let y = 9; y < 36; y += 9) for (let x = 11 + ((y / 9) % 2 | 0) * 6; x < 70; x += 12) { px(x, y + 2, 5, 1, o[1]); px(x + 1, y + 1, 3, 3, o[1]); px(x + 2, y, 1, 5, o[1]); px(x + 2, y + 2, 1, 1, c[2]) }
-  } },
+  }, side: { w: 48, h: 78, up: 1, bare: true, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    const o = CLOTH[(t + 3) % 6]
+    px(2, 2, 46, 76, 'rgba(60,25,10,0.22)'); px(0, 1, 46, 76, c[0]); for (let x = 1; x < 46; x += 2) { px(x, 0, 1, 1, '#e8cf96'); px(x, 77, 1, 1, '#e8cf96') }
+    px(3, 4, 40, 1, '#e8cf96'); px(3, 73, 40, 1, '#e8cf96'); px(3, 4, 1, 70, '#e8cf96'); px(42, 4, 1, 70, '#e8cf96'); px(6, 7, 34, 64, c[2])
+    for (let y = 10; y < 68; y += 9) for (let x = 9 + (((y - 1) / 9) % 2 | 0) * 6; x < 36; x += 12) { px(x, y + 2, 5, 1, o[1]); px(x + 1, y + 1, 3, 3, o[1]); px(x + 2, y, 1, 5, o[1]); px(x + 2, y + 2, 1, 1, c[2]) }
+  } } },
   mat: { w: 46, h: 14, up: 1, bare: true, draw: (px, t) => {
     const c = CLOTH[t % 6]
     px(1, 1, 46, 13, 'rgba(60,25,10,0.22)'); px(0, 0, 46, 13, c[0]); px(0, 0, 46, 1, c[1]); px(2, 2, 42, 9, c[2]); px(4, 3, 38, 7, c[0]); for (let x = 7; x < 40; x += 6) { px(x, 5, 3, 3, '#e8cf96'); px(x + 1, 6, 1, 1, c[2]) }
+  }, side: { w: 14, h: 46, up: 1, bare: true, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    px(1, 1, 13, 45, 'rgba(60,25,10,0.22)'); px(0, 0, 13, 45, c[0]); px(0, 0, 13, 1, c[1]); px(2, 2, 9, 41, c[2]); px(3, 4, 7, 37, c[0]); for (let y = 7; y < 40; y += 6) { px(5, y, 3, 3, '#e8cf96'); px(6, y + 1, 1, 1, c[2]) }
+  } } },
+  // More of everything
+  phonebooth: { w: 16, h: 44, up: 1, draw: (px, t, _turn, g) => {
+    const c = ([s3('#b8403a #e0716a #7f2826'), s3('#34507c #5b7fb4 #223659'), s3('#3f7a5a #6aa884 #29543d'), s3('#e8e2d4 #ffffff #b9b19c')] as Shade[])[t] ?? CLOTH[0]
+    box(px, 0, 3, 16, 41, c)
+    px(1, 1, 14, 2, c[0]); px(3, 0, 10, 1, c[1]); px(0, 3, 16, 1, c[1]); px(15, 2, 1, 1, c[2])
+    px(2, 5, 12, 5, '#fff6dc'); px(2, 9, 12, 1, '#d9c9a0')
+    // A receiver on the sign
+    px(5, 6, 6, 1, c[2]); px(4, 7, 2, 2, c[2]); px(10, 7, 2, 2, c[2])
+    // The glass can be looked through
+    g.clearRect(2, 12, 12, 27)
+    px(2, 12, 12, 27, 'rgba(178,222,236,0.34)')
+    px(11, 18, 3, 6, '#30333f'); px(11, 18, 3, 1, '#565b6d'); px(12, 20, 1, 1, '#6cf0c0'); px(12, 24, 1, 5, '#30333f')
+    for (const y of [20, 29]) { px(2, y, 12, 1, c[0]); px(2, y + 1, 12, 1, 'rgba(40,20,15,0.25)') }
+    px(2, 12, 1, 27, 'rgba(255,255,255,0.45)'); for (let i = 0; i < 6; i++) px(4 + i, 18 - i, 1, 1, 'rgba(255,255,255,0.6)')
+    px(1, 39, 14, 4, c[0]); px(1, 39, 14, 1, c[1]); px(4, 41, 8, 1, c[2]); px(3, 25, 1, 3, '#f3d27a')
+  } },
+  teatrolley: { w: 17, h: 30, up: 1, draw: (px, t) => {
+    const w = WOOD[[0, 1, 2][t] ?? 0]
+    px(1, 12, 1, 15, '#c79a3e'); px(15, 12, 1, 15, '#8d6420')
+    for (const x of [0, 13]) { px(x, 26, 4, 4, '#30303a'); px(x + 1, 27, 2, 2, '#c79a3e') }
+    px(0, 11, 17, 5, w[0]); px(0, 11, 17, 1, w[1]); px(0, 15, 17, 1, w[2])
+    px(1, 22, 15, 3, w[0]); px(1, 22, 15, 1, w[1]); px(1, 24, 15, 1, w[2])
+    // The pot with its flowers, two cups, and cake below
+    px(2, 5, 8, 6, '#f7f3ea'); px(3, 4, 6, 1, '#f7f3ea'); px(3, 4, 6, 1, '#ffffff'); px(5, 2, 2, 2, '#c96f8a'); px(9, 6, 1, 5, '#c9c2b0'); px(10, 6, 1, 2, '#f7f3ea'); px(11, 5, 1, 2, '#f7f3ea'); px(0, 6, 2, 1, '#e6dfcd'); px(0, 7, 1, 2, '#e6dfcd'); px(1, 9, 1, 1, '#e6dfcd')
+    px(4, 7, 2, 2, '#e58a8a'); px(6, 8, 2, 1, '#5fa04e')
+    px(12, 8, 4, 3, '#f7f3ea'); px(12, 8, 4, 1, '#8a5a34'); px(11, 11, 6, 1, '#e58a8a')
+    px(3, 18, 6, 4, '#eab878'); px(3, 18, 6, 1, '#fff2dc'); px(4, 20, 4, 1, '#c0453c'); px(11, 19, 4, 3, ['#3f6ea8', '#a8434a', '#4f8f4a'][t] ?? '#3f6ea8'); px(11, 19, 4, 1, '#f3d27a')
+  } },
+  popcorn: { w: 17, h: 42, up: 1, draw: (px, t) => {
+    const c = ([s3('#c0453c #e5736a #8a2c2a'), s3('#3f6ea8 #6f9cd6 #2a4a78'), s3('#2b2d42 #4a4f6c #1a1b2a')] as Shade[])[t] ?? CLOTH[0]
+    // A striped roof with a scalloped edge
+    for (let i = 0; i < 17; i++) { const on = Math.floor((i + 1) / 3) % 2; px(i, 2, 1, 5, on ? '#fff6dc' : c[0]); px(i, 7, 1, (i + 1) % 3 === 1 ? 2 : 1, on ? '#d9c9a0' : c[2]) }
+    px(1, 0, 15, 2, c[0]); px(1, 0, 15, 1, c[1]); px(0, 2, 17, 1, 'rgba(255,255,255,0.35)')
+    px(1, 9, 15, 15, '#c79a3e'); px(2, 9, 13, 14, '#3a2a3a'); px(2, 9, 13, 5, '#5a4048')
+    // The kettle, and what came out of it
+    px(6, 9, 1, 2, '#9aa3ad'); px(10, 9, 1, 2, '#9aa3ad'); px(5, 11, 7, 3, '#b9c2ca'); px(5, 11, 7, 1, '#eef2f6'); px(5, 13, 7, 1, '#7a838d')
+    for (let x = 2; x < 15; x++) { const h = [3, 4, 4, 5, 6, 6, 7, 6, 6, 5, 5, 4, 3][x - 2]; px(x, 23 - h, 1, h, '#fff2c0'); if (x % 3 === 0) px(x, 24 - h, 1, 1, '#f0c75e'); if (x % 4 === 1) px(x, 25 - h, 1, 1, '#ffffff'); if (x % 5 === 2) px(x, 21, 1, 1, '#e8bf62') }
+    px(2, 9, 1, 14, 'rgba(255,255,255,0.35)')
+    box(px, 0, 23, 17, 12, c); px(2, 26, 13, 5, '#fff6dc'); for (const [x, w] of [[3, 2], [6, 2], [9, 2], [12, 2]]) px(x, 28, w, 1, c[0])
+    // Wheels like a cart's
+    for (const x of [0, 10]) { px(x + 1, 34, 5, 8, '#c79a3e'); px(x, 35, 7, 6, '#c79a3e'); px(x + 2, 36, 3, 4, '#4b2517'); px(x + 1, 37, 5, 2, '#4b2517'); px(x + 3, 35, 1, 6, '#f3d27a'); px(x + 1, 38, 5, 1, '#f3d27a') }
+  } },
+  foosball: { w: 48, h: 34, up: 1, draw: (px, t) => {
+    const f = FELT[t] ?? FELT[0]
+    for (const x of [3, 40]) { px(x, 22, 5, 12, C.woodD); px(x, 22, 2, 12, C.wood) }
+    px(0, 2, 48, 19, C.woodM); px(0, 2, 48, 1, C.woodH); px(0, 21, 48, 6, C.woodD); px(0, 21, 48, 1, C.wood)
+    px(3, 5, 42, 13, f[0]); px(3, 5, 42, 1, f[2]); px(23, 6, 1, 12, f[1]); px(20, 9, 1, 5, f[1]); px(27, 9, 1, 5, f[1]); px(21, 8, 6, 1, f[1]); px(21, 14, 6, 1, f[1])
+    px(2, 9, 2, 5, '#15171f'); px(44, 9, 2, 5, '#15171f')
+    px(6, 23, 7, 2, '#f7f3ea'); px(35, 23, 7, 2, '#f7f3ea')
+  }, side: { w: 32, h: 52, up: 1, draw: (px, t) => {
+    const f = FELT[t] ?? FELT[0]
+    for (const x of [2, 25]) { px(x, 40, 5, 12, C.woodD); px(x, 40, 2, 12, C.wood) }
+    px(0, 1, 32, 38, C.woodM); px(0, 1, 32, 1, C.woodH); px(0, 39, 32, 6, C.woodD); px(0, 39, 32, 1, C.wood)
+    px(4, 4, 24, 32, f[0]); px(4, 4, 24, 1, f[2]); px(4, 19, 24, 1, f[1]); px(13, 16, 6, 1, f[1]); px(13, 23, 6, 1, f[1]); px(12, 17, 1, 6, f[1]); px(19, 17, 1, 6, f[1])
+    px(13, 2, 6, 3, '#15171f'); px(13, 35, 6, 3, '#15171f'); px(12, 41, 8, 2, '#f7f3ea')
+  } } },
+  pinball: { w: 17, h: 54, up: 1, draw: (px, t) => {
+    const c = ([s3('#c0453c #e5736a #8a2c2a'), s3('#3f5a8c #5b79ae #2c4070'), s3('#7d4f94 #a072b6 #5b3670'), s3('#2f7d5b #45a077 #215a41')] as Shade[])[t] ?? CLOTH[0]
+    for (const x of [1, 13]) px(x, 42, 3, 12, '#9aa3ad'); for (const x of [3, 15]) px(x, 42, 1, 12, '#6b737d')
+    // The back with its picture and the score
+    box(px, 0, 0, 17, 18, c); px(2, 2, 13, 10, '#1b2350')
+    if (t === 0) { px(4, 5, 4, 6, '#ffb35c'); px(5, 3, 2, 2, '#f7d94a'); px(9, 7, 5, 5, '#e5534b'); px(10, 5, 3, 2, '#ffd166') }
+    else if (t === 1) { px(9, 3, 4, 4, '#fff2c4'); px(3, 4, 1, 1, '#ffffff'); px(6, 6, 1, 1, '#ffffff'); px(4, 8, 6, 2, '#d5dce3'); px(6, 7, 2, 1, '#7cc4ff') }
+    else if (t === 2) { px(5, 4, 7, 5, '#c79bff'); px(6, 5, 2, 2, '#1b2350'); px(9, 5, 2, 2, '#1b2350'); px(6, 9, 5, 2, '#c79bff') }
+    else { px(3, 8, 11, 4, '#4f8f4a'); px(6, 4, 2, 5, '#a9794a'); px(4, 3, 6, 2, '#86c06a'); px(11, 4, 2, 2, '#f7d94a') }
+    px(2, 13, 13, 3, '#15171f')
+    // The table slopes towards whoever plays
+    box(px, 0, 18, 17, 26, c); px(2, 19, 13, 21, '#26304e'); px(2, 19, 13, 1, '#111728')
+    for (const [x, y, k] of [[4, 22, '#ff7ab8'], [10, 21, '#6cf0c0'], [7, 26, '#ffd166']] as const) { px(x, y, 3, 3, k); px(x + 1, y, 1, 1, '#ffffff'); px(x, y + 3, 3, 1, '#111728') }
+    px(3, 31, 1, 4, '#7cc4ff'); px(13, 29, 1, 6, '#7cc4ff'); px(5, 36, 3, 1, '#fff6dc'); px(9, 36, 3, 1, '#fff6dc'); px(8, 38, 1, 2, '#0a0d18')
+    px(0, 40, 17, 1, '#d5dce3'); px(0, 41, 17, 3, c[2]); px(7, 41, 3, 2, '#f0c75e'); px(16, 32, 1, 3, '#e5534b')
+  } },
+  hammock: { w: 50, h: 34, up: 1, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    // A wooden stand, bent like a boat
+    for (const [x, d] of [[2, -1], [45, 1]]) { px(x, 4, 3, 26, C.woodL); px(x, 4, 1, 26, C.woodH); px(x + 2, 4, 1, 26, C.wood); px(x + d, 1, 3, 4, C.woodL); px(x + d, 1, 3, 1, C.woodH) }
+    px(1, 29, 48, 3, C.woodL); px(1, 29, 48, 1, C.woodH); px(1, 31, 48, 1, C.wood); for (const x of [3, 41]) px(x, 32, 6, 2, C.woodD)
+    const dip = (x: number) => Math.round(9 * Math.sin((x / 34) * Math.PI) ** 0.7)
+    for (let i = 0; i < 3; i++) { px(5 + i, 5 + i, 2, 1, '#e8cf96'); px(43 - i, 5 + i, 2, 1, '#e8cf96') }
+    for (let x = 0; x <= 34; x++) {
+      const y = 6 + dip(x)
+      const k = Math.floor(x / 4) % 2
+      px(8 + x, y, 1, 3, k ? c[2] : '#c9b88c')
+      px(8 + x, y + 2, 1, 9 - Math.round(3 * Math.abs(x / 17 - 1)), k ? c[0] : '#fff0cc')
+      px(8 + x, y + 2, 1, 1, k ? c[1] : '#ffffff')
+      if (x % 3 === 0) px(8 + x, y + 11 - Math.round(3 * Math.abs(x / 17 - 1)), 1, 2, '#e8cf96')
+    }
+    px(10, 6, 7, 5, '#f7f3ea'); px(10, 6, 7, 1, '#ffffff'); px(10, 10, 7, 1, '#c9c2b0')
+  } },
+  fireplace: { w: 34, h: 46, up: 1, draw: (px, t) => {
+    const c = ([s3('#a8573f #c97a5e #7c3c2c'), s3('#9a9ba4 #c4c6cf #6c6d78'), s3('#e9e4de #ffffff #bdb5b0')] as Shade[])[t] ?? CLOTH[0]
+    // The chimney goes up the wall
+    px(5, 0, 24, 14, c[0]); px(28, 0, 1, 14, c[2]); px(5, 0, 1, 14, c[1])
+    px(2, 16, 30, 30, c[0]); px(2, 16, 1, 30, c[1]); px(31, 16, 1, 30, c[2])
+    if (t < 2) for (let y = 1; y < 42; y += t ? 7 : 4) for (let i = 0; i < 6; i++) {
+      const w = t ? 8 : 6
+      const x = i * w + (Math.floor(y / (t ? 7 : 4)) % 2) * (w >> 1)
+      const [a, b] = y < 14 ? [5, 29] : [2, 32]
+      if (x >= a && x < b) px(x, y, 1, t ? 6 : 3, c[2])
+      if (x + 1 >= a && x + w <= b && i % 2) px(x + 1, y, w - 1, 1, c[1])
+      px(a, y + (t ? 6 : 3), b - a, 1, c[2])
+    } else { for (const x of [4, 27]) { px(x, 19, 3, 23, c[1]); px(x + 2, 19, 1, 23, c[2]) } px(9, 3, 16, 9, c[1]); px(10, 4, 14, 7, c[0]); px(13, 6, 2, 1, '#d6ced4'); px(15, 7, 5, 1, '#d6ced4') }
+    // The mantelpiece with what people put there
+    px(0, 13, 34, 4, t === 2 ? c[1] : C.woodM); px(0, 13, 34, 1, t === 2 ? '#ffffff' : C.woodH); px(0, 16, 34, 1, t === 2 ? c[2] : C.woodD)
+    px(3, 8, 2, 5, '#fff6dc'); px(3, 7, 1, 1, '#ffb35c'); px(6, 9, 2, 4, '#fff6dc'); px(6, 8, 1, 1, '#ffb35c')
+    px(13, 6, 8, 7, C.woodD); px(14, 7, 6, 5, C.paperL); px(17, 8, 1, 2, C.ink); px(17, 9, 2, 1, C.ink)
+    px(26, 8, 5, 5, '#3f8f8a'); px(27, 7, 3, 1, '#3f8f8a'); px(26, 8, 1, 4, '#62b5ac'); px(27, 4, 1, 3, LEAF[0]); px(29, 3, 1, 4, LEAF[2]); px(28, 3, 1, 1, '#f7a9c6')
+    // The opening, sooty at the top
+    px(8, 23, 18, 20, '#1a100e'); px(10, 21, 14, 2, '#1a100e'); px(9, 22, 1, 1, '#1a100e'); px(24, 22, 1, 1, '#1a100e'); px(10, 24, 14, 9, '#2e1c18')
+    px(10, 39, 14, 3, '#5a3423'); px(10, 39, 14, 1, '#8f5330'); px(13, 37, 9, 2, '#6b3a22'); px(13, 37, 9, 1, '#9c6a48'); px(23, 39, 1, 3, '#d8a878')
+    px(0, 43, 34, 3, c[2]); px(0, 43, 34, 1, c[1])
+  } },
+  bonsai: { w: 26, h: 38, up: 1, draw: (px, t) => {
+    const p = POTS[[2, 0, 1][t] ?? 0]
+    // A little stand, a flat pot, and a crooked old trunk
+    px(3, 33, 20, 2, C.woodM); px(3, 33, 20, 1, C.woodH); px(4, 35, 3, 3, C.woodD); px(19, 35, 3, 3, C.woodD)
+    px(4, 27, 18, 5, p[0]); px(3, 26, 20, 2, p[0]); px(3, 26, 20, 1, p[1]); px(20, 28, 2, 4, p[2]); px(5, 31, 16, 1, p[2]); px(6, 32, 3, 1, p[2]); px(17, 32, 3, 1, p[2]); px(5, 25, 16, 1, '#6f9a4a')
+    for (const [x, y, w, h] of [[10, 21, 6, 4], [12, 17, 5, 5], [14, 13, 4, 5], [11, 11, 5, 3], [9, 8, 4, 4], [16, 16, 5, 2], [6, 15, 7, 2]]) { px(x, y, w, h, '#8a5a3a'); px(x, y, 1, h, '#b07a50'); px(x + w - 1, y, 1, h, '#5e3a24') }
+    const pad = (x: number, y: number, w: number): void => { px(x + 1, y, w - 2, 2, LEAF[1]); px(x, y + 1, w, 4, LEAF[0]); px(x + 2, y + 1, 4, 1, LEAF[1]); px(x + 1, y + 5, w - 2, 1, LEAF[2]); for (let i = 2; i < w - 2; i += 4) { px(x + i, y + 3, 2, 1, LEAF[2]); px(x + i + 1, y + 2, 1, 1, LEAF[1]) } }
+    pad(5, 1, 14); pad(0, 10, 11); pad(15, 11, 11)
+    if (t === 2) for (const [x, y] of [[7, 3], [12, 2], [16, 4], [3, 12], [8, 13], [18, 13], [23, 12]]) { px(x, y, 2, 2, '#f7a9c6'); px(x, y, 1, 1, '#ffe3ee') }
+  } },
+  armour: { w: 20, h: 46, up: 1, draw: (px, t) => {
+    const m = t ? s3('#d8a13c #ffe08a #96681c') : METAL
+    const plume = t ? CLOTH[4] : CLOTH[0]
+    box(px, 2, 41, 14, 5, WOOD[1])
+    // The halberd
+    px(18, 6, 1, 38, C.woodL); px(17, 3, 3, 8, METAL[0]); px(17, 3, 1, 8, METAL[1]); px(18, 0, 1, 4, METAL[1]); px(16, 5, 1, 4, METAL[2])
+    px(8, 0, 4, 2, plume[1]); px(6, 1, 4, 3, plume[0]); px(5, 3, 2, 5, plume[2])
+    // Helmet
+    px(6, 4, 7, 9, m[0]); px(7, 3, 5, 1, m[1]); px(6, 4, 2, 7, m[1]); px(12, 5, 1, 8, m[2]); px(7, 7, 6, 2, '#15171f'); px(9, 9, 1, 4, m[2]); px(11, 10, 1, 2, m[2]); px(7, 13, 5, 1, m[2])
+    // Breastplate, shoulders and arms
+    px(4, 14, 11, 11, m[0]); px(4, 14, 11, 1, m[1]); px(5, 15, 2, 8, m[1]); px(9, 15, 1, 10, m[2]); px(14, 15, 1, 10, m[2])
+    px(1, 14, 4, 4, m[0]); px(1, 14, 4, 1, m[1]); px(14, 14, 4, 4, m[0]); px(14, 14, 4, 1, m[1]); px(17, 15, 1, 3, m[2])
+    px(1, 18, 3, 8, m[0]); px(1, 18, 1, 8, m[1]); px(1, 21, 3, 1, m[2]); px(1, 26, 3, 3, m[2]); px(15, 18, 3, 6, m[0]); px(17, 18, 1, 6, m[2]); px(16, 24, 4, 3, m[2])
+    // Skirt and legs
+    px(4, 25, 11, 4, m[2]); for (let x = 4; x < 15; x += 2) px(x, 25, 1, 4, m[0])
+    for (const x of [5, 10]) { px(x, 29, 4, 10, m[0]); px(x, 29, 1, 10, m[1]); px(x + 3, 29, 1, 10, m[2]); px(x, 33, 4, 1, m[2]); px(x, 32, 4, 1, m[1]); px(x - 1, 39, 5, 2, m[0]); px(x - 1, 39, 5, 1, m[1]) }
+  } },
+  shelf: { w: 30, h: 21, up: 18, draw: (px, t) => {
+    const w = WOOD[[0, 1, 2, 3][t] ?? 0]
+    px(0, 15, 30, 3, w[0]); px(0, 15, 30, 1, w[1]); px(0, 17, 30, 1, w[2])
+    for (const x of [4, 24]) { px(x, 18, 2, 3, w[2]); px(x, 18, 1, 2, w[0]) }
+    if (t === 0) { books(px, 1, 3, 13, 12, 3); leaf(px, 17, 5, 5, 4); leaf(px, 21, 3, 5, 4); leaf(px, 19, 7, 6, 3); px(18, 10, 7, 5, POTS[0][0]); px(18, 10, 7, 1, POTS[0][1]) }
+    else if (t === 1) { px(2, 6, 7, 9, '#c79a3e'); px(3, 7, 5, 7, '#8fc4d8'); px(3, 11, 5, 3, '#5fa04e'); books(px, 11, 4, 10, 11, 7); px(23, 10, 5, 5, '#f7f3ea'); px(23, 10, 5, 1, '#6b3a22'); px(28, 11, 1, 3, '#f7f3ea') }
+    else if (t === 2) { px(3, 11, 6, 4, '#e8a878'); px(4, 5, 1, 6, LEAF[0]); px(6, 3, 1, 8, LEAF[0]); px(5, 2, 3, 2, '#f7a9c6'); px(3, 5, 3, 2, '#f7a9c6'); px(12, 12, 9, 3, '#a8434a'); px(13, 9, 7, 3, '#3f6ea8'); px(13, 10, 7, 1, '#fff6dc'); px(12, 13, 9, 1, '#fff6dc'); px(23, 8, 5, 7, '#f0c75e'); px(24, 9, 3, 1, '#fff2c4') }
+    else { px(2, 8, 5, 7, '#d5dce3'); px(3, 6, 3, 2, '#e5534b'); px(3, 9, 3, 2, '#1c2030'); px(1, 10, 1, 3, '#9aa3ad'); px(7, 10, 1, 3, '#9aa3ad'); px(10, 4, 8, 11, '#30333f'); px(11, 5, 6, 5, '#6cf0c0'); px(12, 12, 1, 1, '#e5534b'); px(15, 12, 1, 1, '#ffd166'); books(px, 20, 4, 9, 11, 5) }
+  } },
+  pennants: { w: 46, h: 16, up: 28, bare: true, draw: (px, t) => {
+    const set = [['#e5534b', '#ffd166', '#4f8f8a'], ['#3f6ea8', '#f7f3ea', '#7cc4ff'], ['#f7a9c6', '#fff6dc', '#c79bff'], ['#4f8f4a', '#f0c75e', '#a8573f'], ['#2b2d42', '#f0b03c', '#2b2d42'], ['#c0453c', '#f7f3ea', '#4f8f4a']][t] ?? []
+    const at = (x: number) => 1 + Math.round(4 * Math.sin((x / 45) * Math.PI))
+    for (let i = 0; i < 6; i++) {
+      const x = 1 + i * 7.5
+      const y = at(x + 3)
+      for (let j = -1; j < 10; j++) { const k = Math.max(0, 3.6 - j * 0.42); px(x + 3 - k, y + j + 1, Math.round(k * 2) + 1, 1, C.line) }
+      for (let j = 0; j < 7; j++) { const k = 2.6 - j * 0.42; if (k >= 0) { px(x + 3 - k, y + j + 1, Math.round(k * 2) + 1, 1, set[i % 3]); px(x + 3 - k, y + j + 1, 1, 1, 'rgba(255,255,255,0.4)') } }
+    }
+    for (let x = 0; x < 46; x++) px(x, at(x), 1, 1, '#4a3a2a')
+  } },
+  starrug: { w: 48, h: 46, up: 1, bare: true, draw: (px, t) => {
+    const c = CLOTH[t % 6]
+    const o = CLOTH[(t + 2) % 6]
+    // A star with five round points, row by row
+    const star = (cx: number, cy: number, r: number, color: string): void => {
+      const p = Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + (i * Math.PI) / 5; const k = i % 2 ? r * 0.56 : r; return [cx + Math.cos(a) * k, cy + Math.sin(a) * k * 0.95] })
+      for (let y = Math.floor(cy - r); y <= cy + r; y++) {
+        const xs: number[] = []
+        for (let i = 0; i < 10; i++) { const [x1, y1] = p[i]; const [x2, y2] = p[(i + 1) % 10]; if (y1 <= y + 0.5 !== y2 <= y + 0.5) xs.push(x1 + ((y + 0.5 - y1) / (y2 - y1)) * (x2 - x1)) }
+        xs.sort((a, b) => a - b)
+        for (let i = 0; i + 1 < xs.length; i += 2) px(xs[i], y, Math.max(1, Math.round(xs[i + 1]) - Math.round(xs[i])), 1, color)
+      }
+    }
+    star(24.5, 26, 23.5, 'rgba(60,25,10,0.22)'); star(24, 24.5, 23.5, c[2]); star(24, 24.5, 21, '#e8cf96'); star(24, 24.5, 19, c[0]); star(24, 24.5, 12, '#e8cf96'); star(24, 24.5, 10, o[0]); star(24, 24.5, 4, o[1])
   } }
 }
 
 export interface Sprite { img: HTMLCanvasElement; /** From the top-left corner of its tiles. */ dx: number; dy: number }
 
 const cache = new Map<string, Sprite>()
+const mirrored = (img: HTMLCanvasElement): HTMLCanvasElement => paint(img.width, img.height, (_, g) => { g.translate(img.width, 0); g.scale(-1, 1); g.drawImage(img, 0, 0) })
 
 /** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. */
 export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>): Sprite | null {
-  const a = ART[p.item]
-  if (!a) return null
+  const front = ART[p.item]
+  if (!front) return null
+  const a = (sideways(p) && front.side) || front
   const key = `${p.item} ${p.turn} ${p.tint}`
   let s = cache.get(key)
   if (!s) {
     const { w, h } = sizeOf(p)
     const img = paint(a.w, a.h, (px, g) => a.draw(px, p.tint, p.turn, g))
-    const o = a.bare ? img : outline(img)
+    const o = p.turn === 3 || (p.item === 'telescope' && p.turn) ? mirrored(a.bare ? img : outline(img)) : a.bare ? img : outline(img)
     // Wall things hang above the floor line, everything else stands on its tiles.
     const foot = ITEM[p.item].kind === 'wall' ? 0 : h * 16
     s = { img: o, dx: Math.round((w * 16 - o.width) / 2), dy: foot - (a.up ?? 0) - o.height + (a.bare ? 0 : 1) }
@@ -503,7 +750,83 @@ export const FLOOR_ART: Tile[] = [
       }
     }
   },
-  carpet('#5f8a5a', '#668f60', 'rgba(20,50,30,0.16)')
+  carpet('#5f8a5a', '#668f60', 'rgba(20,50,30,0.16)'),
+  planks(['#e4dccd', '#ddd4c3', '#eae2d5', '#d8cebc'], '#b8ab96', 'rgba(255,255,255,0.5)'),
+  (px, x0, y0, w, h) => {
+    // Herringbone: boards of four by one, lying and standing by turns along the diagonal
+    const t = ['#c48b54', '#b87d47', '#cf9861', '#bd834d', '#c99159']
+    const mod = (n: number) => ((n % 8) + 8) % 8
+    for (let j = 0; j < h / 4; j++) for (let i = 0; i < w / 4; i++) {
+      const d = mod(i - j)
+      const lying = d < 4
+      const [x, y] = [x0 + i * 4, y0 + j * 4]
+      px(x, y, 4, 4, t[lying ? (((i - d) * 3 + j * 7) % 5 + 5) % 5 : ((i * 7 + (j - 7 + d) * 3) % 5 + 5) % 5])
+      if (lying) { px(x, y, 4, 1, 'rgba(255,232,190,0.3)'); px(x, y + 3, 4, 1, 'rgba(80,40,15,0.32)'); if (d === 3) px(x + 3, y, 1, 4, 'rgba(80,40,15,0.32)') }
+      else { px(x, y, 1, 4, 'rgba(255,232,190,0.3)'); px(x + 3, y, 1, 4, 'rgba(80,40,15,0.32)'); if (d === 4) px(x, y + 3, 4, 1, 'rgba(80,40,15,0.32)') }
+    }
+  },
+  (px, x0, y0, w, h, rnd) => {
+    px(x0, y0, w, h, '#ddd5ca')
+    const chips = ['#b9604a', '#7f8a94', '#f7f3ea', '#c9a25e', '#5f7f78', '#a8988a', '#efe8dc']
+    for (let i = 0; i < (w * h) / 34; i++) {
+      const [x, y] = [x0 + Math.floor(rnd() * (w - 4)), y0 + Math.floor(rnd() * (h - 3))]
+      const c = chips[Math.floor(rnd() * chips.length)]
+      const k = rnd()
+      if (k > 0.75) { px(x, y, 3, 2, c); px(x + 1, y - 1, 1, 1, c) } else if (k > 0.35) { px(x, y, 2, 1, c); px(x, y + 1, 1, 1, c) } else px(x, y, 1, 1, c)
+    }
+    for (let x = x0 + 48; x < x0 + w; x += 48) px(x, y0, 1, h, '#c79a3e')
+    for (let y = y0 + 48; y < y0 + h; y += 48) px(x0, y, w, 1, '#c79a3e')
+  },
+  (px, x0, y0, w, h, rnd) => {
+    const t = ['#c2714e', '#b96845', '#cb7c58', '#bd6c4a', '#c67854']
+    for (let y = y0; y < y0 + h; y += 16) for (let x = x0; x < x0 + w; x += 16) {
+      px(x, y, 16, 16, '#d9b796'); px(x, y, 15, 15, t[Math.floor(rnd() * 5)]); px(x, y, 15, 1, 'rgba(255,220,190,0.35)'); px(x, y, 1, 15, 'rgba(255,220,190,0.2)'); px(x, y + 14, 15, 1, 'rgba(90,35,15,0.25)'); px(x + 14, y, 1, 15, 'rgba(90,35,15,0.18)')
+      for (let i = 0; i < 3; i++) px(x + 2 + Math.floor(rnd() * 10), y + 2 + Math.floor(rnd() * 10), 2, 1, rnd() < 0.5 ? 'rgba(90,35,15,0.14)' : 'rgba(255,225,200,0.16)')
+    }
+  },
+  carpet('#34446e', '#3a4b78', 'rgba(10,15,40,0.25)'),
+  (px, x0, y0, w, h) => {
+    // Tatami: mats of two by one with a cloth edge, each row half a mat further
+    for (let y = y0; y < y0 + h; y += 32) for (let x = x0 - (((y - y0) / 32) % 2) * 32; x < x0 + w; x += 64) {
+      px(x, y, 64, 32, (x / 64 + y / 32) % 2 | 0 ? '#c8c288' : '#c2bb80')
+      for (let j = 1; j < 32; j += 2) px(x, y + j, 64, 1, 'rgba(110,110,50,0.13)')
+      for (let i = 7; i < 64; i += 8) px(x + i, y, 1, 32, 'rgba(255,255,220,0.16)')
+      px(x, y, 64, 2, '#3f5a48'); px(x, y + 30, 64, 2, '#3f5a48'); for (let i = 3; i < 64; i += 6) { px(x + i, y, 2, 1, '#b99a4a'); px(x + i, y + 31, 2, 1, '#b99a4a') }
+      px(x, y, 1, 32, 'rgba(60,60,20,0.45)')
+    }
+  },
+  (px, x0, y0, w, h, rnd) => {
+    for (let y = y0; y < y0 + h; y += 32) for (let x = x0; x < x0 + w; x += 32) {
+      const W = Math.min(32, x0 + w - x)
+      const H = Math.min(32, y0 + h - y)
+      px(x, y, W, H, ((x - x0) / 32 + (y - y0) / 32) % 2 ? '#2b2c36' : '#25262f'); px(x, y, W, 1, '#454754'); px(x, y, 1, H, '#363843'); px(x + W - 1, y, 1, H, '#17181f'); px(x, y + H - 1, W, 1, '#17181f')
+      if (rnd() > 0.55) continue
+      let vx = Math.floor(rnd() * 14) - 2
+      const lean = rnd() < 0.5 ? 1 : -1
+      const gold = rnd() < 0.3
+      if (lean < 0) vx = W - vx
+      for (let i = 0; i < H - 3; i++) {
+        vx += rnd() < 0.7 ? lean : 0
+        if (vx >= 1 && vx < W - 2) { px(x + vx, y + 1 + i, i % 9 < 3 ? 2 : 1, 1, gold ? '#8f7440' : '#6a6c7c'); if (i > 9 && i < 17) px(x + vx - lean * (i - 9), y + 1 + i, 1, 1, gold ? '#6e5a34' : '#4c4e5c') }
+      }
+    }
+  },
+  (px, x0, y0, w, h, rnd) => {
+    // The carpet of every arcade there ever was
+    px(x0, y0, w, h, '#241c40')
+    for (let i = 0; i < (w * h) / 40; i++) px(x0 + Math.floor(rnd() * w), y0 + Math.floor(rnd() * h), 1, 1, i % 3 ? '#352a5c' : '#5a4a8a')
+    const ink = ['#e0559a', '#3fb8a8', '#d8a83c', '#4f8fd0', '#9a6ad0']
+    for (let y = y0; y < y0 + h; y += 24) for (let x = x0; x < x0 + w; x += 24) {
+      const c = ink[Math.floor(rnd() * 5)]
+      const [a, b] = [x + 3 + Math.floor(rnd() * 8), y + 3 + Math.floor(rnd() * 8)]
+      const k = Math.floor(rnd() * 5)
+      if (k === 0) for (let i = 0; i < 14; i++) px(a + i, b + 4 + Math.round(2.5 * Math.sin(i * 0.9)), 1, 2, c)
+      else if (k === 1) for (let i = 0; i < 8; i++) { px(a + 5 - i * 0.6, b + i, 1, 1, c); px(a + 5 + i * 0.6, b + i, 1, 1, c); if (i === 7) px(a + 1, b + i, 9, 1, c) }
+      else if (k === 2) { oval(px, a + 5, b + 5, 5, 5, c); oval(px, a + 5, b + 5, 3, 3, '#241c40') }
+      else if (k === 3) for (let i = 0; i < 4; i++) { px(a + i * 3, b + (i % 2) * 4, 3, 1, c); px(a + 2 + i * 3, b, 1, 5, c) }
+      else { px(a + 3, b, 2, 8, c); px(a, b + 3, 8, 2, c) }
+    }
+  }
 ]
 
 /** Wallpaper above, panelling below: `h` is the height of the wall. */
@@ -528,6 +851,70 @@ export const WALL_ART: Tile[] = [
     for (let i = 0; i < w; i += 34) { for (let j = 0; j < 24; j++) px(x + Math.min(w - 2, i + 4 + Math.floor(j * 0.9)), y + 30 - j, 2, 1, '#9c6a58') }
     for (let i = 0; i < w * h / 70; i++) { const a = Math.floor(rnd() * (w - 3)); const b = Math.floor(rnd() * (h - 18)); px(x + a, y + b, 3, 2, i % 3 ? '#f09ab4' : '#ffffff'); px(x + a + 1, y + b - 1, 1, 1, '#f7b9cb') }
     wainscot(px, x, y + h - 14, w, WOOD[2])
+  },
+  (px, x, y, w, h) => { px(x, y, w, h, '#33466f'); for (let i = 0; i < w; i += 16) { px(x + i, y, 8, h, '#2a3a60'); px(x + i + 7, y, 1, h, '#c9b98c'); px(x + i + 15, y, 1, h, '#4a5f8c') } wainscot(px, x, y + h - 14, w, WOOD[2]) },
+  (px, x, y, w, h) => {
+    const [c, l, d] = ['#a3b496', '#c0cfb2', '#7f9074']
+    px(x, y, w, h, c); px(x, y + 3, w, 1, l); px(x, y + 4, w, 1, d)
+    const panel = (a: number, b: number, W: number, H: number): void => { px(a, b, W, 1, d); px(a, b, 1, H, d); px(a, b + H, W + 1, 1, l); px(a + W, b, 1, H, l); px(a + 2, b + 2, W - 3, H - 3, '#a9ba9c') }
+    for (let i = 4; i < w; i += 32) { panel(x + i, y + 8, 24, 20); panel(x + i, y + 34, 24, 6) }
+    px(x, y + 31, w, 1, l); px(x, y + 32, w, 1, d); px(x, y + h - 4, w, 4, '#e8e4d8'); px(x, y + h - 4, w, 1, '#ffffff')
+  },
+  (px, x, y, w, h, rnd) => {
+    px(x, y, w, h, '#c9c5bd')
+    for (let j = 0; j < h; j += 6) for (let i = -((j / 6) % 2) * 6; i < w; i += 12) { const a = Math.max(0, i); const b = Math.min(w, i + 11); if (b > a) { px(x + a, y + j, b - a, 5, ['#eeebe4', '#e8e4dc', '#f4f1eb', '#e3dfd6'][Math.floor(rnd() * 4)]); px(x + a, y + j, b - a, 1, '#ffffff'); if (rnd() < 0.12) px(x + a + 2, y + j + 2, 4, 1, '#d3cdc2') } }
+    px(x, y + h - 3, w, 3, '#8a8478')
+  },
+  (px, x, y, w, h, rnd) => {
+    px(x, y, w, h, '#1f4538')
+    const frond = (a: number, b: number, lean: number, [c, l]: [string, string]): void => {
+      // A stem with pointed leaves on both sides
+      for (let i = 0; i < 20; i++) { const sx = a + (lean * i * i) / 26; const k = Math.round(6 * Math.sin((i / 20) * Math.PI)); if (i % 3 < 2) { px(sx - k, b + i + (k >> 1), k, 1, c); px(sx + 1, b + i + (k >> 1), k, 1, c) } px(sx, b + i, 1, 2, l) }
+    }
+    const broad = (a: number, b: number): void => { oval(px, a, b, 6, 7, '#3f8a58'); oval(px, a - 1, b - 1, 4, 5, '#56a56c'); px(a, b - 7, 1, 15, '#8ccf92'); for (const j of [-3, 1, 4]) { px(a - 5, b + j, 3, 1, '#1f4538'); px(a + 3, b + j + 1, 3, 1, '#1f4538') } }
+    for (let i = -4; i < w + 8; i += 11) frond(x + i, y - 2 + Math.floor(rnd() * 26), rnd() < 0.5 ? 1 : -1, ['#2c5e48', '#3b7758'])
+    for (let i = 3; i < w + 8; i += 19) frond(x + i + Math.floor(rnd() * 6), y + Math.floor(rnd() * 24), rnd() < 0.5 ? 1 : -1, ['#357a54', '#6bb27c'])
+    for (let i = 10; i < w + 8; i += 27) broad(x + i + Math.floor(rnd() * 8), y + 8 + Math.floor(rnd() * 22))
+    for (let i = 24; i < w; i += 61) { const b = y + 8 + Math.floor(rnd() * 18); px(x + i, b, 5, 3, '#f08a6a'); px(x + i + 1, b - 1, 3, 5, '#f7a98a'); px(x + i + 2, b + 1, 1, 1, '#ffe08a') }
+    px(x, y + h - 4, w, 4, C.woodD); px(x, y + h - 4, w, 1, C.wood)
+  },
+  (px, x, y, w, h, rnd) => {
+    for (const [i, c] of ['#6fb4e4', '#82c1ea', '#97ceef', '#b0dbf3', '#c9e8f6'].entries()) { px(x, y + i * 9, w, 12, c); if (i) for (let a = 0; a < w; a += 4) px(x + a, y + i * 9 - 1, 2, 1, c) }
+    for (let i = 4; i < w; i += 37) {
+      const a = x + i + Math.floor(rnd() * 12)
+      const b = y + 6 + Math.floor(rnd() * 20)
+      const k = rnd() < 0.5 ? 0 : 4
+      px(a + 2, b + 4, 16 + k, 4, '#ffffff'); px(a, b + 6, 20 + k, 4, '#ffffff'); px(a + 6, b, 8, 4, '#ffffff'); px(a + 4, b + 2, 12 + k, 2, '#ffffff'); px(a, b + 10, 20 + k, 2, '#dcebf5'); px(a + 14 + k, b + 4, 2, 2, '#dcebf5'); px(a + 6, b + 6, 4, 2, '#eef6fb')
+    }
+    px(x, y + h - 5, w, 5, '#f4f1ea'); px(x, y + h - 5, w, 1, '#ffffff'); px(x, y + h - 1, w, 1, '#b9c4cc')
+  },
+  (px, x, y, w, h) => {
+    // Fans in rows, like scales
+    px(x, y, w, h, '#1d2f36')
+    for (let j = 0, row = 0; j < h + 8; j += 8, row++) for (let i = -(row % 2) * 10; i < w + 10; i += 20) for (const [r, c] of [[10, '#c9a24a'], [9, '#1d2f36'], [7, '#8f7434'], [6, '#24404a'], [3, '#c9a24a'], [2, '#1d2f36']] as const) {
+      for (let k = 0; k <= r; k++) { const q = Math.floor(Math.sqrt(r * r - k * k)); if (q && y + j - k >= y) px(x + i + 10 - q, y + j - k, q * 2, 1, c) }
+    }
+    px(x, y + h - 9, w, 9, '#141f24'); px(x, y + h - 9, w, 1, '#e8c86a'); px(x, y + h - 7, w, 1, '#8f7434'); for (let i = 0; i < w; i += 10) px(x + i + 4, y + h - 5, 2, 3, '#c9a24a')
+  },
+  (px, x, y, w, h) => {
+    const [l, k] = ['#cfe2f7', '#8fb4de']
+    px(x, y, w, h, '#2f5f9e'); for (let i = 0; i < w; i += 8) px(x + i, y, 1, h, i % 40 ? '#3a6bab' : '#4a7cbb'); for (let j = 4; j < h; j += 8) px(x, y + j, w, 1, '#3a6bab')
+    for (let i = 6; i < w; i += 96) {
+      // A floor plan, a gear and a car, with their measurements
+      px(x + i, y + 8, 28, 1, l); px(x + i, y + 27, 28, 1, l); px(x + i, y + 8, 1, 20, l); px(x + i + 27, y + 8, 1, 20, l); px(x + i + 12, y + 8, 1, 11, l); px(x + i + 12, y + 18, 9, 1, l); px(x + i, y + 32, 28, 1, k); px(x + i, y + 30, 1, 5, k); px(x + i + 27, y + 30, 1, 5, k)
+      const [a, b] = [x + i + 48, y + 20]
+      for (let q = 0; q < 24; q++) { const v = (q / 24) * Math.PI * 2; px(a + Math.cos(v) * 8, b + Math.sin(v) * 8, 1, 1, l); if (q % 3 === 0) px(a + Math.cos(v) * 10 - 0.5, b + Math.sin(v) * 10 - 0.5, 2, 2, l); if (q % 2) px(a + Math.cos(v) * 3, b + Math.sin(v) * 3, 1, 1, l) }
+      px(a - 13, b, 27, 1, k)
+      const [c, d] = [x + i + 68, y + 18]
+      px(c, d + 4, 20, 1, l); px(c, d + 4, 1, 6, l); px(c + 19, d + 4, 1, 6, l); px(c, d + 9, 20, 1, l); px(c + 5, d, 9, 1, l); px(c + 4, d + 1, 1, 3, l); px(c + 14, d + 1, 1, 3, l); px(c + 9, d, 1, 4, l); for (const q of [3, 13]) { px(c + q, d + 8, 4, 4, l); px(c + q + 1, d + 9, 2, 2, '#2f5f9e') } px(c, d + 15, 20, 1, k)
+    }
+    px(x, y + h - 4, w, 4, '#e8e4d8'); px(x, y + h - 4, w, 1, '#ffffff')
+  },
+  (px, x, y, w, h) => {
+    px(x, y, w, h, '#c79a3e'); for (let i = 0; i < w; i += 2) px(x + i, y, 1, h, '#c3953a')
+    const motif = ['....a....', '...aba...', '..abbba..', '.a.aba.a.', 'aba.a.aba', 'abbaaabba', '.aabbbaa.', '...aba...', '..a.a.a..', '.aa.a.aa.', '....a....']
+    for (let j = 0, row = 0; j < h - 12; j += 12, row++) for (let i = -(row % 2) * 9; i < w; i += 18) motif.forEach((line, b) => [...line].forEach((q, a) => { if (q !== '.' && i + 4 + a >= 0) px(x + i + 4 + a, y + j + b, 1, 1, q === 'a' ? '#f0cf7a' : '#e0b552') }))
+    wainscot(px, x, y + h - 14, w, WOOD[1])
   }
 ]
 
