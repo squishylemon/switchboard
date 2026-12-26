@@ -4,6 +4,7 @@ import type { Account, AccountUsage, DayStats, Project, Settings } from '../shar
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
 import type { Waiting } from './continuing'
+import type { Resetting } from './accounts'
 
 interface Persisted {
   version: 1
@@ -14,7 +15,13 @@ interface Persisted {
   projects: Project[]
   /** Sessions put in a project by hand: session → project ('' = kept out of every project). */
   sessionProjects: Record<string, string>
+  /** Agents that read what strangers wrote: session → their ids (see strangers.ts). */
+  strangers: Record<string, string[]>
+  /** Sessions that work on something from outside: session → its folder (see outside.ts). */
+  outside: Record<string, string>
   usage: Record<string, AccountUsage>
+  /** Accounts with a free reset under way: accountId → what is known of it. Nobody can start a second one meanwhile. */
+  resetting: Record<string, Resetting>
   /** Sessions that wait for a usage limit to reset. */
   continuing: Record<string, Waiting>
   /** accountId → YYYY-MM-DD → stats */
@@ -59,7 +66,10 @@ const defaults = (): Persisted => ({
   sessionAccounts: {},
   projects: [],
   sessionProjects: {},
+  strangers: {},
+  outside: {},
   usage: {},
+  resetting: {},
   continuing: {},
   stats: {},
   rr: 0,

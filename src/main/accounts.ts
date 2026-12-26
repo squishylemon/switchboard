@@ -1,11 +1,12 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs'
-import { join, resolve } from 'node:path'
-import type { Account, AccountUsage, AccountView, ModelOption, UsageNotice, UsageReset } from '../shared/types'
-import { ClaudeProcess, endProcesses } from './cli'
+import { uptime } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import type { Account, AccountUsage, AccountView, ModelOption, RateWindow, ResetOutcome, ResetStep, UsageNotice, UsageReset } from '../shared/types'
+import { ClaudeProcess, endProcesses, settingsFile } from './cli'
 import { emit } from './events'
 import { log } from './log'
 import { cliEnv, dataDir, launchCommand } from './paths'
@@ -146,7 +147,8 @@ function readResets(rl: any): UsageReset[] {
       left: Number(g.resets_left),
       total: Number(g.resets_total) || Number(g.resets_left),
       endsAt: typeof g.ends_at === 'string' ? g.ends_at : null,
-      clears: Array.isArray(g.clears) ? g.clears.map(String) : []
+      clears: Array.isArray(g.clears) ? g.clears.map(String) : [],
+      ...(g.use_requires_limit === false ? { anytime: true } : {})
     }))
 }
 
@@ -164,6 +166,38 @@ function readNotices(accountDir: string): UsageNotice[] {
     return list.filter((n) => typeof n?.text === 'string' && n.text.trim()).slice(0, 5).map((n) => ({ bar: String(n.bar ?? ''), text: n.text.trim().slice(0, 200) }))
   } catch {
     return []
+  }
+}
+
+/** How long Claude Code answers from its copy of the last reading, and a bit more. */
+const COPY_MS = 75_000
+
+/**
+ * When the usage in a reply was read from Anthropic. The reply doesn't say, but the CLI keeps its copy,
+ * with the time, in the account's config file. `asked`: when a process that had just started was asked;
+ * it knows no other copy, so when the reply isn't the one from before that, it was read just now.
+ * `copy` is the mark of the copy it came from, and `sure` says whether the time is more than a guess.
+ */
+function readAt(accountDir: string, r: any, asked: number | null): { at: number; copy: number; sure: boolean } {
+  const now = Date.now()
+  const old = now - COPY_MS
+  try {
+    const copy = JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8')).cachedUsageUtilization
+    const at = Number(copy?.fetchedAtMs) || 0
+    const gist = (u: any) => JSON.stringify([u?.five_hour, u?.seven_day].map((w) => [w?.utilization ?? null, w?.resets_at ?? null]))
+    if (at > 0 && gist(copy.utilization) === gist(r?.rate_limits)) return at <= now ? { at, copy: at, sure: true } : { at: old, copy: at, sure: false }
+    return asked && at < asked ? { at: asked, copy: 0, sure: true } : { at: old, copy: at, sure: false }
+  } catch {
+    return { at: old, copy: 0, sure: false }
+  }
+}
+
+/** The mark of Claude Code's copy of the usage: another one means that it has asked Anthropic again, whatever the clock says. */
+function copyMark(accountDir: string): number {
+  try {
+    return Number(JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8')).cachedUsageUtilization?.fetchedAtMs) || 0
+  } catch {
+    return 0
   }
 }
 
@@ -206,6 +240,38 @@ function fullUntil(u: AccountUsage | null | undefined, limit: string | null): nu
   return times.length ? Math.max(...times) : null
 }
 
+/** How many free resets a reading knows of. One that ran out in the meantime is gone, too, without having been used. */
+const resetsIn = (u: AccountUsage, of: 'left' | 'total'): number =>
+  (u.resets ?? []).filter((r) => !((parseResetTime(r.endsAt) ?? Infinity) <= Date.now())).reduce((n, r) => n + r[of], 0)
+
+/** Whether fewer are left. The CLI's replies don't always carry the resets, so none at all says nothing. */
+const fewerLeft = (before: AccountUsage, after: AccountUsage): boolean => !!after.resets?.length && resetsIn(after, 'left') < resetsIn(before, 'left')
+
+/** Every limit of a reading, with the same one in a later reading. */
+const limitPairs = (a: AccountUsage, b: AccountUsage): [RateWindow | null | undefined, RateWindow | null | undefined][] => [
+  [a.fiveHour, b.fiveHour], [a.sevenDay, b.sevenDay], [a.sevenDayOpus, b.sevenDayOpus], [a.sevenDaySonnet, b.sevenDaySonnet],
+  ...a.modelScoped.map((m): [RateWindow, RateWindow | undefined] => [m, b.modelScoped.find((n) => n.name === m.name)])
+]
+
+/** Whether a free reset was used between two readings, here or on claude.ai: one fewer is left, or a limit dropped before its time. */
+function resetUsed(before: AccountUsage | undefined, after: AccountUsage): boolean {
+  if (!before?.available || !after.available) return false
+  return fewerLeft(before, after) || limitPairs(before, after).some(([a, b]) => !!a && !!b && (parseResetTime(a.resetsAt) ?? 0) > Date.now() && (a.utilization ?? 0) - (b.utilization ?? 100) >= 5)
+}
+
+/** Whether it's certain that none was used: every limit is still the same one and no lower, and the resets are the same. */
+function noneUsed(before: AccountUsage | null | undefined, after: AccountUsage): boolean {
+  if (!before?.available || !after.available) return false
+  if (resetsIn(after, 'left') < resetsIn(before, 'left') || resetsIn(after, 'total') > resetsIn(before, 'total')) return false
+  return limitPairs(before, after).every(([a, b]) => {
+    const ends = parseResetTime(a?.resetsAt)
+    // Nothing of it was used, so there's nothing to go by, nor to refill.
+    if (!a || (!ends && !a.utilization)) return true
+    // A limit that has ended starts again from nothing, just as after a reset.
+    return !!b && !!ends && ends > Date.now() && Math.abs((parseResetTime(b.resetsAt) ?? 0) - ends) < 5 * 60_000 && (b.utilization ?? 0) >= (a.utilization ?? 0)
+  })
+}
+
 export function parseResetTime(v: unknown): number | null {
   if (v == null) return null
   if (typeof v === 'number') return v < 1e12 ? v * 1000 : v
@@ -220,6 +286,111 @@ function modelLabel(m: any): string {
   return v && name.toLowerCase() === v[1] ? `${name} ${v[2]}${v[3] ? '.' + v[3] : ''}` : name
 }
 
+/** Who is signed in in an account's folder, by Claude Code's own file. Null when it doesn't say. */
+function signedInAs(accountDir: string): string | null {
+  try {
+    const email = JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8')).oauthAccount?.emailAddress
+    return typeof email === 'string' && email ? email : null
+  } catch {
+    return null
+  }
+}
+
+const sameEmail = (a: string | null | undefined, b: string | null | undefined): boolean => !a || !b || a.toLowerCase() === b.toLowerCase()
+
+/** A free reset under way, from before its terminal opens until it's known what came of it. Saved, so a restart doesn't allow a second one. */
+export interface Resetting {
+  opened: number
+  /** The empty folder it's open in. */
+  folder?: string
+  /** The process that ends when the terminal is closed. */
+  pid?: number
+  closed?: number
+  /** Who was signed in then. Null when nobody could say. */
+  email: string | null
+  /** The usage when it was opened, to compare with. */
+  before: AccountUsage | null
+  /** How long the PC had been running then, in seconds: unlike the clock, nobody can change that. */
+  up: number
+  /** The mark of Claude Code's copy of the usage when the terminal was closed (see copyMark). */
+  copy?: number
+  /** There's a reading from after it was closed. */
+  read?: boolean
+  used?: boolean
+  /** Nobody could tell whether one was used. It stays like this until the user has looked. */
+  doubt?: boolean
+}
+
+/** Whether the clock was changed since. After a restart of the PC, there's nothing to compare it with. */
+function clockMoved(r: Resetting): boolean {
+  const ran = uptime() - r.up
+  return ran >= 0 && Math.abs((Date.now() - r.opened) / 1000 - ran) > 120
+}
+
+/**
+ * What the terminal runs. Claude Code's question has its answer Yes selected, so an Enter that was held
+ * down, or pressed too early, would use a reset. This waits for a key that isn't pressed by accident,
+ * and choice.exe takes no other. After that, Claude Code asks whether to trust the folder first, with No
+ * selected, because the folder is new each time. A file keeps the path of Claude Code out of cmd.exe's quoting.
+ */
+const TERMINAL = `@echo off
+echo.
+echo   No reset has been used yet.
+echo.
+echo   Press C (or 1) to open Claude Code. It asks you before it uses a reset.
+echo   To keep your resets, close this window.
+echo.
+"%SystemRoot%\\System32\\choice.exe" /c C1 /n
+if errorlevel 3 exit
+if not errorlevel 1 exit
+echo.
+echo   Claude Code is starting. First it asks whether to trust this empty folder:
+echo   choose Yes. Then it asks about the reset.
+"%SWITCHBOARD_CLAUDE%" --settings ..\\..\\probe.json --strict-mcp-config /limit-reset
+`.replaceAll('\n', '\r\n')
+
+/** When no new reading can be had, this ends the wait for one: any limit of five hours is over by then, too. */
+const CHECK_AT_MOST = 6 * 60 * 60_000
+/** A new reading takes about a minute. After this, something is in the way. */
+const STALLED = 2 * 60_000
+
+const resetFolders = (): string => join(dataDir(), 'free-reset')
+
+/** Delete the empty folders of terminals that were closed. Windows doesn't let go of one that's still open. */
+function tidyResets(): void {
+  if (!existsSync(resetFolders())) return
+  const used = Object.values(store.data.resetting).filter((r) => !r.closed).map((r) => r.folder)
+  for (const f of readdirSync(resetFolders(), { withFileTypes: true })) {
+    if (!f.isDirectory() || !/^[0-9a-f]{8}$/.test(f.name) || used.includes(f.name)) continue
+    try {
+      rmdirSync(join(resetFolders(), f.name))
+    } catch {
+      /* open, or something is in it */
+    }
+  }
+}
+
+/** What waits for a terminal to be closed. */
+const shell = (): string => process.env.ComSpec || 'cmd.exe'
+
+/** Whether a process from before a restart is still that one: Windows gives a number out again. */
+async function stillOpen(r: Resetting): Promise<boolean> {
+  if (!r.pid || r.opened < Date.now() - uptime() * 1000) return false
+  return new Promise((done) =>
+    execFile('tasklist', ['/FI', `PID eq ${r.pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 20_000 }, (e, out) =>
+      // Not knowing counts as open, as long as something runs under that number.
+      done(e ? running(r.pid!) : String(out).toLowerCase().startsWith(`"${basename(shell()).toLowerCase()}"`))))
+}
+
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 type ModelsListener = (models: ModelOption[]) => void
 
 export class AccountManager {
@@ -228,11 +399,22 @@ export class AccountManager {
   private pollTimer: NodeJS.Timeout | null = null
   /** Limited accounts whose reset nobody knows yet, so `limitedUntil` is a guess. */
   readonly guessed = new Set<string>()
+  /** How the free reset of an account goes, for the window. */
+  private resetStep = new Map<string, ResetStep>()
+  /** Accounts whose usage can't be read since the terminal was closed. */
+  private stalled = new Set<string>()
+  /** Stop waiting for the terminal of an account's free reset. */
+  private letGo = new Map<string, () => void>()
+  /** When a reading last showed that a free reset was used, so sessions that wait for the account needn't wait for the old time. */
+  readonly resetAt = new Map<string, number>()
   /** Supplied by the session runner so the UI can show how many sessions each account is serving. */
   liveCount: (accountId: string) => number = () => 0
   onModels: ModelsListener | null = null
 
-  constructor(private claudePath: () => string | null) {}
+  constructor(private claudePath: () => string | null) {
+    // From the first moment on; resumeResets() finds out how they went.
+    for (const [id, r] of Object.entries(store.data.resetting)) this.resetStep.set(id, r.doubt ? 'unknown' : r.closed ? 'checking' : 'open')
+  }
 
   get accounts(): Account[] {
     return store.data.accounts
@@ -248,7 +430,9 @@ export class AccountManager {
       usage: store.data.usage[a.id] ?? null,
       stats: store.data.stats[a.id] ?? {},
       liveSessions: this.liveCount(a.id),
-      loginInProgress: this.logins.has(a.id)
+      loginInProgress: this.logins.has(a.id),
+      ...(this.resetStep.has(a.id) ? { freeReset: this.resetStep.get(a.id) } : {}),
+      ...(this.stalled.has(a.id) ? { resetStalled: true } : {})
     }))
   }
 
@@ -318,6 +502,8 @@ export class AccountManager {
     const acc = this.get(id)
     if (!acc) throw new Error('Unknown account')
     if (this.logins.has(id)) return
+    // The terminal would use the reset of whoever is signed in by then.
+    if (this.resetStep.get(id) === 'open') throw new Error(`The Claude Code window for the free reset of “${acc.label}” is still open. Close it, then sign in.`)
     const claude = this.requireClaude()
     this.prepare(acc)
     const env = cliEnv(acc.dir)
@@ -347,6 +533,174 @@ export class AccountManager {
       log({ kind: 'exit', accountId: id, summary: `claude auth login exited ${code}` })
       this.refresh(id).catch(() => {})
     })
+  }
+
+  /**
+   * Use a free reset. Only Claude Code's own screen can do that: /limit-reset doesn't exist in -p
+   * mode, nor as a control request. So this opens it in a console window as the account. Claude Code
+   * shows which resets there are, asks, and sends the one request; Switchboard never sends or repeats
+   * it. What came of it is read from the usage afterwards.
+   */
+  async useReset(id: string): Promise<ResetOutcome> {
+    const acc = this.get(id)
+    if (!acc) throw new Error('Unknown account')
+    if (!acc.loggedIn) throw new Error(`“${acc.label}” isn’t signed in.`)
+    if (!isWin) throw new Error('Switchboard opens Claude Code for this on Windows only. Use the reset on claude.ai instead.')
+    const step = this.resetStep.get(id)
+    if (store.data.resetting[id])
+      throw new Error(
+        step === 'checking' ? `Switchboard is still checking whether the last reset for “${acc.label}” was used. Try again when it’s done.`
+        : step === 'unknown' ? `Switchboard couldn’t tell whether the last reset for “${acc.label}” was used. Look at your resets on claude.ai, then unlock it under Settings → Usage.`
+        : `The Claude Code window for the free reset of “${acc.label}” is already open. Answer there, or close it.`)
+    const email = signedInAs(acc.dir) ?? acc.email
+    // The resets belong to the login, and that can be in the list twice. One that nobody can name could be the same.
+    const twin = Object.entries(store.data.resetting).find(([, r]) => sameEmail(r.email, email))
+    if (twin) {
+      const other = this.get(twin[0])
+      throw new Error(
+        other ? `A free reset for “${other.label}” isn’t finished yet, and that may be the same Claude account as “${acc.label}”. Finish or unlock that one first.`
+        : `A free reset for an account you removed isn’t finished yet, and that may be the same Claude account as “${acc.label}”. Close its Claude Code window, then try again.`)
+    }
+    if (this.logins.has(id)) throw new Error(`Finish signing in to “${acc.label}” first.`)
+    if (!sameEmail(acc.email, signedInAs(acc.dir))) throw new Error(`“${acc.label}” is now signed in with another Claude account than the one shown here. Claude Code wasn’t opened, and no reset was used. Press Refresh to see which account it is, then try again.`)
+    const claude = this.requireClaude()
+    const r: Resetting = { opened: Date.now(), up: uptime(), email, before: store.data.usage[id] ?? null }
+    store.data.resetting[id] = r
+    this.step(id, 'open')
+    let shut: Promise<void>
+    try {
+      this.prepare(acc)
+      // An empty folder, no hooks and no connectors: nothing of a project's has a say in this.
+      r.folder = randomUUID().slice(0, 8)
+      const cwd = join(resetFolders(), r.folder)
+      mkdirSync(cwd, { recursive: true })
+      settingsFile('probe.json', { disableAllHooks: true })
+      const file = join(dataDir(), 'free-reset.cmd')
+      if (!existsSync(file) || readFileSync(file, 'utf8') !== TERMINAL) writeFileSync(file, TERMINAL)
+      const title = `Switchboard - free reset for ${acc.label.replace(/["%^&<>|!]/g, '')}`
+      store.flush()
+      log({ kind: 'spawn', accountId: id, summary: `claude /limit-reset   (CLAUDE_CONFIG_DIR=${acc.dir})` })
+      // Detached, or it would end with Switchboard, and the next start couldn't tell that the terminal is still open.
+      const child = spawn(shell(), ['/d', '/c', `start "${title}" /wait cmd /d /c ..\\..\\free-reset.cmd`], { env: { ...cliEnv(acc.dir), SWITCHBOARD_CLAUDE: claude }, cwd, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
+      shut = new Promise<void>((resolve) => child.on('exit', () => resolve()))
+      await new Promise<void>((resolve, reject) => { child.on('spawn', resolve); child.on('error', reject) })
+      r.pid = child.pid
+      store.flush()
+    } catch (e) {
+      // It never opened.
+      delete store.data.resetting[id]
+      store.save()
+      this.step(id, null)
+      throw e
+    }
+    return this.follow(id, r, shut)
+  }
+
+  /** Go on with the free resets that were under way when Switchboard was closed. */
+  resumeResets(): void {
+    tidyResets()
+    for (const [id, r] of Object.entries(store.data.resetting)) {
+      if (r.doubt) {
+        if (!this.get(id)) delete store.data.resetting[id]
+        continue
+      }
+      const shut = async (): Promise<void> => {
+        if (await stillOpen(r)) while (!r.closed && running(r.pid!)) await new Promise((done) => setTimeout(done, 1000))
+      }
+      void this.follow(id, r, r.closed ? Promise.resolve() : shut())
+    }
+  }
+
+  /**
+   * The user says so when Switchboard can't see it. That the terminal is closed only ends the wait for
+   * it: what came of the reset is still checked. After that, it allows another one.
+   */
+  unlockReset(id: string): void {
+    const r = store.data.resetting[id]
+    if (!r) return
+    log({ kind: 'info', accountId: id, summary: `Free reset: the user ${r.closed ? 'allowed another one' : 'said that the terminal is closed'}` })
+    if (!r.closed) return this.letGo.get(id)?.()
+    delete store.data.resetting[id]
+    this.stalled.delete(id)
+    store.save()
+    this.step(id, null)
+  }
+
+  /** Wait until the terminal is closed (`shut`), and then until a reading shows what came of the reset. */
+  private async follow(id: string, r: Resetting, shut: Promise<void>): Promise<ResetOutcome> {
+    const look = async (): Promise<void> => {
+      // One that began earlier may have asked before the reset.
+      await this.probing.get(id)?.catch(() => {})
+      await this.refresh(id).catch(() => {})
+    }
+    // People leave the window open, and sessions may be waiting.
+    let looks = 0
+    const timer = setInterval(() => { if (!r.used && ++looks <= 20) void look() }, 30_000)
+    let outcome: ResetOutcome = 'unknown'
+    const mine = () => store.data.resetting[id] === r
+    try {
+      await Promise.race([shut, new Promise<void>((done) => this.letGo.set(id, done))])
+      clearInterval(timer)
+      if (!r.closed) {
+        r.closed = Date.now()
+        r.copy = copyMark(this.get(id)?.dir ?? '')
+        store.flush()
+        log({ kind: 'exit', accountId: id, summary: 'The terminal for a free reset was closed' })
+      }
+      this.step(id, 'checking')
+      // For a minute the CLI may still give the usage from before the reset, so only a later one counts
+      // (see applyUsage). Until there is one, nobody can start a second reset, also after a restart.
+      const known = () => r.used || r.read || !mine()
+      // Not by the clock, which may have been put back.
+      const began = performance.now()
+      for (let tries = 0; ; tries++) {
+        if (!known()) await look()
+        if (known() || !this.get(id)?.loggedIn || Date.now() - r.closed > CHECK_AT_MOST || performance.now() - began > CHECK_AT_MOST) break
+        if (performance.now() - began > STALLED && !this.stalled.has(id)) {
+          this.stalled.add(id)
+          this.broadcast()
+        }
+        const copyEnds = Math.min(61_000, (store.data.usage[id]?.fetchedAt ?? 0) + 61_000 - Date.now())
+        const next = performance.now() + Math.max(copyEnds, Math.min(5 * 60_000, 5_000 * 2 ** Math.max(0, tries - 3)))
+        // A session of the account can bring the news sooner.
+        while (performance.now() < next && !known() && this.get(id)?.loggedIn) await new Promise((r) => setTimeout(r, 1000))
+      }
+      outcome = this.outcome(id, r)
+      return outcome
+    } finally {
+      clearInterval(timer)
+      this.letGo.delete(id)
+      if (mine()) this.settled(id, r, outcome)
+    }
+  }
+
+  /** What came of a free reset, by the usage of when it was opened and of now. Only what's certain. */
+  private outcome(id: string, r: Resetting): ResetOutcome {
+    const acc = this.get(id)
+    const now = store.data.usage[id]
+    const same = !!acc?.loggedIn && !!now?.available && sameEmail(r.email, acc.email) && sameEmail(r.email, signedInAs(acc.dir))
+    const moved = clockMoved(r)
+    if (same && r.before?.available && fewerLeft(r.before, now)) return 'used'
+    if (!moved && (r.used || (same && r.read && resetUsed(r.before ?? undefined, now)))) return 'used'
+    return !moved && same && r.read && noneUsed(r.before, now) ? 'unchanged' : 'unknown'
+  }
+
+  private settled(id: string, r: Resetting, outcome: ResetOutcome): void {
+    this.stalled.delete(id)
+    // In doubt it stays locked, also after a restart.
+    if (outcome === 'unknown' && this.get(id)) r.doubt = true
+    else delete store.data.resetting[id]
+    store.save()
+    tidyResets()
+    this.step(id, outcome)
+    // The same login can be in the list twice. For a minute, Claude Code may still give that one the usage from before.
+    for (const a of this.accounts) if (a.id !== id && a.loggedIn && r.email && a.email && sameEmail(a.email, r.email)) setTimeout(() => void this.refresh(a.id).catch(() => {}), COPY_MS)
+  }
+
+  private step(id: string, s: ResetStep | null): void {
+    if (s && this.get(id)) this.resetStep.set(id, s)
+    else this.resetStep.delete(id)
+    this.broadcast()
   }
 
   async logout(id: string): Promise<void> {
@@ -425,6 +779,8 @@ export class AccountManager {
     const acc = this.get(id)
     if (!acc || !info) return
     const loggedIn = !!info.email || (info.tokenSource && info.tokenSource !== 'none')
+    // What was read for somebody else says nothing about this one.
+    if (!sameEmail(acc.email, info.email)) delete store.data.usage[id]
     acc.loggedIn = !!loggedIn
     acc.email = info.email ?? null
     acc.organization = info.organization ?? null
@@ -432,15 +788,32 @@ export class AccountManager {
     store.save()
   }
 
-  applyUsage(id: string, raw: any): void {
+  applyUsage(id: string, raw: any, asked: number | null = null): void {
     const u = normUsage(raw)
+    const its = this.get(id)?.dir
+    const read = its ? readAt(its, raw, asked) : null
+    if (read) u.fetchedAt = read.at
+    // Claude Code can still answer from before the limit was hit. That would look like a reset.
+    const limitedAt = this.get(id)?.limitedAt ?? 0
+    if (store.data.usage[id] && limitedAt <= Date.now() && u.fetchedAt <= limitedAt && usageScore(u) < 100) return
+    // Someone else may have signed in since this one was asked who it is.
+    const same = !its || sameEmail(signedInAs(its), this.get(id)?.email)
+    const r = store.data.resetting[id]
+    // The mark counts first: with a clock that was put back, an old copy can look new.
+    if (same && r?.closed && read?.sure && (!read.copy || read.copy !== r.copy) && (read.at >= r.closed || r.closed > Date.now())) r.read = true
+    const used = same && resetUsed(store.data.usage[id], u)
+    if (used) {
+      if (r) r.used = true
+      this.resetAt.set(id, Date.now())
+      log({ kind: 'info', accountId: id, summary: `A free limit reset was used for "${this.get(id)?.label ?? id}"` })
+    }
     store.data.usage[id] = u
     const acc = this.get(id)
     if (acc) {
       if (u.available) u.notices = readNotices(acc.dir)
       if (u.subscriptionType) acc.subscriptionType = u.subscriptionType
       // A fresh reading under 100% clears an old rate-limit flag.
-      if (acc.limitedUntil && u.available && usageScore(u) < 100) {
+      if (acc.limitedUntil && u.available && usageScore(u) < 100 && u.fetchedAt > limitedAt) {
         acc.limitedUntil = null
         acc.limitedReason = null
       }
@@ -457,6 +830,7 @@ export class AccountManager {
   markLimited(id: string, until: number | null, reason: string): void {
     const acc = this.get(id)
     if (!acc) return
+    acc.limitedAt = Date.now()
     until ??= fullUntil(store.data.usage[id], reason)
     this.guessed[until ? 'delete' : 'add'](id)
     acc.limitedUntil = until ?? Date.now() + 60 * 60 * 1000
@@ -500,8 +874,9 @@ export class AccountManager {
         )
       }
       if (acc.loggedIn) {
+        const asked = Date.now()
         const usage = await proc.request('get_usage', { skip_behaviors: true }, 45000)
-        this.applyUsage(id, usage)
+        this.applyUsage(id, usage, asked)
       }
       acc.lastError = null
     } catch (e) {

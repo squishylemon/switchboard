@@ -1,8 +1,8 @@
-// The shops for the player's own things and Claude's: a desk, piece by piece, and a car with extras.
+// The shops for the player's own things: a desk, piece by piece, and a car with extras.
 // Whatever is picked shows on the real desk or car first; money only moves with the button below.
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
-  CAR, CAR_MODS, CARS, choiceOf, GEAR, MANAGER, modelOf, modPrice, NO_MODS, NOBODY, PLAIN, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
+  CAR, CAR_MODS, CARS, choiceOf, GEAR, modelOf, modPrice, NO_MODS, NOBODY, PLAIN, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
   type CarMod, type CarMods, type CarSpec, type OfficeState, type Own, type Piece, type Toy, type Workspace
 } from '../../../shared/office'
 import { api } from '../api'
@@ -15,10 +15,8 @@ import { amountText } from '../room/safe'
 import { useApp } from '../state'
 import { Btn, Ico, lookOf, Pic, Sure, wallOf } from './OfficeUi'
 
-export type Buyer = 'you' | typeof MANAGER
 const oops = (e: unknown): void => useApp.getState().showToast((e as Error).message)
 const done = (text: string): void => useApp.getState().showToast(text, 'info')
-const ownOf = (s: OfficeState, who: Buyer): Own => (who === 'you' ? s.mine : s.manager)
 
 export const Price = ({ n, funds }: { n: number; funds: number }) => (
   <span className={`o-price ${n > funds ? 'o-bad' : ''}`}>{n ? <><Ico name="coin" scale={0.75} /> {amountText(n)}</> : 'Free'}</span>
@@ -76,7 +74,7 @@ function Colours({ label, value, all, onPick, none }: { label: string; value: st
 }
 
 /** Something to choose, with its picture and price. */
-function Ware({ on, img, box = [92, 56], name, note, title, onPick, badge }: { on: boolean; img: HTMLCanvasElement | null; box?: [number, number]; name: string; note: ReactNode; title?: string; onPick: () => void; badge?: string }) {
+export function Ware({ on, img, box = [92, 56], name, note, title, onPick, badge }: { on: boolean; img: HTMLCanvasElement | null; box?: [number, number]; name: string; note: ReactNode; title?: string; onPick: () => void; badge?: string }) {
   return (
     <div className={`o-ware ${on ? 'on' : ''}`}>
       <button aria-pressed={on} title={title} onClick={onPick}>
@@ -91,7 +89,7 @@ function Ware({ on, img, box = [92, 56], name, note, title, onPick, badge }: { o
 const Mine = ({ children }: { children: ReactNode }) => <span className="o-price o-dim">{children}</span>
 
 /** What the button does, and why it can't. */
-function Till({ children, cost, funds, note }: { children: ReactNode; cost: number; funds: number; note?: ReactNode }) {
+export function Till({ children, cost, funds, note }: { children: ReactNode; cost: number; funds: number; note?: ReactNode }) {
   return (
     <div className="o-foot o-till" role="status">
       {children}
@@ -136,14 +134,13 @@ const nameOf = (p: Piece, w: Workspace): string =>
   p === 'pad' && w.pad.pattern === 'art' ? 'Mousepad with a drawing' : p in GEAR ? GEAR[p as keyof typeof GEAR].find((g) => g.id === choiceOf(p as keyof typeof GEAR, w))?.name ?? PIECE[p] : p === 'toys' ? w.toys.map((t) => TOY_NAME[t]).join(', ') || 'No toys' : p === 'strip' && !w.strip ? 'No light strip' : PIECE[p]
 
 /** The desk as it would look, in the office or up close. */
-function DeskPreview({ state, who, ws, close }: { state: OfficeState; who: Buyer; ws: Workspace; close: boolean }) {
-  const [desktop] = useState(() => new Desktop(who, ['coffee', 'books']))
+function DeskPreview({ state, ws, close }: { state: OfficeState; ws: Workspace; close: boolean }) {
+  const [desktop] = useState(() => new Desktop('you', ['coffee', 'books']))
   const img = useMemo(() => {
-    const tint = who === 'you' ? 0 : state.items.find((i) => i.item === 'manager')?.tint ?? 0
     if (close) {
       return paint(CAM_W, CAM_H, (_, g) => {
         // A few steps, so that the picture has settled
-        for (let i = 0; i < 2; i++) drawCam(g, { ws, look: lookOf(who, state), tint, papers: 0, live: NOBODY, seated: false, playing: false, state: 'on', wall: wallOf(state.wall), desktop, still: true }, 0, 1e6 + i * 50)
+        for (let i = 0; i < 2; i++) drawCam(g, { ws, look: lookOf('you', state), tint: 0, papers: 0, live: NOBODY, seated: false, playing: false, state: 'on', wall: wallOf(state.wall), desktop, still: true }, 0, 1e6 + i * 50)
       })
     }
     return paint(100, 62, (px, g) => {
@@ -154,19 +151,19 @@ function DeskPreview({ state, who, ws, close }: { state: OfficeState; who: Buyer
       if (FLOOR_ART[state.floor]) FLOOR_ART[state.floor](px, 0, 24, 100, 38, () => (s = (s * 16807) % 2147483647) / 2147483647)
       else px(0, 24, 100, 38, '#b98a5a')
       px(0, 23, 100, 2, 'rgba(40,20,10,0.35)')
-      const wide = who === 'you' ? 48 : 64
+      const wide = 48
       const x = 50 - wide / 2
       g.fillStyle = 'rgba(30,15,10,0.22)'
       g.fillRect(x + 1, 48, wide - 2, 4)
-      drawDesk(g, x, 28, { ws, tint, turn: 0, papers: 0, state: 'rest', screens: [], writing: false }, 0, 1e6, wide)
+      drawDesk(g, x, 28, { ws, tint: 0, turn: 0, papers: 0, state: 'rest', screens: [], writing: false }, 0, 1e6, wide)
       drawChair(g, 50, 59, ws.chair, true)
     })
-  }, [JSON.stringify(ws), close, who, state.wall, state.floor])
+  }, [JSON.stringify(ws), close, state.wall, state.floor])
   return <Pic img={img} box={[300, 186]} />
 }
 
-export function GearShop({ state, who }: { state: OfficeState; who: Buyer }) {
-  const own = ownOf(state, who)
+export function GearShop({ state }: { state: OfficeState }) {
+  const own = state.mine
   const [piece, setPiece] = useState<Piece>('desk')
   const [draft, setDraft] = useState(own.wish)
   const [near, setNear] = useState<boolean | null>(null)
@@ -187,7 +184,7 @@ export function GearShop({ state, who }: { state: OfficeState; who: Buyer }) {
   const buy = async () => {
     setBusy(true)
     try {
-      await api.office.gear(state.id, who, piece, draft)
+      await api.office.gear(state.id, 'you', piece, draft)
       done(cost ? `${nameOf(piece, draft)}: bought for ${amountText(cost)}` : 'Done, and it cost nothing')
     } catch (e) { oops(e) } finally { setBusy(false) }
   }
@@ -211,14 +208,14 @@ export function GearShop({ state, who }: { state: OfficeState; who: Buyer }) {
   return (
     <>
       <div className="o-stage">
-        <DeskPreview state={state} who={who} ws={preview} close={close} />
+        <DeskPreview state={state} ws={preview} close={close} />
         <span className="o-switch" role="group" aria-label="How to look at it">
           <button aria-pressed={!close} onClick={() => setNear(false)}>In the office</button>
           <button aria-pressed={close} onClick={() => setNear(true)}>Up close</button>
         </span>
       </div>
       <section>
-        <h3 className="o-text">{who === 'you' ? 'What for your desk?' : 'What for Claude’s desk?'}</h3>
+        <h3 className="o-text">What for your desk?</h3>
         <div className="o-roles pieces">
           {ORDER.map((p) => <button key={p} aria-pressed={p === piece} onClick={() => { setPiece(p); setNear(null) }}>{PIECE[p]}{own.bought.includes(p) && !!own.wish[p] && own.wish[p] !== 'none' && <Ico name="check" scale={0.75} />}</button>)}
         </div>
@@ -239,7 +236,7 @@ export function GearShop({ state, who }: { state: OfficeState; who: Buyer }) {
           <div className="o-shop">
             {GEAR[piece as keyof typeof GEAR].map((g) => {
               const w = choose(piece as keyof typeof GEAR, g.id, d)
-              return <Ware key={g.id} on={choiceOf(piece as keyof typeof GEAR, d) === g.id} name={nameOf(piece, w)} img={g.id === 'none' ? null : drawPiece(piece, w)} note={have(w) ? <Mine>{who === 'you' ? 'Yours' : 'Claude’s'}</Mine> : <Price n={pieceCost(piece, w)} funds={state.funds} />} onPick={() => setDraft(w)} />
+              return <Ware key={g.id} on={choiceOf(piece as keyof typeof GEAR, d) === g.id} name={nameOf(piece, w)} img={g.id === 'none' ? null : drawPiece(piece, w)} note={have(w) ? <Mine>Yours</Mine> : <Price n={pieceCost(piece, w)} funds={state.funds} />} onPick={() => setDraft(w)} />
             })}
           </div>
         ) : null}
@@ -297,8 +294,8 @@ export function extrasOf(car: CarSpec): string[] {
 }
 const named = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] ?? '')
 
-export function CarShop({ state, who }: { state: OfficeState; who: Buyer }) {
-  const { car } = ownOf(state, who)
+export function CarShop({ state }: { state: OfficeState }) {
+  const { car } = state.mine
   const model = modelOf(car)
   const now = car.mods ?? NO_MODS
   const [mode, setMode] = useState<'shop' | 'workshop'>('workshop')
@@ -314,16 +311,15 @@ export function CarShop({ state, who }: { state: OfficeState; who: Buyer }) {
   const priceOf = (k: CarMod, v: CarMods[CarMod]): number => (v === now[k] || (k === 'underglow' && now.underglow) ? 0 : modPrice(k, v as never))
   const cost = other ? CAR[pick].price : mode === 'workshop' ? changed.reduce((n, k) => n + priceOf(k, mods[k]), 0) : 0
   const painted = color !== car.color % CAR_COLORS.length
-  const his = who === 'you' ? 'your' : 'Claude’s'
   const go = async () => {
     setBusy(true)
     try {
-      if (other) await api.office.car(state.id, who, { model: pick, color })
+      if (other) await api.office.car(state.id, 'you', { model: pick, color })
       else {
-        if (changed.length) await api.office.tune(state.id, who, Object.fromEntries(changed.map((k) => [k, mods[k]])))
-        if (painted) await api.office.car(state.id, who, { ...car, model: model.id, color })
+        if (changed.length) await api.office.tune(state.id, 'you', Object.fromEntries(changed.map((k) => [k, mods[k]])))
+        if (painted) await api.office.car(state.id, 'you', { ...car, model: model.id, color })
       }
-      done(other ? `The ${CAR[pick].name} is ${who === 'you' ? 'yours' : 'Claude’s'}` : 'The workshop is done')
+      done(other ? `The ${CAR[pick].name} is yours` : 'The workshop is done')
     } catch (e) { oops(e) } finally { setBusy(false) }
   }
   const lost = extrasOf(car)
@@ -338,7 +334,7 @@ export function CarShop({ state, who }: { state: OfficeState; who: Buyer }) {
       </div>
       <section>
         <h3 className="o-text">{modelOf(shown).name}</h3>
-        <p className="o-dim">{modelOf(shown).note ?? (other ? 'A new one, straight from the dealer.' : `This is ${his} car.`)}</p>
+        <p className="o-dim">{modelOf(shown).note ?? (other ? 'A new one, straight from the dealer.' : 'This is your car.')}</p>
         <div className="o-choice" role="group" aria-label="What to do">
           <button aria-pressed={mode === 'workshop'} onClick={() => setMode('workshop')}>Change this car</button>
           <button aria-pressed={mode === 'shop'} onClick={() => setMode('shop')}>Buy another car</button>
@@ -350,7 +346,7 @@ export function CarShop({ state, who }: { state: OfficeState; who: Buyer }) {
           <h3 className="o-text">Cars</h3>
           <div className="o-shop cars">
             {CARS.map((m) => (
-              <Ware key={m.id} on={pick === m.id} name={m.name} title={m.note} badge={m.super && 'Super car'} box={[124, 80]} img={carPic({ kind: m.kind, model: m.id, color, extra: 'none', mods: NO_MODS })} note={m.id === model.id ? <Mine>{who === 'you' ? 'Yours' : 'Claude’s'}</Mine> : <Price n={m.price} funds={state.funds} />} onPick={() => setPick(m.id)} />
+              <Ware key={m.id} on={pick === m.id} name={m.name} title={m.note} badge={m.super && 'Super car'} box={[124, 80]} img={carPic({ kind: m.kind, model: m.id, color, extra: 'none', mods: NO_MODS })} note={m.id === model.id ? <Mine>Yours</Mine> : <Price n={m.price} funds={state.funds} />} onPick={() => setPick(m.id)} />
             ))}
           </div>
         </section>

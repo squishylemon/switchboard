@@ -6,14 +6,14 @@
 // The window can ask for the text of a file, so what it may see is decided here: files in the folders
 // the studio's sessions work in, by their real path, and never ones that hold keys or passwords.
 import { execFile } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { folderKey } from '../shared/projects'
 import { dayOf, type Award, type Feedback, type Job, type Made, type Portfolio, type Repo, type RepoCommit, type RepoEdit, type RepoFile, type RepoFolder, type RepoText } from '../shared/office'
 import { fileUrl } from './media'
 import { hideSecrets } from './officeNet'
-import { inside, onPath } from './paths'
+import { dataDir, inside, onPath } from './paths'
 import type { SavedEdit } from './officeSave'
 
 const KEEP_EDITS = 1500
@@ -96,13 +96,26 @@ const from = (folder: string, path: string) => slashes(path).slice(slashes(folde
 export const gitFor = (folders: string[]) => onPath([process.platform === 'win32' ? 'git.exe' : 'git'], folders)
 
 /**
+ * An empty file, for settings that would name programs to run. As core.hooksPath it means no hooks: git-lfs
+ * would create /dev/null or an empty folder and put its own into it.
+ */
+export function nothing(): string {
+  const file = join(dataDir(), 'empty')
+  if (!existsSync(file) || statSync(file).size) {
+    mkdirSync(dataDir(), { recursive: true })
+    writeFileSync(file, '')
+  }
+  return file
+}
+
+/**
  * Ask git something. The folder's own settings can name programs for it to run, so those are off: the
  * file monitor, hooks, a pager, and fetching what a partial clone left out.
  */
 function git(cwd: string, folders: string[], args: string[]): Promise<string | null> {
   const file = gitFor([cwd, ...folders])
   if (!file) return Promise.resolve(null)
-  const safe = ['--no-pager', '-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null']
+  const safe = ['--no-pager', '-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nothing()}`]
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_TERMINAL_PROMPT: '0' }
   return new Promise((done) => execFile(file, [...safe, ...args], { cwd, windowsHide: true, timeout: 15_000, maxBuffer: 20_000_000, env }, (e, out) => done(e ? null : out)))
 }

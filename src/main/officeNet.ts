@@ -18,7 +18,7 @@ const NAMED = /\b((?:api[-_ ]?key|access[-_ ]?key|token|secret|passw(?:or)?d|pwd
 
 /** Keys and tokens that can't be anything else. SECRET is too eager for source code. */
 const TOKEN = /(?<![\w-])(?:sk-[\w-]{20,}|[srp]k_(?:live|test)_\w{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|xapp-[\w-]{10,}|npm_[A-Za-z0-9]{30,}|pypi-[\w-]{40,}|hf_[A-Za-z0-9]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]{20,}|AGE-SECRET-KEY-1\w{20,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)/g
-const HOOK = /(hooks\.slack\.com\/(?:services|workflows)\/|discord(?:app)?\.com\/api\/webhooks\/)[\w/-]{10,}/g
+const HOOK = /(hooks\.slack\.com\/(?:services|workflows)\/|discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/)[\w/-]{10,}/g
 const PRIVATE_KEY = /(-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)([\s\S]*?)(-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$(?![\s\S]))/g
 /** A line of nothing but base64: a part of a key without its first line. Checksums have only hex. */
 const BASE64 = /^[ \t]*(?![0-9a-f]+\r?$)[A-Za-z0-9+/]{60,}={0,2}(?=\r?$)/gm
@@ -195,6 +195,12 @@ export class NetLog {
   begin(who: string, name: string, input: any): NetEntry[] {
     const at = Date.now()
     return netUses(name, input).uses.map((u) => this.add(who, { at, ...u, ms: null, bytes: null, tokens: null, ok: null }))
+  }
+
+  /** The call wasn't allowed to run, or not yet, so nothing went out. */
+  drop(who: string, list: NetEntry[]): void {
+    const all = this.by.get(who)
+    if (all && list.length) this.by.set(who, all.filter((e) => !list.includes(e)))
   }
 
   /** It has a result. In a command that does more, it isn't known which part took the time or failed. */

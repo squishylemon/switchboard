@@ -7,23 +7,24 @@ import type { Actor, Car, OfficeSim, Script } from './sim'
 import { DOOR, OUT, RAMP_IN, RAMP_OUT, spot, T, WW } from './world'
 
 /** Where wheels go: the two sides of the road, the lane in the car park, and a parked car. */
-const UPPER = OUT.road + 27
-const LOWER = OUT.road + 59
-const LANE = OUT.lane + 23
-const PARKED = OUT.park + 46
+export const UPPER = OUT.road + 27
+export const LOWER = OUT.road + 59
+export const LANE = OUT.lane + 23
+export const PARKED = OUT.park + 46
 
 const ride = (id: string, spec: CarSpec, x: number, y: number, dir: Dir): Car => ({ id, spec, x, y, dir, v: 0, moving: false, seq: 0, flash: 0 })
 const drop = (s: OfficeSim, c: Car) => { s.cars = s.cars.filter((x) => x !== c) }
 
-function* pause(s: OfficeSim, secs: number): Script {
+export function* pause(s: OfficeSim, secs: number): Script {
   const end = s.t + secs
   while (s.t < end) yield
 }
 
 export function* driveIn(s: OfficeSim, a: Actor, spec: CarSpec): Script {
+  const x = s.spaceOf(a.id)
+  if (x === null) { yield* walkIn(s, a); return }
   a.where = 'car'
   a.up = 'Driving in'
-  const x = s.spaceOf(a.id)
   const c = ride(a.id, spec, s.edge(1), UPPER, 'left')
   c.v = 120
   s.cars.push(c)
@@ -36,17 +37,51 @@ export function* driveIn(s: OfficeSim, a: Actor, spec: CarSpec): Script {
 }
 
 export function* driveOff(s: OfficeSim, a: Actor): Script {
-  yield* s.walk(a, { x: Math.floor(s.spaceOf(a.id) / T), y: 30 })
+  const c = s.cars.find((x) => x.id === a.id)
+  if (!c) { yield* walkOff(s, a); return }
+  yield* s.walk(a, { x: Math.floor(c.x / T), y: 30 })
   a.where = 'car'
   a.carry = null
-  const c = s.cars.find((x) => x.id === a.id)
-  if (c) {
-    c.flash = 0.7
-    a.up = 'Driving home'
-    yield* pause(s, 0.6)
-    yield* s.drive(c, [{ y: LANE + 8, dir: 'up', max: 32 }, { x: RAMP_OUT, dir: 'right', max: 100 }, { y: LOWER + 8, dir: 'down', max: 70 }, { x: s.edge(1), dir: 'right', max: 170 }])
-    drop(s, c)
+  c.flash = 0.7
+  a.up = 'Driving home'
+  yield* pause(s, 0.6)
+  yield* s.drive(c, [{ y: LANE + 8, dir: 'up', max: 32 }, { x: RAMP_OUT, dir: 'right', max: 100 }, { y: LOWER + 8, dir: 'down', max: 70 }, { x: s.edge(1), dir: 'right', max: 170 }])
+  drop(s, c)
+  a.where = 'home'
+}
+
+/** Where the way along the front of the building leaves the map, on the left. */
+export const WAY = { x: 0, y: 29 }
+
+/** Straight to somewhere, also where the map ends and nothing is in the way. */
+export function* stroll(s: OfficeSim, a: Actor, x: number, speed = 48): Script {
+  a.dir = x < a.x ? 'left' : 'right'
+  a.moving = true
+  while (!s.still && a.x !== x) {
+    const dt: number = yield
+    const m = Math.min(Math.abs(x - a.x), speed * a.pace * dt * (a.working ? 1.9 : 1))
+    a.x += Math.sign(x - a.x) * m
+    a.stride += m
   }
+  a.x = x
+  a.moving = false
+}
+
+/** Without a parking space they come on foot. */
+function* walkIn(s: OfficeSim, a: Actor): Script {
+  const from = spot(WAY.x, WAY.y)
+  Object.assign(a, { x: s.edge(-1), y: from.y, where: 'street', up: 'Walking to work' })
+  yield* stroll(s, a, from.x)
+  a.where = 'here'
+  a.up = 'Coming in'
+}
+
+function* walkOff(s: OfficeSim, a: Actor): Script {
+  a.up = 'Walking home'
+  yield* s.walk(a, WAY)
+  a.where = 'street'
+  yield* stroll(s, a, s.edge(-1))
+  a.carry = null
   a.where = 'home'
 }
 

@@ -5,6 +5,7 @@ import { bossLife } from './boss'
 import { pick, rand } from './chance'
 import { AWARDS, BREAK, DAY, OVERTIME } from './lines'
 import { nextErrand } from './errands'
+import { admireSeason, mention } from './festive'
 import { invite, pals } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
 import { driveIn, driveOff } from './street'
@@ -127,10 +128,10 @@ export function* idle(s: OfficeSim, a: Actor): Script {
   if (need) add(need.level > 78 ? 40 : 12, () => toKitchen(s, a))
   offer((n.thirst - 25) / 9, free(...(has('coffee') ? ['coffee', 'coffee'] : has('tea') ? [s.items('teatrolley').length ? 'teatrolley' : 'cooler'] : DRINKS)) ?? free(...DRINKS))
   offer((n.hunger - 40) / 9, free(...FOOD))
-  offer((72 - n.energy) / 12, free('sofa', 'armchair', 'beanbag', 'massage', 'hammock', 'hammock'))
-  offer((85 - n.fun) / 11 + (has('gamer') ? 1 : 0) + (bored ? 1.5 : 0), free('arcade', 'tv', 'jukebox', 'dartboard', 'piano', 'telescope', 'pinball'))
+  offer((72 - n.energy) / 12, free('sofa', 'armchair', 'beanbag', 'massage', 'hammock', 'hammock', 'pouf', 'nappod'))
+  offer((85 - n.fun) / 11 + (has('gamer') ? 1 : 0) + (bored ? 1.5 : 0), free('arcade', 'tv', 'jukebox', 'dartboard', 'piano', 'telescope', 'pinball', 'recordplayer', 'railway', 'chess', 'gumball'))
   offer((85 - n.fun) / 14 + (has('sporty') ? 1.5 : 0) + (bored ? 3 : 0), free('pingpong', 'pool', 'foosball'))
-  offer(0.9, free('window', 'picture', 'poster', 'whiteboard', 'board', 'aquarium', 'trophies', 'statue', 'globe', 'server', 'fountain', 'printer3d', 'easel', 'fireplace', 'fireplace', 'armour', 'shelf', 'pennants'))
+  offer(0.9, free('window', 'picture', 'poster', 'whiteboard', 'board', 'aquarium', 'trophies', 'statue', 'globe', 'server', 'fountain', 'printer3d', 'easel', 'fireplace', 'fireplace', 'armour', 'shelf', 'pennants', 'hologram', 'gong', 'tree', 'dino', 'flag', 'balloons', 'worldmap', 'neonart', 'worldclocks', 'mosswall'))
   offer(has('plants') ? 2.4 : 0.6, free('plant', 'palm', 'cactus', 'planter', 'bonsai'))
   offer(has('books') ? 2.4 : 0.6, free('books'))
   const papers = s.papersOf(a.id)
@@ -152,6 +153,10 @@ export function* idle(s: OfficeSim, a: Actor): Script {
       if (Math.random() < 0.14) s.say(a, pick(AWARDS.proud), 3)
     } else if (star && !s.workerOf(a.id)?.won && s.t > a.weptAt) add(has('joker') ? 0.4 : 1.2, () => mope(s, a))
   }
+  if (s.decor.length) add(1.1, () => admireSeason(s, a))
+  mention(s, a)
+  const own = s.smallTalk(a.id)
+  if (own && !a.say && Math.random() < 0.12) s.say(a, pick(own.idle), 3)
   if (bored && !a.say && Math.random() < 0.16) s.say(a, pick(DAY.bored), 2.8)
   let r = Math.random() * options.reduce((sum, o) => sum + o[0], 0)
   const go = options.find((o) => (r -= o[0]) <= 0)?.[1] ?? (() => wander(s, a))

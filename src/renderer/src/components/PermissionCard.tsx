@@ -37,6 +37,38 @@ function useCalm(id: string) {
   }
 }
 
+/** From a session that works on a stranger's report. Nothing there is to be allowed by habit. */
+const useOutside = (r: PermissionRequest): boolean => useApp((s) => !!(s.runtimes[r.sessionId]?.outside || s.sessions.find((x) => x.id === r.sessionId)?.outside))
+const CHANGES = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash', 'PowerShell'])
+/** What `respond` and runner.ts say when the user denies something. The output of a command that failed starts with its exit code. */
+const DENIED = /^The user denied this( action\.$| and said: )/
+/** Whether something that can change files has run there already. */
+function useChanged(r: PermissionRequest): boolean {
+  const items = useApp((s) => s.transcripts[r.sessionId])
+  return useMemo(() => {
+    const did = new Map<string, string>()
+    for (const i of items ?? []) for (const b of i.blocks) {
+      if (b.kind === 'tool_use' && CHANGES.has(b.name)) did.set(b.id, b.name)
+      if (b.kind !== 'tool_result' || !did.has(b.toolUseId)) continue
+      // A command can fail and still have changed something, unless it was denied and never ran. An edit that failed hasn't.
+      if (!b.isError || (/^(Bash|PowerShell)$/.test(did.get(b.toolUseId)!) && !DENIED.test(b.content))) return true
+    }
+    return false
+  }, [items])
+}
+
+/** Above every request of such a session. */
+function FromOutside({ req }: { req: PermissionRequest }) {
+  const changed = useChanged(req)
+  const runs = req.toolName === 'Bash' || req.toolName === 'PowerShell'
+  return (
+    <div className="perm-outside">
+      <p><strong>From a stranger’s report.</strong> {isQuestion(req) ? 'Don’t give away anything private in your answer.' : 'Somebody outside caused this request. Allow it only if you understand what it does.'}</p>
+      {runs && changed && <p><strong>This can run code that Claude changed here.</strong> Look at what the command starts.</p>}
+    </div>
+  )
+}
+
 export const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion' || !!r.elicit
 const isPlan = (r: PermissionRequest) => r.toolName === 'ExitPlanMode'
 
@@ -367,6 +399,7 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
   const deny = () =>
     respond(req, { behavior: 'deny', message: feedback.trim() ? `The user denied this and said: ${feedback.trim()}` : undefined })
   const always = alwaysLabel(req)
+  const outside = useOutside(req)
   const allowAlways = () => {
     respond(req, { behavior: 'allow', always: true })
     // Keep the composer's mode menu truthful when the suggestion switches the session's mode.
@@ -388,10 +421,10 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
       <Why req={req} />
       {showRaw && <pre className="tool-pre">{jsonOf(req.input)}</pre>}
       <div className="perm-actions">
-        <button className="btn primary" onClick={() => respond(req, { behavior: 'allow' })}>
+        <button className={`btn ${outside ? '' : 'primary'}`} onClick={() => respond(req, { behavior: 'allow' })}>
           Allow once
         </button>
-        {req.suggestions.length > 0 && (
+        {req.suggestions.length > 0 && !outside && (
           <button className="btn" onClick={allowAlways} title={always.title}>
             {always.label}
           </button>
@@ -412,9 +445,9 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
         <button className="link-btn" onClick={() => setShowRaw(!showRaw)}>
           {showRaw ? 'Hide raw request' : 'Show raw request'}
         </button>
-        <button className="link-btn" onClick={() => useApp.getState().openSettings('permissions')}>
+        {!outside && <button className="link-btn" onClick={() => useApp.getState().openSettings('permissions')}>
           <SlidersHorizontal size={12} /> Choose what’s allowed without asking
-        </button>
+        </button>}
       </div>
     </>
   )
@@ -440,6 +473,7 @@ export function PermissionDock({ pending }: { pending: PermissionRequest[] }) {
 function PlainRequest({ req }: { req: PermissionRequest }) {
   const question = isQuestion(req)
   const calm = useCalm(req.requestId)
+  const outside = useOutside(req)
   const shown = jsonOf(req.elicit ?? req.input)
   // Nobody should allow what they can't see.
   const allow = !question && typeof req.toolName === 'string' && !!req.input && typeof req.input === 'object' && shown !== UNSHOWABLE
@@ -450,12 +484,13 @@ function PlainRequest({ req }: { req: PermissionRequest }) {
           <ShieldQuestion size={16} />
           <span className="perm-headline">{question ? 'Claude has a question for you' : `Allow Claude to use ${jsonOf(req.toolName)}?`}</span>
         </div>
+        {outside && <FromOutside req={req} />}
         <div className="perm-desc">This request can’t be shown properly. {shown === UNSHOWABLE ? 'So it can’t be allowed.' : 'Here it is as plain text.'}</div>
         <AskedBy req={req} />
         <Plain text={shown} />
         <Why req={req} />
         <div className="perm-actions">
-          {allow && <button className="btn primary" onClick={() => respond(req, { behavior: 'allow' })}>Allow once</button>}
+          {allow && <button className={`btn ${outside ? '' : 'primary'}`} onClick={() => respond(req, { behavior: 'allow' })}>Allow once</button>}
           <button className={`btn ${question ? '' : 'danger'}`} onClick={() => respond(req, { behavior: 'deny', message: question && !req.elicit ? 'The question could not be shown to the user. Ask it in a message instead.' : undefined })}>{question ? 'Skip' : 'Deny'}</button>
         </div>
       </section>
@@ -473,10 +508,11 @@ function Dock({ pending }: { pending: PermissionRequest[] }) {
   const folded = elsewhere && here !== mine && isQuestion(req)
   const kind = isQuestion(req) ? 'question' : isPlan(req) ? 'plan' : 'tool'
   const calm = useCalm(`${req?.requestId} ${folded}`)
+  const outside = useOutside(req)
   return (
     <div className="perm-dock-wrap">
       <section
-        className={`perm-dock ${kind}`}
+        className={`perm-dock ${kind} ${outside ? 'outside' : ''}`}
         role="region"
         aria-label="Permission request"
         aria-live="assertive"
@@ -490,6 +526,7 @@ function Dock({ pending }: { pending: PermissionRequest[] }) {
           <span className="perm-headline">{headline(req)}</span>
           {pending.length > 1 && <span className="pill plain muted">1 of {pending.length}</span>}
         </div>
+        {outside && !folded && <FromOutside req={req} />}
         {folded ? (
           <div className="perm-actions">
             <span className="perm-desc">It’s open on your computer in the office.</span>
@@ -537,7 +574,9 @@ export function PermissionAlerts() {
 
 /** One of the popups. `plain` is for a request that can't be drawn: it can only be opened. */
 function Alert({ p, title, plain, onHide, onOpen }: { p: PermissionRequest; title: string; plain?: boolean; onHide: () => void; onOpen: () => void }) {
-  const needsView = plain || !fitsPopup(p.toolName, p.input)
+  const outside = useOutside(p)
+  // What a stranger's report leads to is only allowed where all of it can be read.
+  const needsView = plain || outside || !fitsPopup(p.toolName, p.input)
   const summary = plain || isQuestion(p) || isPlan(p) ? '' : visible(toolSummary(p.toolName, p.input))
   return (
     <div className="perm-alert" role="alert">
@@ -550,6 +589,7 @@ function Alert({ p, title, plain, onHide, onOpen }: { p: PermissionRequest; titl
           <X size={13} />
         </button>
       </div>
+      {outside && <div className="perm-alert-outside">From a stranger’s report</div>}
       <div className="perm-alert-title">{plain ? 'Claude is waiting for your answer' : headline(p)}</div>
       {!plain && <AskedBy req={p} />}
       {summary && <pre className={`perm-alert-summary ${needsView ? '' : 'whole'}`}>{summary}</pre>}

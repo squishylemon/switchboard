@@ -7,17 +7,22 @@
 //
 // Changing the setting only changes where sessions go. No office is ever merged, moved or emptied.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DRAFT, MAIN, OFFICE_ID, officeOf, type OfficeList, type OfficeMode } from '../shared/office'
 import { projectFinder } from '../shared/projects'
+import type { Role as OutreachRole } from '../shared/outreach'
 import type { AgentRun, SessionRuntime, TranscriptItem } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { emit } from './events'
 import { log } from './log'
 import { Office, type OfficePlace, type OfficeWorld } from './office'
-import type { Studio, Team } from './officeTeam'
+import { exchange, keptAs, officesAside, retire, studiosAside, type Aside } from './officeFiles'
+import { GUARDED, type Studio, type Team } from './officeTeam'
 import { dataDir } from './paths'
 import { listSessions } from './sessions'
+import { SERVER, whenBroken, type OutreachAgents } from './outreach/agents'
+import { isOutside } from './outside'
+import { guardStrangers, strangersIn } from './strangers'
 import { store } from './store'
 
 interface Index {
@@ -38,10 +43,13 @@ export class Offices implements Studio {
   private busy = new Set<string>()
   private cwds = new Map<string, string>()
   private listed = ''
+  /** The office on screen. */
+  private watched = ''
   private world: OfficeWorld
 
-  constructor(accounts: AccountManager, claudePath: () => string | null) {
+  constructor(accounts: AccountManager, claudePath: () => string | null, private outreach: OutreachAgents) {
     this.world = {
+      outreach, projectOf: (sessionId) => projectFinder(store.data.projects)(store.data.sessionProjects[sessionId], this.cwdOf(sessionId)),
       accounts, claudePath, changed: () => this.tell(),
       sessionsOf: (id) => {
         const where = this.finder()
@@ -66,7 +74,12 @@ export class Offices implements Studio {
         }
       }
     }
-    if (known) return
+    // Those an older version put aside have no file, so nothing else would open them.
+    const aside = this.withAside().filter((id) => !existsSync(this.place(id).file)).filter((id) => this.returns(id))
+    if (known) {
+      if (aside.length) this.tell()
+      return
+    }
     const main = this.peek(MAIN)
     // The office from before stays the office of the sessions it has.
     if (main?.founded) for (const s of main.worked) this.index.homes[s] = this.index.last[s] = MAIN
@@ -103,6 +116,66 @@ export class Offices implements Studio {
     return id === MAIN ? { id, file: join(dataDir(), 'office.json'), thoughts: join(dataDir(), 'office') } : { id, file: join(this.dir, `${id}.json`), thoughts: join(this.dir, id) }
   }
 
+  /** Open an office whose file was put aside. Whatever is wrong with it, Switchboard has to start, this time and the next. */
+  private returns(id: string): boolean {
+    try {
+      return !!this.at(id).founded
+    } catch (e) {
+      const { file } = this.place(id)
+      log({ kind: 'warn', summary: `Couldn’t bring back the studio in ${file}: ${(e as Error).message}` })
+      retire(file)
+      if (existsSync(file)) renameSync(file, keptAs(file))
+      return false
+    }
+  }
+
+  private withAside(): string[] {
+    return [...officesAside(dataDir()).filter((id) => id === 'office').map(() => MAIN), ...officesAside(this.dir).filter((id) => OFFICE_ID.test(id) && id !== MAIN)]
+  }
+
+  /**
+   * Studios that were put aside while another one is open in their place. The user says which one stays.
+   * `locked`: files that can't be opened right now. Nothing is asked about their offices until the next start.
+   */
+  choices(): { open: { id: string; now: Office['summary']; before: Aside; file: string }[]; locked: string[] } {
+    const all = this.withAside().map((id) => ({ id, file: this.place(id).file, ...studiosAside(this.place(id).file) }))
+    return {
+      open: all.filter((x) => !x.locked.length && x.studios.length).flatMap(({ id, file, studios }) => {
+        const now = this.at(id).summary
+        return now.founded ? studios.filter((s) => s.studio.founded !== now.founded).map((before) => ({ id, now, before, file })) : []
+      }),
+      locked: all.flatMap((x) => x.locked)
+    }
+  }
+
+  /** The answer about the studio put aside that was founded then. The other one is kept as a file and not asked about again. Says where that file is. */
+  choose(id: string, founded: number, back: boolean): string {
+    const { file } = this.place(id)
+    if (!back) {
+      retire(file, founded)
+      return dirname(file)
+    }
+    const { studios, locked } = studiosAside(file)
+    const before = studios.find((s) => s.studio.founded === founded)
+    const o = this.at(id)
+    const now = o.founded
+    if (!before || locked.length) throw new Error('Its file can’t be read right now. Start Switchboard again to try once more.')
+    if (o.summary.working || [...this.bound.values()].includes(id)) throw new Error('Someone is still working in this studio. Start Switchboard again when they’re done, and it asks once more.')
+    o.leave()
+    this.open.delete(id)
+    try {
+      const kept = exchange(file, before)
+      retire(file, now)
+      return kept
+    } finally {
+      const is = this.at(id)
+      if (this.watched === id) is.watch(true)
+      emit({ type: 'office', office: id, state: is.state() })
+      emit({ type: 'officeLive', office: id, live: is.liveNow() })
+      this.tell()
+    }
+  }
+
   /** The office with this id, opened if it has to be. */
   at(id: string): Office {
     if (typeof id !== 'string' || !OFFICE_ID.test(id)) throw new Error('There’s no such office.')
@@ -116,7 +189,9 @@ export class Offices implements Studio {
     return this.open.get(id) ?? (existsSync(this.place(id).file) ? this.at(id) : null)
   }
 
+  /** Sessions that work on something from outside have none: what's said there reaches nobody else. */
   private for(sessionId: string): Office | null {
+    if (isOutside(sessionId, this.cwdOf(sessionId))) return null
     return this.peek(this.of(sessionId))
   }
 
@@ -162,6 +237,7 @@ export class Offices implements Studio {
 
   /** The office on screen; '' for none. */
   watch(id: string, on: boolean): void {
+    this.watched = on ? id : ''
     if (on) this.at(id).watch(true)
     for (const [k, o] of this.open) if (k !== id || !on) o.watch(false)
   }
@@ -170,6 +246,7 @@ export class Offices implements Studio {
 
   bind(sessionId: string, cwd: string, isNew: boolean): void {
     this.cwds.set(sessionId, cwd)
+    if (isOutside(sessionId, cwd)) return
     if (this.busy.has(sessionId)) return
     this.bound.delete(sessionId)
     const to = this.of(sessionId)
@@ -196,6 +273,7 @@ export class Offices implements Studio {
   }
 
   assign(sessionId: string, on: boolean): void {
+    if (isOutside(sessionId, this.cwdOf(sessionId))) return
     const id = this.of(sessionId)
     const o = this.peek(id)
     o?.assign(sessionId, on)
@@ -209,7 +287,7 @@ export class Offices implements Studio {
   }
 
   team(sessionId: string): Team | null {
-    return this.for(sessionId)?.team(sessionId) ?? null
+    return this.for(sessionId)?.team(sessionId) ?? (strangersIn(sessionId).length ? GUARDED : null)
   }
 
   joined(sessionId: string): void {
@@ -225,7 +303,26 @@ export class Offices implements Studio {
   }
 
   hook(sessionId: string, id: string, input: any): Record<string, unknown> {
-    return this.for(sessionId)?.hook(sessionId, id, input) ?? {}
+    const o = this.for(sessionId)
+    // Without an office nobody can say who's asking.
+    const answer = o?.hook(sessionId, id, input) ?? guardStrangers(sessionId, id, input) ?? whenBroken(id, input)
+    if ((answer.hookSpecificOutput as any)?.permissionDecision === 'deny' && input?.tool_use_id) o?.hold(sessionId, String(input.tool_use_id))
+    return answer
+  }
+
+  broken = whenBroken
+
+  tools(sessionId: string, server: string, message: any): Promise<Record<string, unknown>> | null {
+    return server === SERVER ? this.outreach.answer(sessionId, message) : null
+  }
+
+  /** Whether somebody for this works in a project's office. */
+  staffed(projectId: string, role: OutreachRole): boolean {
+    return !!this.peek(officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId))?.outreach.includes(role)
+  }
+
+  allowed(sessionId: string, toolUseId: string): void {
+    this.for(sessionId)?.allowed(sessionId, toolUseId)
   }
 
   compacted(sessionId: string): void {
@@ -246,6 +343,7 @@ export class Offices implements Studio {
 
   runtime(rt: SessionRuntime): void {
     const id = rt.sessionId
+    if (rt.outside) return
     const busy = ['starting', 'running', 'waiting'].includes(rt.status) || rt.backgroundTasks > 0
     if (busy && !this.bound.has(id)) this.bound.set(id, this.of(id))
     if (busy) this.busy.add(id)

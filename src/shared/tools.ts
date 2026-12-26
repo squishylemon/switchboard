@@ -2,6 +2,9 @@
 // And when a limit resets, for the notices and the usage bars.
 import { toolLabel } from './connectors.ts'
 
+/** The target of links in texts Claude wrote, or others: these ask before they open (see openPage in main/index.ts). */
+export const OUTSIDE = 'outside'
+
 export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 export const AGENT_TOOLS = new Set(['Agent', 'Task'])
 export const COMMAND_TOOLS = new Set(['Bash', 'PowerShell'])
@@ -100,6 +103,12 @@ export function editDelta(name: string, input: any): { added: number; removed: n
 export type Doing = 'idle' | 'think' | 'write' | 'run' | 'read' | 'search' | 'web' | 'look' | 'plan' | 'call' | 'tool' | 'talk'
 
 /** What a tool call looks like from the outside: "Editing main.lua". */
+/** What Marketing and Support do with their own tools. The names of the tools are in main/outreach/agents.ts. */
+const OUTREACH_DOING: Record<string, string> = {
+  messages: 'Looking through the messages', message: 'Reading a message', reply: 'Writing a reply', post: 'Writing a post', report: 'Filing a report',
+  channels: 'Looking at the channels', draft: 'Writing a draft', drafts: 'Looking through the drafts'
+}
+
 export function doingOf(name: string, input: any): { doing: Doing; label: string } {
   const file = basename(String(input?.file_path ?? input?.notebook_path ?? ''))
   if (name === 'Write') return { doing: 'write', label: `Writing ${file}` }
@@ -114,7 +123,8 @@ export function doingOf(name: string, input: any): { doing: Doing; label: string
   if (/screenshot|screen_?capture|record/i.test(name) || input?.action === 'screenshot') return { doing: 'look', label: 'Taking a screenshot' }
   if (COMMAND_TOOLS.has(name)) return { doing: 'run', label: String(input?.description || input?.command || 'Running a command').split('\n')[0] }
   if (name === 'WebFetch' || name === 'WebSearch' || /browser|navigate|chrome/i.test(name)) return { doing: 'web', label: toolSummary(name, input) || 'Looking something up' }
-  return { doing: 'tool', label: `Using ${toolLabel(name)}` }
+  const outreach = /^mcp__switchboard-outreach__(\w+)$/.exec(name)?.[1] ?? ''
+  return { doing: 'tool', label: Object.hasOwn(OUTREACH_DOING, outreach) ? OUTREACH_DOING[outreach] : `Using ${toolLabel(name)}` }
 }
 
 /** When a limit resets: the time, with the weekday when it isn't today. */

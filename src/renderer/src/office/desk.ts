@@ -6,7 +6,9 @@ import type { Backstage } from './backstage'
 import { PAGE_ROWS, type Desktop } from './desktop'
 import { deviceSize, drawDevice } from './devices'
 import { box, oval, WOOD, type Shade } from './furniture'
+import { drawTinyLock } from './lockscreens'
 import { SKIN, TOPS } from './people'
+import { disguised, drawTinyRole, headsetOf, KIT, outreachOf, SHORT } from './roleScreens'
 import { drawScreen, type Look } from './screens'
 
 type G = CanvasRenderingContext2D
@@ -46,7 +48,7 @@ export interface DeskView {
   tint: number
   turn: number
   papers: number
-  /** Dark while nobody's in, a screen saver while they're away from the desk. */
+  /** Dark while nobody's in, their lock screen while they're here and not working. */
   state: 'off' | 'rest' | 'on'
   screens: Screen[]
   /** A page lies in front of them. */
@@ -123,8 +125,8 @@ const CONTROLLER = (k: NonNullable<Workspace['controller']>): [number, number, (
 }
 /** Something from the lists above, as wide as it is there, once per design. */
 const extra = (what: 'headset' | 'controller', ws: Workspace): HTMLCanvasElement | null => {
-  const v = ws[what]
-  return v && small(`${what} ${v.style} ${v.color}`, ...(what === 'headset' ? HEADSET(ws.headset!) : CONTROLLER(ws.controller!)))
+  const v = what === 'headset' ? headsetOf(ws) : ws.controller
+  return v && small(`${what} ${v.style} ${v.color}`, ...(what === 'headset' ? HEADSET(headsetOf(ws)!) : CONTROLLER(ws.controller!)))
 }
 
 const smalls = new Map<string, HTMLCanvasElement>()
@@ -178,6 +180,9 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   // Light behind the desk
   if (ws.strip && d.state !== 'off') { g.globalAlpha = 0.35; rect(g, x + 1, top - 5, wide - 2, 4, ws.strip); g.globalAlpha = 0.18; rect(g, x - 1, top - 9, wide + 2, 5, ws.strip); g.globalAlpha = 1 }
   g.drawImage(table(d.tint, wide - 2, turned, ws.desk), x, top - 1)
+  // The Marketer and Support have their own programs, and something that shows from afar what they do.
+  const role = outreachOf(ws)
+  const mine = role && d.state === 'on' ? disguised(role, d.screens) : null
   const look: Look = { editor: ws.editor, colors: [ws.pad.colors[0], ws.keyboard.accent, ws.mouse.accent] }
   const monitors = () => SMALL[ws.monitors].forEach(([mx, up, w, h], i) => {
     const sx = x + off + mx
@@ -197,7 +202,12 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
       return
     }
     const p = crt ? 3 : 1
-    drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[ORDER[ws.monitors]?.[i] ?? i] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now)
+    if (d.state === 'rest') {
+      const main = MAIN[ws.monitors] ?? 0
+      drawTinyLock(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), ws, i === main ? 0 : i < main ? i + 1 : i, t, now)
+      rect(g, sx + p, sy + p, w - p * 2, 1, 'rgba(255,255,255,0.12)')
+    } else if (mine) drawTinyRole(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), role!, mine[ORDER[ws.monitors]?.[i] ?? i], t, now)
+    else drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[ORDER[ws.monitors]?.[i] ?? i] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now)
   })
   const put = (img: HTMLCanvasElement, cx: number, base: number) => g.drawImage(img, Math.round(x + off + cx - img.width / 2), Math.round(top + base - img.height + 1))
   const things = () => {
@@ -213,6 +223,7 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
     else if (p === 'flower') put(small('p4', 5, 9, (px) => { px(1, 0, 3, 3, '#e58a8a'); px(2, 1, 1, 1, '#f7d94a'); px(2, 3, 1, 3, '#4f8f4a'); px(1, 6, 3, 3, '#f7f3ea') }), 44, 4)
     ws.toys.slice(0, 4).forEach((k, i) => { const [w, h, fn] = TOY[k]; put(small('t' + k, w, h, fn), [38, 11, 31, 18][i], i % 2 ? 4 : 5) })
   }
+  if (role) put(small(`kit ${role} ${d.state === 'on'}`, ...KIT[role](d.state === 'on')), 40, turned ? 3 : 2)
   if (!turned) monitors()
   things()
   // The keyboard, the pad with the mouse, the mug
@@ -234,7 +245,8 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   rect(g, x + off + 38, top + 4, 1, 1, ws.mouse.accent)
   put(small('mug' + ws.mug, 4, 4, (px) => { px(0, 0, 3, 4, ws.mug); px(0, 0, 3, 1, '#4b2517'); px(3, 1, 1, 2, ws.mug) }), 30, 9)
   // Headphones hang from the edge; earbuds lie in their case. The controller is beside the papers.
-  const hung = ws.headset && ws.headset.style !== 'buds' && extra('headset', ws)
+  const worn = headsetOf(ws)
+  const hung = worn && worn.style !== 'buds' && extra('headset', ws)
   if (hung) { rect(g, x + off + 41, top + 10, 1, 2, '#30333f'); g.drawImage(hung, x + off + 41 - (hung.width >> 1), top + 11) }
   else if (ws.headset) put(small('buds' + ws.headset.color, 4, 3, (px) => { px(0, 0, 4, 3, ws.headset!.color); px(0, 0, 4, 1, tone(ws.headset!.color, 0.4)); px(1, 1, 1, 1, '#ffffff'); px(3, 1, 1, 1, '#ffffff') }), 27, 1)
   const k = ws.controller
@@ -304,7 +316,7 @@ export function drawPiece(p: Piece, ws: Workspace): HTMLCanvasElement {
   const bare: Workspace = { ...PLAIN, bezel: ws.bezel, editor: ws.editor, mouse: ws.mouse }
   if (p === 'desk') return table(0, 46, false, ws.desk)
   if (p === 'chair') return trim(paint(24, 30, (_, g) => drawChair(g, 12, 27, ws.chair, false)))
-  if (p === 'headset' || p === 'controller') return extra(p, ws) ?? paint(1, 1, () => {})
+  if (p === 'headset' || p === 'controller') return (ws[p] && extra(p, ws)) ?? paint(1, 1, () => {})
   if (p === 'toys') return trim(paint(60, 26, (_, g) => ws.toys.forEach((k, i) => { const [w, h, fn] = TOY[k]; const img = small('t' + k, w, h, fn); g.drawImage(img, 2 + (i % 6) * 9, 11 + (i > 5 ? 12 : 0) - img.height) })))
   if (p === 'strip') return ws.strip ? paint(60, 22, (px) => { px(0, 0, 60, 22, '#2b2430'); for (let i = 0; i < 9; i++) { px(4 + i, 11 - i, 52 - i * 2, 1, ws.strip! + ['ff', 'aa', '88', '66', '55', '44', '33', '22', '11'][i]) } px(3, 12, 54, 3, tone(ws.strip!, 0.5)); px(3, 15, 54, 1, ws.strip!) }) : paint(1, 1, () => {})
   if (p === 'monitors') return trim(paint(60, 50, (px, g) => {
@@ -414,6 +426,9 @@ function deskTop(px: Px, desk: Workspace['desk'], w: Shade): void {
   if (style === 'oak') for (const [x, y] of [[58, 60], [170, 12], [282, 66]]) for (const [r, c] of [[7, w[2]], [6, w[0]], [4, w[2]], [2, w[0]]] as const) oval(px, x, EDGE + y, r * 1.6, r * 0.7, c)
 }
 
+/** Where the ring light or the speech bubble stands when the monitors leave no room beside them. */
+const BESIDE: Partial<Record<Workspace['monitors'], number>> = { dual: 168, ultrawide: 192, portrait: 184, triple: 194 }
+
 /** Everything that doesn't move, painted once per design. */
 function backdrop(c: Cam, devices: boolean): HTMLCanvasElement {
   const { ws } = c
@@ -440,11 +455,19 @@ function backdrop(c: Cam, devices: boolean): HTMLCanvasElement {
       if (ws.monitors === 'crt') { px(x + 6, y + mh - 9, 24, 1, d); px(x + mw - 22, y + mh - 9, 4, 4, d) }
     }
     if (ws.monitors === 'laptop') { const [a, l, d] = shade(ws.bezel); px(68, EDGE, 164, 46, C.line); px(69, EDGE, 162, 45, a); px(69, EDGE, 162, 2, l); px(69, EDGE + 43, 162, 2, d); px(126, EDGE + 32, 48, 11, d); px(127, EDGE + 33, 46, 9, l) }
-    drawPad(px, ws)
+    const role = outreachOf(ws)
+    if (role) {
+      const kit = KIT[role](c.state === 'on')
+      const wide = BESIDE[ws.monitors]
+      if (!wide) twice(px, kit, 244, EDGE + 6, 3)
+      drawPad(px, ws)
+      if (wide) twice(px, SHORT(kit), wide, EDGE + 22)
+    } else drawPad(px, ws)
     drawPlantAndLamp(px, ws)
     // Devices take the place of the toys in front
     ws.toys.slice(0, devices ? 2 : 4).forEach((k, i) => bigToy(px, k, [38, 262, 66, 238][i], [EDGE + 12, EDGE + 14, EDGE + 7, EDGE + 7][i]))
-    if (ws.headset) twice(px, HEADSET(ws.headset), 26, EDGE + 48)
+    const headset = headsetOf(ws)
+    if (headset) twice(px, HEADSET(headset), role !== 'support' ? 26 : ws.controller ? 66 : 274, role !== 'support' || ws.controller ? EDGE + 48 : CAM_H - 3) // Support's is never under the papers
     if (ws.controller) twice(px, CONTROLLER(ws.controller), 278, CAM_H - 5)
     keyboard(px, g, ws)
   })
@@ -619,12 +642,12 @@ const PAGE = { x: 84, y: 121, w: 120, h: 65 }
 export function drawCam(g: G, c: Cam, t: number, now: number): void {
   const { ws, live, desktop, still } = c
   const devices = live.devices.filter((d) => deviceSize(d, 'big')).slice(0, 3)
-  const key = `${c.tint} ${c.wall.join()} ${devices.length > 0}`
+  const key = `${c.tint} ${c.wall.join()} ${devices.length > 0} ${c.state === 'on' && !!outreachOf(ws)}`
   let b = backs.get(ws)
   if (b?.key !== key) backs.set(ws, (b = { key, img: backdrop(c, devices.length > 0), keys: keyBoxes(ws) }))
   const { keys } = b!
 
-  desktop.step({ live, seated: c.seated, on: c.state === 'on', playing: c.playing, still, office: c.office }, now)
+  desktop.step({ live, seated: c.seated, on: c.state === 'on', playing: c.playing, still, office: c.office, role: outreachOf(ws) }, now)
   const hands = desktop.hands
   let body = bodies.get(desktop)
   if (!body || now - body.at > 4000) bodies.set(desktop, (body = { at: now, mode: '', left: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, right: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, mug: 0, sipAt: 0, lean: 0, page: 0 }))
@@ -751,6 +774,15 @@ function papers(g: G, c: Cam): void {
   if (c.papers > sheets) drawText(g, `+${c.papers - sheets}`, 47 - textWidth(`+${c.papers - sheets}`), y - 8, '#a83f39')
 }
 
+/** Handwriting nobody can read. */
+function scribble(g: G, s: string, x: number, y: number): void {
+  for (const m of s.matchAll(/\S+/g)) {
+    const a = textWidth(s.slice(0, m.index)) + (m.index ? 1 : 0)
+    const w = textWidth(m[0])
+    for (let i = 0; i < w; i++) { const k = (i * 5 + m.index * 3) % 7; rect(g, x + a + i, y + [4, 3, 5, 4, k === 3 ? 1 : 3, 5][(i + m.index) % 6], 1, k < 3 ? 2 : 1, '#3f5a8c') }
+  }
+}
+
 /** The page in front of them, written from the top. Returns where the tip of the pencil is. */
 function page(g: G, d: Desktop, w: ReturnType<Desktop['writing']>, down: number): { x: number; y: number } {
   const { x, y: y0, w: pw, h } = PAGE
@@ -763,7 +795,7 @@ function page(g: G, d: Desktop, w: ReturnType<Desktop['writing']>, down: number)
   sheet()
   const lines = d.page!.lines
   if (!w) return { x: x + 14, y: y + 10 }
-  const text = () => { for (let i = 0; i <= w.row; i++) drawText(g, i < w.row ? lines[w.from + i] : lines[w.from + i].slice(0, w.chars), x + 14, y + 3 + i * 11, '#3f5a8c') }
+  const text = () => { for (let i = 0; i <= w.row; i++) { const s = i < w.row ? lines[w.from + i] : lines[w.from + i].slice(0, w.chars); if (d.page!.scribble) scribble(g, s, x + 14, y + 3 + i * 11); else drawText(g, s, x + 14, y + 3 + i * 11, '#3f5a8c') } }
   if (w.turn > 0) {
     // Turning: the page goes up from the bottom, with a clean one below it.
     const left = Math.round(h * (1 - ease(w.turn)))

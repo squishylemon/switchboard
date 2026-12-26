@@ -1,7 +1,10 @@
 /** Using what stands in the office, the way it's meant to be used. */
 import { ITEM, type Item, type Placed } from '../../../shared/office'
 import type { Dir } from '../room/art'
+import { turnTo } from './board'
 import { pick, rand, type Stand } from './chance'
+import { BOARD } from './lines'
+import { windowLine } from './outdoors'
 import type { Arms } from './people'
 import { match } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
@@ -36,8 +39,11 @@ export const gives = (s: OfficeSim, a: Actor, p: Placed) => { const g = ITEM[p.i
 
 const LOOK: Record<string, [string, string[]]> = {
   window: ['Looking out of the window', ['Nice out there', 'Is that a bird?']], picture: ['Looking at the painting', ['I like the colours', 'Is that a hill?']], poster: ['Looking at the poster', []], whiteboard: ['Thinking at the whiteboard', ['What if…', 'This arrow goes there']],
-  board: ['Looking at the job board', ['Who has what?', 'Looks good']], aquarium: ['Watching the fish', ['Hello, fish', 'So calm…']], trophies: ['Admiring the trophies', ['We won that!']], statue: ['Admiring the statue', ['So shiny', 'Is that me?']],
+  aquarium: ['Watching the fish', ['Hello, fish', 'So calm…']], trophies: ['Admiring the trophies', ['We won that!']], statue: ['Admiring the statue', ['So shiny', 'Is that me?']],
   globe: ['Spinning the globe', ['Where to next?']], server: ['Watching the lights blink', ['Beep boop']], fountain: ['Listening to the water', ['Ahh…']], fireplace: ['Warming up at the fire', ['So cosy…', 'Who put another log on?', 'I could stay here all day']], armour: ['Looking at the suit of armour', ['At ease!', 'Is somebody in there?', 'He never blinks']], shelf: ['Looking at the shelf', []], pennants: ['Looking at the pennants', ['Is it somebody’s birthday?']],
+  hologram: ['Studying the hologram', ['What does it do?', 'It’s so blue']], gong: ['Ringing the gong', ['Gooong!', 'Job done!']], chess: ['Thinking about a chess move', ['Knight to… hm', 'Check!']],
+  railway: ['Watching the trains', ['All aboard!', 'Mind the gap!']], tree: ['Looking up at the tree', ['It has grown!', 'Who waters all this?']], dino: ['Admiring the dinosaur', ['Those teeth!', 'Rawr!']], flag: ['Looking at the flag', ['Whose flag is it?']], balloons: ['Looking at the balloons', ['Is it a party?', 'What are we celebrating?']],
+  worldmap: ['Looking at the map', ['I’ve been there!', 'It’s a big place']], neonart: ['Looking at the neon shape', ['So bright…', 'Is it humming?']], worldclocks: ['Checking the world clocks', ['Is anybody up over there?', 'It’s lunchtime somewhere']], mosswall: ['Looking at the moss wall', ['So soft…', 'Is it real?']],
   printer3d: ['Looking at the 3D printer', ['What could I print?', 'It smells of toast']], telescope: ['Looking through the telescope', ['I see something!']]
 }
 
@@ -46,8 +52,8 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
   switch (p.item) {
     case 'coffee': case 'cooler': case 'teatrolley': return yield* refresh(s, a, p, 'cup')
     case 'vending': return yield* refresh(s, a, p, Math.random() < 0.5 ? 'cup' : 'food')
-    case 'fridge': case 'counter': case 'fruit': case 'table': case 'popcorn': return yield* refresh(s, a, p, 'food')
-    case 'sofa': case 'armchair': case 'beanbag': case 'massage': case 'hammock': return yield* rest(s, a, p)
+    case 'fridge': case 'counter': case 'fruit': case 'table': case 'popcorn': case 'snackbar': case 'pizzaoven': case 'icecream': case 'gumball': return yield* refresh(s, a, p, 'food')
+    case 'sofa': case 'armchair': case 'beanbag': case 'massage': case 'hammock': case 'pouf': case 'nappod': return yield* rest(s, a, p)
     case 'pingpong': case 'pool': case 'foosball': return yield* match(s, a, p)
     case 'plant': case 'palm': case 'cactus': case 'planter': case 'bonsai': {
       if (!(yield* goTo(s, a, p))) return false
@@ -80,7 +86,7 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
       gives(s, a, p)
       return true
     }
-    case 'jukebox': {
+    case 'jukebox': case 'recordplayer': {
       if (!(yield* goTo(s, a, p))) return false
       p = s.item(p.id) ?? p
       a.up = 'Dancing'
@@ -147,8 +153,19 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
       return true
     }
     case 'cattree': return yield* stroke(s, a)
+    case 'board': {
+      if (!(yield* goTo(s, a, p))) return false
+      const awards = !!s.board.pinned && Math.random() < 0.4
+      a.up = awards ? 'Looking at the awards' : 'Looking at the job board'
+      if (p.id === s.items('board')[0]?.id) yield* turnTo(s, a, awards ? 'awards' : 'jobs')
+      a.open = true
+      if (!awards && !a.say && Math.random() < 0.6) s.say(a, s.scene.busy ? pick(['Who has what?', 'Looks good']) : pick(BOARD.empty), 2.2)
+      yield* s.hold(a, rand(4, 8), ['down', 'chin'], 0.4)
+      return true
+    }
   }
-  const [up, lines] = LOOK[p.item] ?? [`Looking at the ${ITEM[p.item].name.toLowerCase()}`, []]
+  const [up, some] = LOOK[p.item] ?? [`Looking at the ${ITEM[p.item].name.toLowerCase()}`, []]
+  const lines = p.item === 'window' ? [windowLine(s)] : some
   if (!(yield* goTo(s, a, p))) return false
   a.up = up
   a.open = true
@@ -163,7 +180,8 @@ export function* refresh(s: OfficeSim, a: Actor, p: Placed, what: 'cup' | 'food'
   if (!(yield* goTo(s, a, p))) return false
   const [up, secs, then] = ({
     coffee: ['Making a coffee', 3.2, 'Having a coffee'], cooler: ['Getting some water', 1.8, 'Having some water'], vending: ['At the vending machine', 1.8, what === 'cup' ? 'Having a soda' : 'Having a snack'],
-    fridge: ['Raiding the fridge', 1.6, 'Having a snack'], counter: ['Making a sandwich', 4.2, 'Having a sandwich'], fruit: ['Picking an apple', 1, 'Eating an apple'], teatrolley: ['Pouring a cup of tea', 2.6, 'Having a cup of tea'], popcorn: ['Getting some popcorn', 2.2, 'Having popcorn'], table: ['Sitting down to lunch', 0.6, 'Having lunch']
+    fridge: ['Raiding the fridge', 1.6, 'Having a snack'], counter: ['Making a sandwich', 4.2, 'Having a sandwich'], fruit: ['Picking an apple', 1, 'Eating an apple'], teatrolley: ['Pouring a cup of tea', 2.6, 'Having a cup of tea'], popcorn: ['Getting some popcorn', 2.2, 'Having popcorn'], table: ['Sitting down to lunch', 0.6, 'Having lunch'],
+    snackbar: ['Ordering at the snack bar', 2.4, 'Having a snack'], pizzaoven: ['Baking a pizza', 4.6, 'Having pizza'], icecream: ['Choosing a flavour', 2.4, 'Having ice cream'], gumball: ['Getting some gum', 1.4, 'Chewing gum']
   } as Record<string, [string, number, string]>)[p.item]
   a.up = up
   yield* s.hold(a, secs, p.item === 'counter' ? ['type0', 'type1'] : ['one', 'type0'], p.item === 'counter' ? 5 : 1.4)
@@ -207,7 +225,7 @@ function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
 
 function* rest(s: OfficeSim, a: Actor, p: Placed, up = '', arms: Arms | [Arms, Arms] | null = null): Script<boolean> {
   if (!(yield* settleOn(s, a, p))) return false
-  a.up = up || ({ massage: 'Getting a massage', hammock: 'Hanging in the hammock' }[p.item] ?? 'Taking it easy')
+  a.up = up || ({ massage: 'Getting a massage', hammock: 'Hanging in the hammock', nappod: 'Napping in the pod' }[p.item] ?? 'Taking it easy')
   a.open = !up
   const pose = arms ?? pick<Arms | [Arms, Arms]>(['down', 'phone', 'book', ['down', 'chin'], 'cup'])
   // The player stays until they move.

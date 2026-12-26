@@ -1,15 +1,16 @@
 // The office: the studio as a game. The canvas shows the world (office/sim.ts); everything around it
 // is made here: money and controls on top, the team on the left, panels on the right.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent } from 'react'
-import { BUILDINGS, cantPlace, ITEM, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type Worker } from '../../../shared/office'
+import { BUILDINGS, cantPlace, ITEM, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type RoleId, type Worker } from '../../../shared/office'
 import type { TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
 import { OfficeSim, type Hit, type Host } from '../office/sim'
+import { RACKS, rackOf } from '../office/rack'
 import { icon, skin } from '../office/skin'
-import { YOU } from '../office/world'
+import { T, YOU } from '../office/world'
 import { loadPixelFont } from '../room/webfont'
 import { amountText } from '../room/safe'
-import { useApp } from '../state'
+import { openProjectOf, useApp, waitsIn } from '../state'
 import { buildTurns, summarizeTurn, type TurnList } from '../turns'
 import { AnimatedNumber } from './AnimatedNumber'
 import { Guard } from './Guard'
@@ -17,18 +18,20 @@ import { Markdown } from './Markdown'
 import { HirePanel, JobPanel, oops, PersonPanel, type PersonTab } from './OfficePeople'
 import { BoardPanel, BooksPanel, Founding, HandCard, NEWS_ICON, paydayText, ShopPanel, StudioPanel, type Hand, type ShopTab } from './OfficeStudio'
 import { Btn, Face, Ico, levelColor, lookOf, nameAndRole, titleOf, useNow } from './OfficeUi'
+import { useHome } from './modal'
 import { waitsUntil } from './Continuing'
-import { EXTRAS, OfficeContext, type Extra, type ExtraProps } from './officePanels'
+import { EXTRAS, OfficeContext, RACK, type Extra, type ExtraProps } from './officePanels'
 import '../office/office.css'
 
 type Panel =
   | { kind: 'person'; id: string; tab: PersonTab }
   | { kind: 'job'; id: string; back: Panel | null }
   | { kind: 'shop'; tab: ShopTab }
-  | { kind: 'hire' | 'board' | 'books' | 'studio' }
+  | { kind: 'hire'; role?: RoleId }
+  | { kind: 'board' | 'books' | 'studio' }
   | Extra
 
-const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio', teams: EXTRAS.teams.title, network: EXTRAS.network.title, repo: EXTRAS.repo.title, portfolio: EXTRAS.portfolio.title }
+const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio', teams: EXTRAS.teams.title, network: EXTRAS.network.title, repo: EXTRAS.repo.title, portfolio: EXTRAS.portfolio.title, presents: EXTRAS.presents.title }
 const TOOLS = [['build', 'shop', 'Build'], ['hire', 'hire', 'Hire'], ['jobs', 'board', 'Jobs'], ['books', 'books', 'Books'], ['papers', 'repo', 'Files'], ['talk', 'teams', 'Chat'], ['settings', 'studio', 'Studio']] as const
 const NO_ITEMS: TranscriptItem[] = []
 
@@ -43,7 +46,17 @@ export default function OfficeView({ sessionId }: { sessionId: string | null }) 
 
 function Studio({ office, sessionId }: { office: OfficeState; sessionId: string | null }) {
   const live = useApp((s) => s.officeLive)
+  // Marketing and Support work for the project of what's open.
+  const project = useApp(openProjectOf)
+  const waits = useApp((s) => { const w = waitsIn(project ? s.outreach[project] : undefined); return w.drafts + w.reports })
   const wrap = useRef<HTMLDivElement>(null)
+  /** The row at the bottom takes two rows next to an open panel when there's little room; the team's list ends above it. */
+  const tools = useCallback((nav: HTMLElement | null) => {
+    if (!nav) return
+    const ro = new ResizeObserver(() => wrap.current?.style.setProperty('--tools', `${nav.offsetHeight}px`))
+    ro.observe(nav)
+    return () => ro.disconnect()
+  }, [])
   const canvas = useRef<HTMLCanvasElement>(null)
   const [sim, setSim] = useState<OfficeSim | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0, dpr: window.devicePixelRatio || 1 })
@@ -56,6 +69,10 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   const latest = useRef({ office, live, hand, panel, sim: null as OfficeSim | null })
   latest.current = { office, live, hand, panel, sim }
   const shift = useRef(false)
+  // The keyboard goes along into a panel, from page to page, and back to the button that opened it.
+  const side = useRef<HTMLElement>(null)
+  const from = useRef('')
+  useHome(wrap, () => side.current ?? [...(wrap.current?.querySelectorAll<HTMLElement>('.o-tools button') ?? [])].find((b) => b.title === from.current) ?? canvas.current)
   const started = office.founded > 0
   const answer = useAnswer(sessionId)
 
@@ -63,7 +80,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   /** One of officePanels.ts, or what comes closest while it isn't there yet. */
   const openExtra = useCallback((p: Extra) => {
     if (EXTRAS[p.kind].view) { setHand(null); setPanel(p) }
-    else if (p.kind === 'network') { if (p.id === YOU) setPanel({ kind: 'studio' }); else if (p.id) person(p.id) }
+    else if (p.kind === 'network') { if (p.id === YOU || p.id === RACK) setPanel({ kind: 'studio' }); else if (p.id) person(p.id) }
     else if (p.kind === 'portfolio') person(p.id, 'jobs')
     else if (p.kind === 'repo') { setHand(null); setPanel({ kind: 'board' }) }
     // The question's card in the chat is there either way.
@@ -79,6 +96,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       if (hit.kind === 'cat') game.cat.love = game.t + 3.5
       else if (hit.kind === 'papers') person(hit.id, 'thoughts')
       else if (hit.kind === 'car') person(hit.id)
+      else if (hit.kind === 'tree') openExtra({ kind: 'presents' })
       // It stays lit until the panel closes.
       else if (hit.kind === 'cable') { game.picked = hit.id; if (hit.id) openExtra({ kind: 'network', id: hit.id }) }
       else if (hit.kind === 'person') {
@@ -90,6 +108,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
         if (p?.item === 'desk') { if (p.worker === YOU) setPanel({ kind: 'studio' }); else if (p.worker) person(p.worker); else setPanel({ kind: 'hire' }) }
         else if (p?.item === 'manager') person(MANAGER)
         else if (p?.item === 'board') setPanel({ kind: 'board' })
+        else if (p?.item === 'network') openExtra({ kind: 'network', id: RACK })
         else if (p?.item === 'safe' && s.control === 'auto') setPanel({ kind: 'books' })
       }
     }
@@ -167,6 +186,8 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
 
   useEffect(() => sim?.update(office, live), [sim, office, live])
 
+  const grown = useGrowth(office, sim)
+
   // A question from Claude, or from one of the workers: the character is told, and goes to the computer.
   const question = useApp((s) => {
     for (const id in s.runtimes) if (id === sessionId || office.sessions.includes(id)) { const q = s.runtimes[id].pending.find((r) => r.toolName === 'AskUserQuestion' || r.elicit); if (q) return q }
@@ -184,10 +205,19 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     return next ? waitsUntil(next) : ''
   })
 
+  // Somebody for Marketing & support is wanted. A studio that isn't open yet comes first.
+  const hiring = useApp((s) => s.hiring)
+  useEffect(() => {
+    if (!hiring || !started) return
+    useApp.setState({ hiring: null })
+    setHand(null)
+    setPanel({ kind: 'hire', role: hiring })
+  }, [hiring, started])
+
   // Panels
   const building = panel?.kind === 'shop'
   const extra = panel && panel.kind in EXTRAS ? (panel as Extra) : null
-  const canWiden = (panel?.kind === 'person' && !['about', 'pay', 'desk', 'car'].includes(panel.tab)) || !!(extra && EXTRAS[extra.kind].wide)
+  const canWiden = (panel?.kind === 'person' && !['about', 'pay', 'presents'].includes(panel.tab)) || !!(extra && EXTRAS[extra.kind].wide)
   // Wide enough for the desk at twice the size
   const panelWidth = Math.min(size.w, wide && canWiden ? 684 : 392)
   // With little room, the panel makes way for the spot where the furniture should go.
@@ -229,7 +259,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     const typing = (e.target as HTMLElement).closest('input, textarea, select')
     if (e.key === 'Escape') {
       if (hand) setHand(null)
-      else if (panel) { close(); canvas.current?.focus() }
+      else if (panel) close()
       else return
       e.stopPropagation()
       return
@@ -252,7 +282,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
 
   return (
     <OfficeContext.Provider value={reach}>
-    <div className={`office ${tight ? 'tight' : size.w < 900 ? 'snug' : ''} ${shown ? 'with-panel' : ''}`} ref={wrap} style={style} onKeyDown={onKeyDown} onKeyUp={(e) => { shift.current = e.shiftKey; sim?.key(e.code, false) }}>
+    <div className={`office ${tight ? 'tight' : size.w < 900 ? 'snug' : ''} ${shown ? 'with-panel' : ''}`} ref={wrap} style={style} onKeyDown={onKeyDown} onKeyUp={(e) => { shift.current = e.shiftKey; sim?.key(e.code, false) }} onFocus={(e) => { if (!side.current?.contains(e.target)) from.current = e.target.title }}>
       <canvas
         ref={canvas}
         className="o-world"
@@ -277,11 +307,11 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
         <>
           <TopBar office={office} sim={sim} zoom={zoom} onBooks={() => setPanel(panel?.kind === 'books' ? null : { kind: 'books' })} />
           <Team office={office} live={live} doing={doing} limit={limit} open={who} onOpen={(id) => (who === id ? close() : person(id))} />
-          <NewsFeed office={office} />
+          <NewsFeed office={office} grown={grown} />
           {placing ? <div className="o-bottom"><HandCard state={office} hand={hand} onHand={setHand} /></div> : (!shown || size.w - panelWidth > 290) && (
             <div className="o-bottom">
               {answer.open && <Reply text={answer.text} onClose={() => answer.show(false)} />}
-              <nav className="o-tools" aria-label="Studio">
+              <nav className="o-tools" aria-label="Studio" ref={tools}>
                 {TOOLS.map(([name, kind, label]) => (
                   <button
                     key={kind}
@@ -294,6 +324,13 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
                     {kind === 'teams' && question && <i className="o-dot asking" role="img" aria-label="A question waits" />}
                   </button>
                 ))}
+                {project && (
+                  <button title={waits ? `Marketing & support: ${waits} waiting for you` : 'Marketing & support: posts, comments and channels'} onClick={() => useApp.getState().openOutreach(project)}>
+                    <Ico name="horn" />
+                    <span>Posts</span>
+                    {waits > 0 && <i className="o-dot asking" role="img" aria-label={`${waits} waiting for you`} />}
+                  </button>
+                )}
                 {answer.text && (
                   <button aria-pressed={answer.open} title="What Claude said last in this conversation" onClick={() => answer.show(!answer.open)}>
                     <Ico name="chat" />
@@ -304,10 +341,11 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
             </div>
           )}
           {panel && !placing && (
-            <aside className="o-panel" style={{ width: panelWidth }} aria-label={panel.kind === 'person' ? titleOf(panel.id, office) : TITLES[panel.kind]}>
+            <aside className="o-panel" ref={side} tabIndex={-1} style={{ width: panelWidth }} aria-label={panel.kind === 'person' ? titleOf(panel.id, office) : TITLES[panel.kind]}>
               <header>
                 {panel.kind === 'job' && panel.back && <Btn icon="left" aria-label="Back" title="Back" onClick={() => setPanel(panel.back)} />}
                 <span className="o-text">{TITLES[panel.kind]}</span>
+                {panel.kind === 'studio' && <Btn onClick={() => openExtra({ kind: 'network', id: RACK })}>Network rack</Btn>}
                 {canWiden && !tight && <Btn icon={wide ? 'minus' : 'zoomin'} aria-pressed={wide} aria-label="Larger" title={wide ? 'Smaller' : 'Larger, to read what’s on the monitors'} onClick={() => setWide(!wide)} />}
                 <Btn icon="close" aria-label="Close" title="Close (Esc)" onClick={close} />
               </header>
@@ -323,7 +361,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
               ) : panel.kind === 'shop' ? (
                 <ShopPanel state={office} tab={panel.tab} hand={hand} onTab={(tab) => setPanel({ kind: 'shop', tab })} onHand={(h) => { if (!h || h.item !== hand?.item) canvas.current?.focus({ preventScroll: true }); setHand(h) }} />
               ) : panel.kind === 'hire' ? (
-                <HirePanel state={office} onHired={(id) => { close(); useApp.getState().showToast(`${useApp.getState().office?.workers.find((w) => w.id === id)?.name ?? 'Somebody new'} is on the way`, 'info') }} onShop={() => setPanel({ kind: 'shop', tab: 'house' })} />
+                <HirePanel key={panel.role} state={office} first={panel.role} onHired={(id) => { close(); useApp.getState().showToast(`${useApp.getState().office?.workers.find((w) => w.id === id)?.name ?? 'Somebody new'} is on the way`, 'info') }} onShop={() => setPanel({ kind: 'shop', tab: 'house' })} />
               ) : panel.kind === 'board' ? (
                 <BoardPanel state={office} onJob={(id) => setPanel({ kind: 'job', id, back: panel })} />
               ) : panel.kind === 'books' ? (
@@ -452,14 +490,32 @@ const Team = memo(function Team({ office, live, doing, limit, open, onOpen }: { 
   )
 })
 
+/** With enough desks connected, the network rack is larger from one moment to the next. That's worth a line, and a few stars. */
+function useGrowth(office: OfficeState, sim: OfficeSim | null): { at: number; text: string } | null {
+  const step = rackOf(office)
+  const was = useRef(step)
+  const [grown, setGrown] = useState<{ at: number; text: string } | null>(null)
+  useEffect(() => {
+    const before = was.current
+    was.current = step
+    if (step <= before) return
+    setGrown({ at: Date.now(), text: RACKS[step].grown })
+    const p = office.items.find((i) => i.item === 'network')
+    if (p) sim?.puff({ x: p.x * T + 8, y: p.y * T + 8 }, 'star', 7)
+  }, [step, sim])
+  return grown
+}
+
 /** What just happened, for a few seconds. */
-function NewsFeed({ office }: { office: OfficeState }) {
+function NewsFeed({ office, grown }: { office: OfficeState; grown: { at: number; text: string } | null }) {
   const [since] = useState(Date.now)
   const now = useNow(1000)
   const list = office.news.filter((n) => n.at > since && now - n.at < 8000).slice(-3)
+  const rack = grown && now - grown.at < 8000 ? grown : null
   return (
     <ul className="o-news" role="status">
       {list.map((n) => <li key={n.id}><Ico name={NEWS_ICON[n.kind]} scale={0.75} /> <span>{n.text}</span></li>)}
+      {rack && <li key={rack.at}><Ico name="build" scale={0.75} /> <span>{rack.text}</span></li>}
     </ul>
   )
 }

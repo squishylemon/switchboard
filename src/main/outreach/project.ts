@@ -1,0 +1,1368 @@
+// The outreach of one project: its accounts, what came in, and the drafts on their way out. Whether
+// something may go out is decided here and nowhere else: not by the window, and not by an agent.
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, renameSync } from 'node:fs'
+import {
+  AI_NOTE, APPROVAL_MS, DRAFT_LABEL, REPORT_MAX, REPORTS_A_DAY, ROLES_OUT, canApprove, canEdit, connectionId, lengthOf, roleKinds,
+  type ChannelId, type ChannelInfo, type Connection, type Consent, type ConsentOffer, type Draft, type DraftInput, type DraftKind, type Item, type Mode, type OutreachEvent, type OutreachState, type ProblemReport, type ReportDiff, type ReportInput, type Role
+} from '../../shared/outreach'
+import { CHANNELS } from '../../shared/channels'
+import type { SessionRuntime } from '../../shared/types'
+import { UNSEEN } from '../../shared/unseen'
+import { ChannelError, type Answer, type Ask, type AskFn, type Channel, type Identity, type Line, type Outgoing, type Sent, type Tokens } from './channel'
+import { checkedUrl } from '../media'
+import { attach, captionsOf, takeFiles, unchanged, type KnownFile } from './files'
+import { judge, sender, type Send } from './http'
+import { refreshed, revoke, signIn } from './signIn'
+import { clean, hasSecret, linkOn, scrub, untrusted, warningsFor } from './text'
+import { alike, noted, pagesOf, tight, unusual, withNote } from './unasked'
+import { lock, noVault, unlock } from './vault'
+import { ReportQueue, type SavedWork, type Sessions } from './work'
+
+const DAY = 24 * 3600_000
+const READ_EVERY = 10 * 60_000
+/** How far back a new connection looks, and how long what it found is kept. */
+const FIRST_LOOK = 14 * DAY
+const KEEP_ITEMS = 30 * DAY
+const KEEP_LOG = 365 * DAY
+const MAX_ITEMS = 2000
+const MAX_WAITING = 200
+/** Reports that may wait for a session without the user having seen them. */
+const MAX_QUEUED = 20
+/** Between two drafts on the same channel. */
+const GAP = 3000
+
+const FILES = import.meta.glob<Channel>('./channels/*.ts', { eager: true, import: 'default' })
+// Pure, so that Switchboard Lite is built without it.
+const ADAPTERS: Record<ChannelId, Channel> = /* @__PURE__ */ (() => Object.fromEntries(Object.entries(FILES).map(([f, a]) => [f.replace(/^.*\/|\.ts$/g, ''), a])))()
+
+/** Channels whose adapter is written but not tested yet: nobody can connect them. */
+export const UNTESTED = /* @__PURE__ */ new Set<ChannelId>(['bluesky'])
+
+interface SavedConnection extends Pick<Connection, 'id' | 'channel' | 'role' | 'aiNote' | 'autoPaused' | 'error' | 'pausedUntil' | 'readAt'> {
+  fields: Record<string, string>
+  tokens: Tokens | null
+  who: Identity
+  expired: boolean
+  cursor: string | null
+  /** Failures in a row, and when to look again after one. */
+  failures: number
+  retryAt: number
+}
+
+interface SavedItem extends Item {
+  connection: string
+  ref: string
+  thread: string
+  where: string
+  seenAt: number
+}
+
+interface Approval {
+  by: 'you' | 'consent'
+  at: number
+  stamp: string
+}
+
+type Kept = 'shown' | 'id' | 'version' | 'edits' | 'by' | 'createdAt' | 'status' | 'way' | 'reason' | 'approvedAt' | 'approvedBy' | 'sentAt' | 'url'
+interface SavedDraft extends Omit<DraftInput, 'files'>, Pick<Draft, Kept> {
+  files: KnownFile[]
+  connection: string
+  ref: string | null
+  thread: string | null
+  where: string | null
+  /** Used up by sending. */
+  approval: Approval | null
+  triedAt: number
+  trace: string | null
+}
+
+interface SavedConsent extends Consent {
+  /** Identity.id of the account and place it's for. */
+  who: string
+  /** What the text says about this connection. When that isn't true any more, the consent ends. */
+  terms: string
+}
+
+interface Saved extends SavedWork {
+  version: 1
+  connections: SavedConnection[]
+  items: SavedItem[]
+  drafts: SavedDraft[]
+  reports: ProblemReport[]
+  modes: Record<Role, Mode>
+  consents: SavedConsent[]
+  log: OutreachEvent[]
+  /** The project's own pages, as the user entered them. Links to them can go out unasked. */
+  pages: string[]
+  /** What was published automatically, for the limits. */
+  counted: { at: number; connection: string; kind: DraftKind; item: string | null; thread: string | null }[]
+  /** Fingerprints of the texts that went out, so that none does twice. */
+  out: string[]
+}
+
+export interface OutreachWorld {
+  /** The project's name and folders, as they are now. */
+  project(): { name: string; folders: string[] }
+  file: string
+  /** The folder with the videos Switchboard made for this project. */
+  videos: string
+  open(url: string): unknown
+  copy(text: string): void
+  emit(state: OutreachState): void
+  log(level: 'info' | 'warn' | 'error', text: string): void
+  /** The one switch that stops everything. */
+  stopped(): boolean
+  /** The name of another project that uses this (Identity.only), or null. */
+  usedBy?(channel: ChannelId, only: string): Promise<string | null>
+  /** Before this project's file is written for the first time. */
+  begin?(): Promise<void>
+  /** For work on reports. Without them, released ones only wait. */
+  sessions?: Sessions
+  /** Leads requests somewhere else, for tests. */
+  to?(url: string): string
+}
+
+/** A part of what the user agrees to for Support. Consents with another wording of it end, so they're asked again. */
+const REPORTS_TERM = `When the Support specialist makes a report of a message, a Claude session starts on it by itself, at most ${REPORTS_A_DAY} in 24 hours for this project and one at a time. It uses your plan. The session works in a copy of the project and asks you before it runs a command, changes a file, uses a connector or looks something up on the web. Nothing from it gets into your project unless you put it there yourself.`
+
+const pagesTerm = (pages: string[]): string => (pages.length ? `\nLinks to these pages of yours go out, too: ${pages.join(', ')}` : '')
+
+const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
+const empty = (): Saved => ({ version: 1, connections: [], items: [], drafts: [], reports: [], modes: { marketing: 'picked', support: 'picked' }, consents: [], log: [], counted: [], out: [], reportsPaused: false, starts: [], trees: {}, pages: [] })
+const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref())
+const secretsIn = (c: Pick<SavedConnection, 'channel' | 'fields'>): Record<string, string> => Object.fromEntries(CHANNELS[c.channel].fields.filter((f) => f.secret).map((f) => [f.key, c.fields[f.key] ?? '']))
+const sorted = (o: Record<string, string>) => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))
+const plural: Record<DraftKind, string> = { reply: 'replies', post: 'posts', release: 'releases', video: 'videos' }
+const list = (a: string[]) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}` : (a[0] ?? ''))
+/** Somebody wrote the part that talks to it. */
+const canConnect = (info: ChannelInfo): boolean => !!ADAPTERS[info.id] && !UNTESTED.has(info.id) && info.fields.length > 0
+const autoKinds = (info: ChannelInfo): DraftKind[] => (info.level === 'automatic' ? (Object.keys(info.auto ?? {}) as DraftKind[]) : [])
+/** At the start of a sentence, and inside one. */
+const roleName = (r: Role) => (r === 'marketing' ? 'The Marketer' : 'The Support specialist')
+const theRole = (r: Role) => roleName(r).replace('The', 'the')
+
+export class ProjectOutreach {
+  private data = empty()
+  private loaded = false
+  private blocked: string | null = null
+  private unreadable = false
+  private loading: Promise<void> | null = null
+  private writing: Promise<unknown> = Promise.resolve()
+  private telling: NodeJS.Timeout | null = null
+  /** Sign-ins and first checks that are going on. */
+  private connecting = new Map<string, { stop: AbortController; error: string | null; code: ((code: string) => void) | null }>()
+  /** One thing at a time per connection. */
+  private lanes = new Map<string, Promise<unknown>>()
+  private pumping = new Set<string>()
+  private closed = false
+  private queue: ReportQueue
+
+  constructor(readonly id: string, private world: OutreachWorld) {
+    this.queue = new ReportQueue({
+      data: () => this.data, save: () => this.save(), changed: () => this.changed(), tell: () => this.tell(), stopped: () => world.stopped(), closed: () => this.closed || !this.loaded,
+      project: id, folders: () => world.project().folders, sessions: world.sessions, secrets: () => this.secrets(),
+      log: (text) => world.log('warn', text),
+      event: (what, text, r) => this.event({ what, text, channel: r.channel, role: 'support', by: r.by, approvedBy: r.releasedBy })
+    })
+  }
+
+  /* ---------- Loading and saving ---------- */
+
+  /** Read what's on the disk. When that fails, it's tried again the next time somebody asks. */
+  async load(): Promise<void> {
+    if (this.loaded) return
+    this.loading ??= this.read_().finally(() => (this.loading = null))
+    await this.loading
+  }
+
+  private async read_(): Promise<void> {
+    this.unreadable = false
+    this.blocked = await noVault()
+    if (this.blocked) return
+    try {
+      const saved = await unlock<Saved>(this.world.file)
+      this.data = { ...empty(), ...saved }
+      this.loaded = true
+      // Most projects never use this, so looking alone makes no file.
+      if (!saved) return
+    } catch {
+      // The keychain may only be locked right now, so nothing is thrown away.
+      this.unreadable = true
+      this.blocked = 'The accounts of this project can’t be read. They belong to another user or computer, or the system’s keychain is locked.'
+      return
+    }
+    // Switchboard ended while these were going out. Nobody can know from here whether they did.
+    for (const d of this.data.drafts) if (d.status === 'sending') this.unknown(d, 'Switchboard ended while this was going out.')
+    // An update can change what a channel allows.
+    this.checkConsents()
+    this.sweep()
+    this.tidy()
+    await this.queue.restore()
+    await this.save()
+  }
+
+  private async ready(): Promise<void> {
+    await this.load()
+    if (this.blocked) throw new Error(this.blocked)
+  }
+
+  /** On the disk when it's done. */
+  private save(): Promise<void> {
+    const now = this.writing.then(async () => {
+      if (!existsSync(this.world.file)) await this.world.begin?.()
+      await lock(this.world.file, this.data)
+    })
+    this.writing = now.catch(() => {})
+    return now
+  }
+
+  private changed(): void {
+    this.save().catch((e) => this.world.log('error', `Outreach: couldn’t save (${(e as Error).message})`))
+    this.tell()
+  }
+
+  private tell(): void {
+    this.telling ??= setTimeout(() => {
+      this.telling = null
+      // Before it's read there's only an empty one to show.
+      if (!this.closed && (this.loaded || this.blocked)) this.world.emit(this.view())
+    }, 100)
+  }
+
+  /** Put the unreadable file aside and begin with nothing. */
+  async startOver(): Promise<void> {
+    await this.load()
+    if (!this.unreadable) return
+    if (existsSync(this.world.file)) renameSync(this.world.file, `${this.world.file}.broken-${Date.now()}`)
+    await this.load()
+    this.tell()
+  }
+
+  private tidy(): void {
+    const d = this.data
+    const now = Date.now()
+    d.items = d.items.filter((i) => i.seenAt > now - KEEP_ITEMS).slice(0, MAX_ITEMS)
+    // What there's a copy or a turn for stays until the user has decided.
+    const open = (r: ProblemReport) => !!r.work && (['queued', 'working', 'ready'].includes(r.work.state) || !!d.trees[r.id])
+    d.reports = d.reports.filter((r) => open(r) || (r.status === 'waiting' ? d.items.some((i) => i.id === r.source) : r.createdAt > now - KEEP_ITEMS))
+    d.log = d.log.filter((e) => e.at > now - KEEP_LOG).slice(0, 5000)
+    d.counted = d.counted.filter((c) => c.at > now - DAY || (c.item && d.items.some((i) => i.id === c.item)))
+    d.out = d.out.slice(-10_000)
+    let old = 0
+    d.drafts = d.drafts.filter((x) => !['sent', 'rejected', 'failed'].includes(x.status) || ++old <= 300)
+  }
+
+  private secrets(more: Record<string, string> = {}): string[] {
+    const all = [
+      ...this.data.connections.flatMap((c) => [...CHANNELS[c.channel]?.fields.filter((f) => f.secret).map((f) => c.fields[f.key]) ?? [], c.tokens?.access, c.tokens?.refresh, ...Object.values(c.tokens?.extra ?? {})]),
+      ...Object.values(more)
+    ].filter((s): s is string => !!s)
+    // The key in a webhook's address opens it in any other spelling of the address, too. The part of a token
+    // after the colon is the secret one, and an application password is as good without its spaces.
+    return [...all, ...all.flatMap((s) => [...(URL.canParse(s) ? new URL(s).pathname.split('/') : s.split(':')), s.replace(/\s+/g, '')].filter((p) => p.length >= 20))]
+  }
+
+  private event(e: Partial<OutreachEvent> & Pick<OutreachEvent, 'what' | 'text'>): void {
+    const text = scrub(e.text, this.secrets())
+    this.data.log.unshift({ at: Date.now(), channel: null, role: null, by: null, approvedBy: null, url: null, ...e, text })
+    this.world.log(['sent', 'mode', 'report'].includes(e.what) ? 'info' : 'warn', `Outreach: ${text}${e.url ? ` ${e.url}` : ''}`)
+  }
+
+  /* ---------- What the window sees ---------- */
+
+  async state(): Promise<OutreachState> {
+    await this.load()
+    return this.view()
+  }
+
+  private view(): OutreachState {
+    const d = this.data
+    const connections = d.connections.filter((c) => CHANNELS[c.channel]).map((c): Connection => {
+      const now = this.connecting.get(c.id)
+      return {
+        id: c.id, channel: c.channel, role: c.role, status: now && !now.error ? (now.code ? 'code' : 'connecting') : c.expired ? 'expired' : 'connected',
+        account: c.who.name, place: c.who.place, url: c.who.url, able: this.able(c), ...(c.who.max ? { max: c.who.max } : {}),
+        aiNote: c.aiNote || !!CHANNELS[c.channel].ai.required, autoPaused: c.autoPaused, error: now?.error ?? c.error, pausedUntil: c.pausedUntil && c.pausedUntil > Date.now() ? c.pausedUntil : null, readAt: c.readAt
+      }
+    })
+    for (const [id, now] of this.connecting) {
+      if (connections.some((c) => c.id === id)) continue
+      const [channel, role] = id.split(':')
+      connections.push({ id, channel, role: (role as Role) ?? null, status: now.error ? 'off' : now.code ? 'code' : 'connecting', account: null, place: null, url: null, able: [], aiNote: true, autoPaused: null, error: now.error, pausedUntil: null, readAt: null })
+    }
+    return {
+      project: this.id, blocked: this.blocked, unreadable: this.unreadable, stopped: this.world.stopped(),
+      modes: { ...d.modes }, pages: [...d.pages], consents: d.consents.map(({ who: _w, terms: _t, ...c }) => c), connectable: Object.values(CHANNELS).filter(canConnect).map((i) => i.id), connections,
+      items: d.items.map(({ connection: _c, ref: _r, thread: _t, where: _w, seenAt: _s, ...i }) => i),
+      drafts: d.drafts.map((x) => this.show(x)), reports: d.reports, reportsPaused: d.reportsPaused, log: d.log.slice(0, 500)
+    }
+  }
+
+  private show(x: SavedDraft): Draft {
+    const { files, connection, ref: _r, thread: _t, where, approval, triedAt: _a, trace: _c, ...rest } = x
+    const c = this.connection(connection)
+    const missing = this.missing(x)
+    const name = CHANNELS[x.channel]?.name ?? x.channel
+    const goesTo = CHANNELS[x.channel]?.options?.flatMap((o) => (o.goesTo !== undefined && x.options[o.key] ? [o.goesTo + x.options[o.key].replace(/\s+/g, ' ')] : [])) ?? []
+    return {
+      ...rest,
+      edits: x.edits ?? 0,
+      files: files.map(({ size: _s, sha256: _h, ...f }) => f),
+      warnings: warningsFor(`${x.title ?? ''}\n${x.body}\n${x.shown ?? ''}`, this.secretPlaces()),
+      missing, stamp: missing.length ? null : this.stamp(x),
+      to: [name, x.way === 'direct' ? c?.who.place : null, ...goesTo, where, c?.who.name && x.way === 'direct' ? `as ${c.who.name}` : null].filter(Boolean).join(', '),
+      approvedUntil: approval ? approval.at + APPROVAL_MS : null
+    }
+  }
+
+  private secretPlaces(): string[] {
+    return this.data.connections.flatMap((c) => (c.who.secretPlace && c.who.place ? [c.who.place] : []))
+  }
+
+  private connection(id: string): SavedConnection | undefined {
+    return this.data.connections.find((c) => c.id === id)
+  }
+
+  /** Whether this project is connected with something only one can use (Identity.only). */
+  async uses(channel: ChannelId, only: string): Promise<boolean> {
+    await this.load()
+    return this.data.connections.some((c) => c.channel === channel && c.who.only === only)
+  }
+
+  private need(id: string): SavedConnection {
+    const c = this.connection(id)
+    if (!c || !CHANNELS[c.channel]) throw new Error('That channel isn’t connected.')
+    return c
+  }
+
+  private able(c: SavedConnection): DraftKind[] {
+    const info = CHANNELS[c.channel]
+    return (Object.keys(info.max) as DraftKind[]).filter((k) => info.can[k].way === 'direct' && (info.can[k].needs ?? []).every((f) => c.fields[f] || (c.tokens && info.fields.some((x) => x.key === f && x.once))) && !c.who.cannot?.includes(k))
+  }
+
+  /* ---------- Connecting ---------- */
+
+  async connect(channel: ChannelId, role: Role | null, input: Record<string, string>): Promise<void> {
+    await this.ready()
+    const info = CHANNELS[channel]
+    const adapter = ADAPTERS[channel]
+    if (!info || !canConnect(info)) throw new Error('There’s nothing to connect there.')
+    if (info.perRole && !ROLES_OUT.includes(role!)) throw new Error('Say who it’s for: the Marketer or the Support specialist.')
+    const id = connectionId(info, role ?? 'marketing')
+    if (this.connecting.get(id)?.error === null) throw new Error(`${info.name} is being connected already.`)
+    const old = this.connection(id)
+    const fields: Record<string, string> = {}
+    for (const f of info.fields) {
+      // Left out: as it was, to sign in again without typing everything.
+      const v = typeof input?.[f.key] === 'string' ? clean(input[f.key]).trim().slice(0, 4000) : (old?.fields[f.key] ?? '')
+      if (v) fields[f.key] = v
+      else if (!f.optional) throw new Error(`Fill in “${f.label}”.`)
+    }
+    const wrong = adapter.checkFields(fields)
+    if (wrong) throw new Error(wrong)
+    // A key goes to the server it was typed for, and to no other. (The form shows this at the field.)
+    const kept = old && info.fields.find((f) => f.secret && fields[f.key] && !(typeof input?.[f.key] === 'string'))
+    if (kept) {
+      const known = this.hosts(old)
+      if (this.hosts({ channel, fields }).some((h) => !known.includes(h))) throw new Error(`Type “${kept.label}” again: the address leads to another server now, and the saved one isn’t sent there.`)
+    }
+    const now = { stop: new AbortController(), error: null as string | null, code: null as ((code: string) => void) | null }
+    this.connecting.set(id, now)
+    this.tell()
+    const fresh: SavedConnection = { id, channel, role: info.perRole ? role : null, fields, tokens: null, who: { id: '', name: null, place: null, url: null }, expired: false, aiNote: true, autoPaused: null, error: null, pausedUntil: null, readAt: null, cursor: null, failures: 0, retryAt: 0 }
+    try {
+      const send = this.sender(fresh)
+      if (adapter.login) fresh.tokens = await adapter.login.start(this.plainAsk(fresh, send), fields)
+      else if (adapter.code) fresh.tokens = await this.withCode(fresh, now)
+      else if (adapter.oauth && (!info.signInWith || fields[info.signInWith])) fresh.tokens = await signIn(info.name, adapter.oauth(fields), fields, send, (u) => this.world.open(u), now.stop.signal)
+      if (fresh.tokens) fresh.fields = Object.fromEntries(Object.entries(fields).filter(([k]) => !info.fields.find((f) => f.key === k)?.once))
+      fresh.who = await adapter.who(this.line(fresh))
+      const other = fresh.who.only && (await this.world.usedBy?.(channel, fresh.who.only))
+      if (other) throw new Error(`The project “${other}” uses this one already, and only one can. Make another for this project.`)
+      if (now.stop.signal.aborted) throw new Error('The sign-in was called off.')
+      if (fresh.who.url) fresh.who.url = URL.canParse(fresh.who.url) && new URL(fresh.who.url).protocol === 'https:' ? fresh.who.url : null
+      this.connecting.delete(id)
+      const before = this.connection(id)
+      if (before?.who.id === fresh.who.id) {
+        Object.assign(fresh, { aiNote: before.aiNote, autoPaused: before.autoPaused, cursor: before.cursor, pausedUntil: before.pausedUntil, readAt: before.readAt })
+      }
+      this.data.connections = [...this.data.connections.filter((c) => c.id !== id), fresh]
+      if (before && before.who.id !== fresh.who.id) this.data.items = this.data.items.filter((i) => i.connection !== id)
+      this.checkConsents()
+      this.sweep()
+      this.changed()
+      this.wake()
+    } catch (e) {
+      const all = this.secrets({ ...secretsIn(fresh), access: fresh.tokens?.access ?? '', refresh: fresh.tokens?.refresh ?? '' })
+      now.error = scrub((e as Error).message, all)
+      if (now.stop.signal.aborted) this.connecting.delete(id)
+      this.tell()
+      throw new Error(now.error)
+    }
+  }
+
+  private async withCode(c: SavedConnection, now: { stop: AbortController; code: ((code: string) => void) | null }): Promise<Tokens> {
+    const how = ADAPTERS[c.channel].code!
+    const ask = this.plainAsk(c, this.sender(c))
+    const { url, keep } = await how.start(ask, c.fields)
+    if (new URL(url).protocol !== 'https:' || !this.hosts(c).includes(new URL(url).host)) throw new Error('The sign-in page isn’t on the channel’s own site.')
+    const code = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Nobody gave the code within ten minutes.')), 10 * 60_000)
+      now.code = (v) => (clearTimeout(timer), resolve(v))
+      now.stop.signal.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('The sign-in was called off.'))), { once: true })
+      this.tell()
+      void this.world.open(url)
+    })
+    now.code = null
+    this.tell()
+    return how.finish(ask, c.fields, code, keep)
+  }
+
+  /** The code from the sign-in page (Connection.status 'code'). */
+  code(id: string, code: string): void {
+    const give = this.connecting.get(id)?.code
+    const v = clean(String(code ?? '')).trim()
+    if (!give) throw new Error('No sign-in waits for a code.')
+    if (!v || v.length > 500) throw new Error('Paste the code from the page.')
+    give(v)
+  }
+
+  /** Call a sign-in off, or clear what went wrong with it. */
+  cancel(id: string): void {
+    this.connecting.get(id)?.stop.abort()
+    this.connecting.delete(id)
+    this.tell()
+  }
+
+  /** Forget everything that came from a connection. */
+  private drop(id: string): void {
+    this.data.items = this.data.items.filter((i) => i.connection !== id)
+    this.data.connections = this.data.connections.filter((c) => c.id !== id)
+    this.checkConsents()
+    this.tidy()
+    this.sweep()
+  }
+
+  async disconnect(id: string): Promise<void> {
+    await this.ready()
+    this.cancel(id)
+    const c = this.connection(id)
+    if (!c) return
+    // Gone here first: nothing starts any more. What's going out right now ends by itself.
+    this.drop(id)
+    await this.save()
+    this.tell()
+    const adapter = ADAPTERS[c.channel]
+    if (!adapter || !c.tokens) return
+    try {
+      const send = this.sender(c)
+      const end = adapter.login?.end ?? adapter.code?.end
+      if (end) await end(this.plainAsk(c, send), c.tokens)
+      else if (adapter.oauth) await revoke(adapter.oauth(c.fields), c.fields, c.tokens, send)
+    } catch {
+      this.world.log('warn', `Outreach: ${CHANNELS[c.channel].name} couldn’t be told to end the sign-in. The keys are deleted here.`)
+    }
+  }
+
+  /** The project is being removed: end every sign-in. */
+  async close(): Promise<void> {
+    this.closed = true
+    for (const n of this.connecting.values()) n.stop.abort()
+    const kept = this.loaded ? await this.queue.close() : []
+    if (kept.length) this.world.log('info', `Outreach: git keeps what sessions changed for reports and wasn’t merged for 30 days: ${kept.map((c) => c.slice(0, 10)).join(', ')}`)
+    if (this.loaded) for (const c of [...this.data.connections]) await this.disconnect(c.id).catch(() => {})
+    await this.writing
+  }
+
+  /* ---------- Requests ---------- */
+
+  private hosts(c: Pick<SavedConnection, 'channel' | 'fields'>): string[] {
+    const { hosts, oauth } = ADAPTERS[c.channel]
+    const o = oauth?.(c.fields)
+    return [...(typeof hosts === 'function' ? hosts(c.fields) : hosts), ...[o?.token, o?.revoke].filter((u): u is string => !!u).map((u) => new URL(u).host)]
+  }
+
+  private sender(c: Pick<SavedConnection, 'channel' | 'fields'>): Send {
+    return sender(CHANNELS[c.channel].name, this.hosts(c), typeof ADAPTERS[c.channel].hosts === 'function', this.world.to)
+  }
+
+  private plainAsk(c: Pick<SavedConnection, 'channel' | 'fields'>, send: Send): AskFn {
+    const adapter = ADAPTERS[c.channel]
+    return async (url, o) => judge(CHANNELS[c.channel].name, adapter, await send(url, adapter.headers ?? {}, o), o?.ok, (t) => scrub(t, this.secrets(secretsIn(c))))
+  }
+
+  /** `wrote` is called before each request that could publish something. */
+  private line(c: SavedConnection, wrote: () => void = () => {}): Line {
+    const adapter = ADAPTERS[c.channel]
+    const { name } = CHANNELS[c.channel]
+    const send = this.sender(c)
+    const renew = async () => {
+      try {
+        const t = c.tokens!
+        c.tokens = adapter.login ? await adapter.login.renew(this.plainAsk(c, send), c.fields, t) : await refreshed(name, adapter.oauth!(c.fields), c.fields, t, send)
+        // Some platforms give a new refresh token each time, and the old one ends.
+        if (c.who.id) await this.save()
+      } catch (e) {
+        // Nothing of what was asked for has been sent.
+        throw e instanceof ChannelError && e.kind === 'unclear' ? new ChannelError('offline', e.message) : e
+      }
+    }
+    const ask = async (url: string, o: Ask = {}): Promise<Answer> => {
+      const writes = !!o.method && !o.reads && !['GET', 'HEAD'].includes(o.method)
+      let sent: string[] = []
+      const once = async () => {
+        const headers = { ...adapter.headers, ...(o.open ? {} : adapter.authorize ? adapter.authorize(c.fields, c.tokens) : bearer(c)) }
+        if (writes) {
+          if (this.world.stopped()) throw new ChannelError('refused', 'You stopped everything before it went out.')
+          wrote()
+        }
+        // Some keys go in another form, like the base64 of a password. Some servers repeat it in an error.
+        sent = Object.entries(headers).filter(([k]) => !(k in (adapter.headers ?? {}))).flatMap(([, v]) => [v, v.replace(/^\w+ /, '')])
+        return send(url, headers, o)
+      }
+      if (c.tokens?.until && c.tokens.until < Date.now() + 60_000) {
+        if (!c.tokens.refresh) throw new ChannelError('signIn', `The sign-in to ${name} has ended. Connect it again.`)
+        await renew()
+      }
+      let a = await once()
+      // It ended early. 401 means nothing was done, so asking again is safe.
+      if (a.status === 401 && c.tokens?.refresh && !o.ok?.includes(401)) {
+        await renew()
+        a = await once()
+      }
+      return judge(name, adapter, a, o.ok, (t) => scrub(t, [...sent, ...this.secrets(secretsIn(c))]))
+    }
+    return { fields: c.fields, tokens: c.tokens, account: c.who, ask }
+  }
+
+  /** One after the other, per connection. */
+  private inLane<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.lanes.get(id) ?? Promise.resolve()).then(work)
+    this.lanes.set(id, next.catch(() => {}))
+    return next
+  }
+
+  /** Note what went wrong on a connection, and when to ask again. */
+  private trouble(c: SavedConnection, e: unknown): void {
+    c.failures++
+    const pause = Math.min(6 * 3600_000, 60_000 * 2 ** Math.min(c.failures - 1, 9))
+    c.error = scrub(e instanceof ChannelError ? e.message : `Something in Switchboard went wrong: ${(e as Error).message}`, this.secrets())
+    if (e instanceof ChannelError && e.kind === 'signIn') c.expired = true
+    if (e instanceof ChannelError && e.kind === 'limited') c.pausedUntil = Math.max(e.until ?? 0, Date.now() + pause)
+    c.retryAt = Date.now() + pause
+  }
+
+  private fine(c: SavedConnection): void {
+    Object.assign(c, { failures: 0, retryAt: 0, error: null, pausedUntil: null })
+  }
+
+  /* ---------- Coming in ---------- */
+
+  /** Look for something new. By hand it's done right away, unless the channel asked for a break. */
+  async read(id: string): Promise<void> {
+    await this.ready()
+    const c = this.need(id)
+    if (c.pausedUntil && c.pausedUntil > Date.now()) throw new Error(`${CHANNELS[c.channel].name} asked for a break. Try again later.`)
+    await this.look(c)
+    if (c.error) throw new Error(c.error)
+  }
+
+  private look(c: SavedConnection): Promise<void> {
+    return this.inLane(c.id, async () => {
+      const adapter = ADAPTERS[c.channel]
+      if (!adapter?.read || c.expired || this.connection(c.id) !== c) return
+      try {
+        const { found, cursor } = await adapter.read(this.line(c), c.cursor, Date.now() - FIRST_LOOK)
+        if (this.connection(c.id) !== c) return
+        const home = c.who.url ?? 'https://' + new URL(CHANNELS[c.channel].setupUrl ?? 'https://example.com').host
+        const site = [new URL(home).host]
+        for (const f of found) {
+          const itemId = `${c.id}/${f.id}`
+          const old = this.data.items.find((i) => i.id === itemId)
+          const at = Number.isFinite(f.at) ? f.at : Date.now()
+          const now = { author: untrusted(f.author, 100), title: f.title ? untrusted(f.title, 300) : null, text: untrusted(f.text), handledAt: old?.handledAt ?? (f.closed ? Date.now() : null) }
+          if (old) Object.assign(old, now, { title: now.title ?? old.title })
+          else if (at > Date.now() - KEEP_ITEMS) this.data.items.push({ id: itemId, channel: c.channel, kind: f.kind, ...now, url: linkOn(site, f.url, home), at, connection: c.id, ref: f.ref, thread: f.thread, where: f.where, seenAt: Date.now() })
+        }
+        this.data.items.sort((a, b) => b.at - a.at)
+        c.cursor = cursor
+        c.readAt = Date.now()
+        this.fine(c)
+      } catch (e) {
+        this.trouble(c, e)
+      }
+      this.tidy()
+      this.changed()
+    })
+  }
+
+  async handled(itemId: string, on: boolean): Promise<void> {
+    await this.ready()
+    const i = this.data.items.find((x) => x.id === itemId)
+    if (!i) throw new Error('That’s no longer here.')
+    i.handledAt = on ? (i.handledAt ?? Date.now()) : null
+    this.changed()
+  }
+
+  /* ---------- Drafts ---------- */
+
+  private find(id: string): SavedDraft {
+    const d = this.data.drafts.find((x) => x.id === id)
+    if (!d) throw new Error('That draft no longer exists.')
+    return d
+  }
+
+  /** Everything the user approves, and where it goes. */
+  private stamp(d: SavedDraft): string {
+    const c = d.way === 'direct' ? this.connection(d.connection) : null
+    return hash([d.id, d.version, d.role, this.content(d), c?.who.id ?? null, c?.who.place ?? null, c?.who.name ?? null])
+  }
+
+  /** The same for two drafts that would publish the same thing in the same place. */
+  private content(d: SavedDraft): string {
+    return hash([d.connection, d.kind, d.title, d.body, sorted(d.options), d.files.map((f) => [f.role, f.sha256, f.alt ?? '']), d.ref])
+  }
+
+  private missing(d: SavedDraft): string[] {
+    const info = CHANNELS[d.channel]
+    if (!info) return ['Switchboard no longer has this channel.']
+    const m: string[] = []
+    const c = this.connection(d.connection)
+    if (d.way === 'direct') {
+      if (!c || c.expired) m.push(c ? `Sign in to ${info.name} again.` : `Connect ${info.name}.`)
+      else if (!this.able(c).includes(d.kind)) m.push(`${info.name} is connected without what this needs. ${info.can[d.kind].note ?? ''}`.trim())
+    }
+    if (info.max[d.kind]?.title && !d.title) m.push('Give it a title.')
+    if (!d.body.trim() && !d.files.length) m.push('Write a text.')
+    for (const o of info.options ?? []) if (o.kinds.includes(d.kind) && !o.optional && !d.options[o.key]) m.push(`Choose “${o.label}”.`)
+    for (const f of info.files ?? []) if (f.kind === d.kind && d.files.filter((x) => x.role === f.role).length < f.min) m.push(f.min === 1 ? `Add the ${f.role}.` : `Add at least ${f.min} of ${f.role}.`)
+    const long = this.tooLong(info, c, d)
+    if (long) m.push(long)
+    if (info.ai.required && d.by !== 'you' && !this.labelled(info, d)) m.push(`${info.name} wants texts by an AI to say so: “${AI_NOTE}”`)
+    return m
+  }
+
+  private tooLong(info: ChannelInfo, c: SavedConnection | undefined, d: Pick<DraftInput, 'kind' | 'title' | 'body'>): string | null {
+    const max = { ...info.max[d.kind], ...c?.who.max?.[d.kind] }
+    if (max.title && lengthOf(d.title ?? '', info) > max.title) return `The title can have ${max.title} characters at most.`
+    if (max.body && lengthOf(d.body, info) > max.body) return `The text can have ${max.body} ${info.counts === 'bytes' ? 'bytes' : 'characters'} at most, and has ${lengthOf(d.body, info)}.`
+    return null
+  }
+
+  /** The platform's own field for "made by an AI", if this kind has it. */
+  private aiField(info: ChannelInfo, kind: DraftKind): string | null {
+    const key = info.ai.how === 'field' ? info.ai.option : undefined
+    return key && info.options?.some((o) => o.key === key && o.kinds.includes(kind)) ? key : null
+  }
+
+  private labelled(info: ChannelInfo, d: Pick<SavedDraft, 'kind' | 'body' | 'options'>): boolean {
+    const field = this.aiField(info, d.kind)
+    return info.ai.how === 'none' || (field ? d.options[field] === 'yes' : noted(d.body, info.format))
+  }
+
+  /** Mark a draft as an AI's, the way the channel does it. */
+  private label(info: ChannelInfo, d: Pick<SavedDraft, 'kind' | 'body' | 'options'>): void {
+    const field = this.aiField(info, d.kind)
+    if (field) d.options = { ...d.options, [field]: 'yes' }
+    else if (info.ai.how !== 'none') d.body = withNote(d.body)
+  }
+
+  /** A checked copy of what somebody wrote. `agent`: they may only do what their role does. */
+  private async take(input: DraftInput, agent: boolean): Promise<Pick<SavedDraft, 'role' | 'channel' | 'kind' | 'title' | 'body' | 'answers' | 'options' | 'files' | 'connection' | 'ref' | 'thread' | 'where' | 'way'>> {
+    const info = CHANNELS[String(input?.channel)]
+    const { role, kind } = input ?? {}
+    if (!info || !ROLES_OUT.includes(role) || !info.max[kind]) throw new Error('Switchboard doesn’t know this channel or kind of draft.')
+    const { way, note } = info.can[kind]
+    if (way === 'no') throw new Error(note ?? `${info.name} can’t do this.`)
+    if (way === 'direct' && !canConnect(info)) throw new Error(`Switchboard can’t connect ${info.name} yet.`)
+    if (agent && !roleKinds(role, info).includes(kind)) throw new Error(`${roleName(role)} doesn’t write ${plural[kind]} there.`)
+    const connection = connectionId(info, role)
+    const item = kind === 'reply' ? this.data.items.find((i) => i.id === input.answers && i.connection === connection) : null
+    if (kind === 'reply' && !item) throw new Error('What this answers is no longer here.')
+    const options: Record<string, string> = {}
+    for (const o of info.options ?? []) {
+      if (!o.kinds.includes(kind)) continue
+      if (agent && o.yours && ![undefined, '', o.preset].includes(input.options?.[o.key])) throw new Error(`Only the user can set “${o.label}”.`)
+      const v = clean(String((agent && o.yours ? null : input.options?.[o.key]) ?? o.preset ?? '')).trim().slice(0, 500)
+      if (!v) continue
+      if (o.type === 'switch' ? !['yes', 'no'].includes(v) : o.type === 'choice' && !o.choices?.some((c) => c.value === v)) throw new Error(`“${o.label}” can’t be that.`)
+      options[o.key] = v
+    }
+    const title = info.max[kind]!.title ? clean(String(input.title ?? '')).replace(/\s+/g, ' ').trim() || null : null
+    const body = clean(String(input.body ?? '')).trim()
+    if (hasSecret([title, body, ...Object.values(options), ...(input.files ?? []).map((f) => f.alt)].join('\n'), this.secrets())) throw new SecretError()
+    const long = this.tooLong(info, this.connection(connection), { kind, title, body })
+    if (long) throw new Error(long)
+    const wrong = ADAPTERS[info.id]?.check?.({ role, channel: info.id, kind, title, body, answers: item?.id ?? null, options, files: input.files ?? [] })
+    if (wrong) throw new Error(wrong)
+    const files = await takeFiles((input.files ?? []).map((f) => ({ role: f.role, path: String(f.path), ...(f.alt ? { alt: clean(String(f.alt), 2000) } : {}) })), kind, info, agent ? [...this.world.project().folders, this.world.videos] : null)
+    return { role, channel: info.id, kind, title, body, answers: item?.id ?? null, options, files, connection, ref: item?.ref ?? null, thread: item?.thread ?? null, where: item?.where ?? null, way }
+  }
+
+  /** What people read in a video, checked like the text next to it. The captions belong to it, whatever `shown` says. */
+  private async inVideo(shown: string, files: KnownFile[]): Promise<string> {
+    let text = clean(shown).trim()
+    const lines = (t: string) => `\n${t.split('\n').map((l) => l.replace(/^[ \t]+|[ \t]+$/g, '')).join('\n')}\n`
+    for (const f of files) {
+      if (f.role !== 'captions') continue
+      const said = await captionsOf(f)
+      // A key can be cut in two between them.
+      if (hasSecret(clean(said.replace(/\s*\n\s*/g, '')), this.secrets())) throw new SecretError()
+      // Not when all of them are in it already, as whole lines and in this order.
+      if (!lines(text).includes(lines(said))) text = [text, said].filter(Boolean).join('\n')
+    }
+    if (hasSecret(clean(text), this.secrets())) throw new SecretError()
+    return text
+  }
+
+  /** The user wrote a draft. */
+  async add(input: DraftInput, shown = ''): Promise<string> {
+    await this.ready()
+    const taken = await this.take(input, false)
+    return this.put({ ...taken, shown: await this.inVideo(shown, taken.files) }, 'you').id
+  }
+
+  /**
+   * An agent wrote a draft. In "auto" it's on its way when this returns, if the user agreed to that
+   * for this channel. It says what happened, for the agent; that has nothing secret in it.
+   * `shown`: what people read in its video.
+   */
+  async propose(by: string, input: DraftInput, shown = ''): Promise<{ id: string; status: 'waits for the user' | 'goes out'; why: string | null }> {
+    await this.ready()
+    if (this.data.drafts.filter((d) => d.status === 'draft').length >= MAX_WAITING) throw new Error('Too many drafts wait for the user already.')
+    let taken: Awaited<ReturnType<ProjectOutreach['take']>> & { shown: string }
+    try {
+      const got = await this.take(input, true)
+      taken = { ...got, shown: await this.inVideo(shown, got.files) }
+    } catch (e) {
+      if (e instanceof SecretError) {
+        this.event({ what: 'blocked', channel: CHANNELS[input.channel] ? input.channel : null, role: input.role, by, text: `A draft by ${by} had something in it that looks like a key or a password, so it wasn’t kept.` })
+        this.changed()
+      }
+      throw e
+    }
+    const info = CHANNELS[taken.channel]
+    const c = this.connection(taken.connection)
+    const auto = this.data.modes[taken.role] === 'auto'
+    if (info.ai.required || (auto && c?.aiNote)) {
+      this.label(info, taken)
+      const long = this.tooLong(info, c, taken)
+      if (long) throw new Error(`${long} The last ${AI_NOTE.length + 2} are for the AI notice.`)
+      const wrong = ADAPTERS[info.id]?.check?.(taken)
+      if (wrong) throw new Error(`${wrong} The AI notice counts, too.`)
+    }
+    const probe = { ...taken, by } as SavedDraft
+    const key = this.content(probe)
+    if (this.data.out.includes(key)) throw new Error('Exactly this has been published already.')
+    if (this.data.drafts.some((d) => ['draft', 'approved', 'sending', 'unknown'].includes(d.status) && this.content(d) === key)) throw new Error('Exactly this is waiting already.')
+    const why = auto ? this.notAuto(probe) : ''
+    const d = this.put(taken, by)
+    if (why === null) this.approveIt(d, 'consent')
+    else if (why) {
+      d.reason = why
+      this.event({ what: 'blocked', channel: d.channel, role: d.role, by, text: `A draft by ${by} for ${CHANNELS[d.channel].name} waits for you: ${why}` })
+    }
+    this.changed()
+    return { id: d.id, status: why === null ? 'goes out' : 'waits for the user', why: why || null }
+  }
+
+  /** Everything people read of a draft, each part on its own. */
+  private wordsOf(d: SavedDraft): string[] {
+    return [d.title, d.body, d.shown, ...Object.values(d.options), ...d.files.map((f) => f.alt)].filter((t): t is string => !!t)
+  }
+
+  /** What's in a draft that the user should see first, or null. */
+  private odd(d: SavedDraft): string | null {
+    const from = this.data.items.find((i) => i.id === d.answers)?.author.untrusted ?? null
+    const pages = [...this.data.pages, ...this.data.connections.flatMap((k) => [k.who.url, k.who.site]), ...this.data.drafts.map((x) => (x.status === 'sent' ? x.url : null))].filter((u): u is string => !!u)
+    for (const t of this.wordsOf(d)) {
+      const odd = unusual(t, CHANNELS[d.channel].format, pages, from)
+      if (odd) return odd
+    }
+    // The captions once more, as somebody reads them who doesn't stop between two.
+    return d.shown ? unusual(tight(d.shown), 'plain', pages, from) : null
+  }
+
+  /** Why a draft can't go out automatically, or null when it can. */
+  private notAuto(d: SavedDraft): string | null {
+    const info = CHANNELS[d.channel]
+    const c = this.connection(d.connection)
+    const name = info.name
+    if (!autoKinds(info).includes(d.kind)) return info.level === 'automatic' ? `${name} isn’t automatic for ${plural[d.kind]}.` : info.why
+    if (!this.agreed(d.role, c, d.kind)) return `You haven’t agreed to automatic ${plural[d.kind]} on ${name}.`
+    const missing = this.missing(d)
+    if (missing.length) return missing[0]
+    const [warning] = warningsFor(this.wordsOf(d).join('\n'), this.secretPlaces())
+    if (warning) return warning
+    if (d.shown && d.shown.search(UNSEEN) >= 0) return 'There are characters in the captions that nobody can see.'
+    const odd = this.odd(d)
+    if (odd) return odd
+    if (c?.aiNote && !this.labelled(info, d)) return 'The notice that an AI wrote it can’t be seen well after this text.'
+    const recent = this.data.drafts.filter((x) => x.connection === d.connection && ['approved', 'sending', 'sent', 'unknown'].includes(x.status) && x.createdAt > Date.now() - KEEP_ITEMS)
+    if (recent.some((x) => alike(`${x.title ?? ''}\n${x.body}`, `${d.title ?? ''}\n${d.body}`))) return 'It says nearly the same as a recent one.'
+    const item = d.answers && this.data.items.find((i) => i.id === d.answers)
+    if (item && (item.handledAt || this.data.counted.some((k) => k.item === item.id) || this.data.drafts.some((x) => x.answers === item.id && ['approved', 'sending', 'sent', 'unknown'].includes(x.status)))) return 'This was answered already.'
+    return null
+  }
+
+  /** The kinds that can be automatic for a role on a connection. */
+  private possible(role: Role, c: SavedConnection): DraftKind[] {
+    const info = CHANNELS[c.channel]
+    return !c.role || c.role === role ? this.able(c).filter((k) => autoKinds(info).includes(k) && roleKinds(role, info).includes(k)) : []
+  }
+
+  /** What the user agrees to about one connection, in the words they see. */
+  private terms(role: Role, c: SavedConnection, note = c.aiNote): string {
+    const info = CHANNELS[c.channel]
+    const kinds = this.possible(role, c).map((k) => `${plural[k]} (at most ${info.auto![k]!.perHour} an hour and ${info.auto![k]!.perDay} a day)`)
+    const said = info.ai.how === 'none' ? '' : note || info.ai.required ? 'They say that an AI wrote them.' : 'They don’t say that an AI wrote them.'
+    return `• ${info.name}: ${list(kinds)}, on ${[c.who.place, c.who.name && `as ${c.who.name}`].filter(Boolean).join(' ')}. ${said}`.trim()
+  }
+
+  /** End the consents that say something else than what's there now. A notice that was added since is no less than they agreed to. */
+  private checkConsents(): void {
+    this.data.consents = this.data.consents.filter((x) => {
+      const c = this.connection(x.connection)
+      const reports = x.role !== 'support' || x.text.includes(REPORTS_TERM)
+      if (reports && c && CHANNELS[c.channel] && c.who.id === x.who && this.possible(x.role, c).join() === x.kinds.join() && (this.terms(x.role, c) === x.terms || (c.aiNote && this.terms(x.role, c, false) === x.terms))) return true
+      this.event({ what: 'mode', channel: x.connection.split(':')[0], role: x.role, text: `${roleName(x.role)} no longer publishes automatically on ${CHANNELS[x.connection.split(':')[0]]?.name ?? x.connection}: something you agreed to changed there. Turn it on again if you still want it.` })
+      return false
+    })
+  }
+
+  private agreed(role: Role, c: SavedConnection | undefined, kind: DraftKind): boolean {
+    return !!c && this.data.modes[role] === 'auto' && this.data.consents.some((x) => x.role === role && x.connection === c.id && x.who === c.who.id && x.kinds.includes(kind))
+  }
+
+  private put(taken: Awaited<ReturnType<ProjectOutreach['take']>> & { shown: string }, by: string): SavedDraft {
+    const d: SavedDraft = { ...taken, id: randomUUID(), version: 1, edits: 0, by, createdAt: Date.now(), status: 'draft', reason: null, approvedAt: null, approvedBy: null, sentAt: null, url: null, approval: null, triedAt: 0, trace: null }
+    this.data.drafts.unshift(d)
+    this.tidy()
+    this.changed()
+    return d
+  }
+
+  async edit(id: string, input: DraftInput, shown?: string): Promise<void> {
+    await this.ready()
+    const before = this.find(id)
+    if (!canEdit(before)) throw new Error('This can’t be changed any more.')
+    const { version } = before
+    const taken = await this.take({ ...input, channel: before.channel, role: before.role }, false)
+    // With another video, what was read in the old one says nothing.
+    const same = taken.files.map((f) => f.sha256).join() === before.files.map((f) => f.sha256).join()
+    const seen = await this.inVideo(shown ?? (same ? before.shown ?? '' : ''), taken.files)
+    // Reading a large file takes a while.
+    const d = this.find(id)
+    if (!canEdit(d) || d.version !== version) throw new Error('This changed in the meantime.')
+    const said = this.content(d)
+    Object.assign(d, taken, { version: version + 1, shown: seen })
+    if (this.content(d) !== said) d.edits = (d.edits ?? 0) + 1
+    this.back(d, null)
+    this.changed()
+  }
+
+  /** Back to waiting for the user, without an approval. */
+  private back(d: SavedDraft, reason: string | null): void {
+    Object.assign(d, { status: 'draft', reason, approval: null, approvedAt: null, approvedBy: null })
+  }
+
+  private approveIt(d: SavedDraft, by: Approval['by']): void {
+    const at = Date.now()
+    Object.assign(d, { status: 'approved', reason: null, approval: { by, at, stamp: this.stamp(d) }, approvedAt: at, approvedBy: by })
+    setImmediate(() => this.wake())
+  }
+
+  /**
+   * What the window can show of a draft's files, in their order: an address for <img> and <video>, or
+   * null when the file is gone or isn't the one in the draft any more.
+   */
+  async files(id: string): Promise<(string | null)[]> {
+    await this.ready()
+    return Promise.all(this.find(id).files.map(async (f) => ((await unchanged(f)) ? checkedUrl(f.path, f.sha256) : null)))
+  }
+
+  /** Why this would go out twice, or null. */
+  private twin(d: SavedDraft): string | null {
+    const key = this.content(d)
+    if (this.data.out.includes(key)) return 'Exactly this has been published already.'
+    const other = this.data.drafts.find((x) => x !== d && ['approved', 'sending', 'unknown'].includes(x.status) && this.content(x) === key)
+    if (!other) return null
+    return other.status === 'unknown' ? 'It isn’t clear whether exactly this went out before. Say that first.' : 'Exactly this is on its way already.'
+  }
+
+  /** The user approves a draft: exactly the one whose stamp is given. */
+  async approve(id: string, stamp: string): Promise<void> {
+    await this.ready()
+    const d = this.find(id)
+    const now = this.show(d)
+    if (!canApprove(now)) throw new Error(now.missing[0] ?? 'This can’t be approved now.')
+    if (typeof stamp !== 'string' || stamp !== now.stamp) throw new Error('This changed since you looked at it. Read it again before you approve it.')
+    const twin = this.twin(d)
+    if (twin) throw new Error(twin)
+    this.approveIt(d, 'you')
+    this.changed()
+  }
+
+  async reject(id: string, reason: string): Promise<void> {
+    await this.ready()
+    const d = this.find(id)
+    if (!['draft', 'approved', 'failed'].includes(d.status)) throw new Error('This can’t be rejected any more.')
+    this.back(d, clean(String(reason ?? ''), 1000).trim() || null)
+    d.status = 'rejected'
+    this.changed()
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.ready()
+    if (this.find(id).status === 'sending') throw new Error('It’s going out right now.')
+    this.data.drafts = this.data.drafts.filter((d) => d.id !== id)
+    this.changed()
+  }
+
+  /** Posting by hand: copy the title or the text, or open the page. Only what was approved. */
+  async hand(id: string, what: 'title' | 'text' | 'page'): Promise<void> {
+    await this.ready()
+    this.sweep()
+    const d = this.find(id)
+    if (d.way !== 'hand' || d.status !== 'approved') throw new Error('Approve it first.')
+    if (what === 'page') {
+      const url = CHANNELS[d.channel].submitUrl?.replace(/\{(\w+)\}/g, (_, k: string) => encodeURIComponent(d.options[k] ?? ''))
+      if (!url) throw new Error('There’s no page to open.')
+      await this.world.open(url)
+    } else this.world.copy(what === 'title' ? (d.title ?? '') : d.body)
+  }
+
+  /** The user posted it by hand. */
+  async posted(id: string): Promise<void> {
+    await this.ready()
+    const d = this.find(id)
+    if (d.way !== 'hand' || !['approved', 'draft'].includes(d.status)) throw new Error('This isn’t posted by hand.')
+    this.out(d, { url: null }, 'you')
+    this.changed()
+  }
+
+  /** The user looked whether an unclear one went out. If it didn't, it needs a new approval. */
+  async settle(id: string, went: boolean): Promise<void> {
+    await this.ready()
+    const d = this.find(id)
+    if (d.status !== 'unknown') throw new Error('It’s clear what happened with this one.')
+    if (!went && (await this.lookFor(d))) throw new Error('It did go out: it’s there.')
+    if (d.status !== 'unknown') return
+    if (went) this.out(d, { url: null }, d.approvedBy)
+    else {
+      d.version++
+      d.trace = null
+      this.back(d, null)
+    }
+    this.changed()
+  }
+
+  /* ---------- Going out ---------- */
+
+  /** Take back approvals that no longer count. */
+  private sweep(): void {
+    for (const d of this.data.drafts) {
+      if (d.status !== 'approved' || !d.approval) continue
+      const { by, at, stamp } = d.approval
+      if (stamp !== this.stamp(d) || this.missing(d).length) this.back(d, 'The account or the draft changed after it was approved.')
+      else if (Date.now() > at + APPROVAL_MS) this.back(d, by === 'you' ? 'The approval ended after 24 hours.' : 'It couldn’t go out within 24 hours, so it waits for you.')
+      else if (by === 'consent' && !this.agreed(d.role, this.connection(d.connection), d.kind)) this.back(d, 'It’s no longer published automatically.')
+    }
+  }
+
+  /** When the limits let one more go out automatically. */
+  private allowedAt(d: SavedDraft): number {
+    const limit = CHANNELS[d.channel].auto?.[d.kind]
+    if (!limit) return Infinity
+    const { perHour, perDay, perThread } = limit
+    const mine = this.data.counted.filter((c) => c.connection === d.connection && c.kind === d.kind).sort((a, b) => b.at - a.at)
+    const after = (l: { at: number }[], n: number, span: number) => (l.length >= n ? (l[n - 1]?.at ?? Infinity) + span : 0)
+    return Math.max(after(mine, perHour, 3600_000), after(mine, perDay, DAY), d.thread && perThread ? after(mine.filter((c) => c.thread === d.thread), perThread, DAY) : 0)
+  }
+
+  /** Send what may go out, on every connection. */
+  wake(): void {
+    if (this.closed || !this.loaded) return
+    for (const c of this.data.connections) void this.pump(c.id)
+  }
+
+  private async pump(id: string): Promise<void> {
+    if (this.pumping.has(id)) return
+    this.pumping.add(id)
+    try {
+      for (;;) {
+        const c = this.connection(id)
+        if (!c || c.expired || this.closed || this.world.stopped() || (c.pausedUntil ?? 0) > Date.now() || c.retryAt > Date.now()) return
+        this.sweep()
+        const next = this.data.drafts
+          .filter((d) => d.status === 'approved' && d.way === 'direct' && d.connection === id && d.approval)
+          .sort((a, b) => a.approval!.at - b.approval!.at)
+          .find((d) => {
+            if (d.approval!.by === 'you') return true
+            if (c.autoPaused) return false
+            const at = this.allowedAt(d)
+            d.reason = at > Date.now() ? `Waits because of the limits for automatic ${plural[d.kind]}.` : null
+            return !d.reason
+          })
+        if (!next) return this.tell()
+        await this.inLane(id, () => this.send(c, next))
+        await sleep(GAP)
+      }
+    } catch (e) {
+      this.world.log('error', `Outreach: ${scrub((e as Error).message, this.secrets())}`)
+    } finally {
+      this.pumping.delete(id)
+    }
+  }
+
+  private async send(c: SavedConnection, d: SavedDraft): Promise<void> {
+    const adapter = ADAPTERS[c.channel]
+    const approval = d.approval
+    try {
+      // The key may belong to somebody else by now, or lead to another place.
+      const who = await adapter.who(this.line(c))
+      if (who.id !== c.who.id) throw new ChannelError('signIn', 'The key belongs to another account or place now. Connect it again.')
+    } catch (e) {
+      this.trouble(c, e)
+      const kind = e instanceof ChannelError ? e.kind : 'refused'
+      if (d.status === 'approved' && (kind === 'refused' || kind === 'signIn')) this.back(d, c.error)
+      return this.changed()
+    }
+    // Since then the user may have changed it, stopped it or disconnected the channel.
+    this.sweep()
+    if (!approval || d.approval !== approval || d.status !== 'approved' || this.world.stopped() || this.connection(c.id) !== c) return
+    const twin = this.twin(d)
+    if (twin) {
+      this.back(d, twin)
+      return this.changed()
+    }
+    const auto = approval.by === 'consent'
+    if (auto && (c.autoPaused || this.allowedAt(d) > Date.now())) return
+    Object.assign(d, { status: 'sending', reason: null, approval: null, triedAt: Date.now(), trace: null })
+    const count = { at: d.triedAt, connection: c.id, kind: d.kind, item: d.answers, thread: d.thread }
+    if (auto) this.data.counted.push(count)
+    try {
+      await this.save()
+    } catch {
+      // Without this on the disk, it could go out twice after a crash.
+      this.data.counted = this.data.counted.filter((k) => k !== count)
+      this.back(d, 'It wasn’t sent, because Switchboard couldn’t save that it’s going out.')
+      return this.tell()
+    }
+    this.tell()
+    let wrote = false
+    const { list: files, close } = attach(d.files)
+    try {
+      const sent = await adapter.send(this.line(c, () => (wrote = true)), this.outgoing(d, files), async (trace) => {
+        d.trace = trace
+        await this.save()
+      })
+      this.fine(c)
+      this.out(d, sent, approval.by)
+    } catch (e) {
+      const known = e instanceof ChannelError
+      const kind = known ? (e.kind === 'unclear' && !wrote ? 'offline' : e.kind) : wrote ? 'unclear' : 'refused'
+      // What certainly didn't go out doesn't count towards the limits.
+      if (kind !== 'unclear') this.data.counted = this.data.counted.filter((k) => k !== count)
+      const said = scrub(known ? e.message : `Something in Switchboard went wrong: ${(e as Error).message}`, this.secrets())
+      if (kind === 'limited' || kind === 'offline') {
+        // Nothing went out, so the approval still stands, as long as it would have anyway.
+        Object.assign(d, { status: 'approved', approval, reason: `${said} It’s tried again.` })
+        this.trouble(c, known ? new ChannelError(kind, e.message, e.until) : e)
+      } else if (kind === 'unclear') {
+        this.unknown(d, said)
+        this.trouble(c, e)
+        if (auto) this.pause(c, 'It isn’t clear whether the last one went out.')
+        await this.save().catch(() => {})
+        await sleep(2000)
+        await this.lookFor(d, true)
+      } else {
+        this.back(d, said)
+        d.status = 'failed'
+        this.event({ what: 'failed', channel: d.channel, role: d.role, by: d.by, approvedBy: approval.by, text: `${this.name(d)} didn’t go out: ${said}` })
+        if (kind === 'signIn') this.trouble(c, e)
+        if (auto) this.pause(c, said)
+      }
+    } finally {
+      await close()
+    }
+    this.sweep()
+    this.changed()
+  }
+
+  private outgoing(d: SavedDraft, files: Outgoing['files']): Outgoing {
+    return { role: d.role, channel: d.channel, kind: d.kind, title: d.title, body: d.body, answers: d.answers, options: d.options, files, ref: d.ref, thread: d.thread, triedAt: d.triedAt, trace: d.trace }
+  }
+
+  private name(d: SavedDraft): string {
+    return `${DRAFT_LABEL[d.kind]} by ${d.by} on ${CHANNELS[d.channel]?.name ?? d.channel}`
+  }
+
+  private out(d: SavedDraft, sent: Sent, by: Draft['approvedBy']): void {
+    const url = sent.url && URL.canParse(sent.url) && new URL(sent.url).protocol === 'https:' ? sent.url : null
+    Object.assign(d, { status: 'sent', reason: sent.note ? scrub(sent.note, this.secrets()) : null, approval: null, sentAt: Date.now(), url, trace: null })
+    this.data.out.push(this.content(d))
+    const item = d.answers && this.data.items.find((i) => i.id === d.answers)
+    if (item) item.handledAt ??= Date.now()
+    this.event({ what: 'sent', channel: d.channel, role: d.role, by: d.by, approvedBy: by, text: `${this.name(d)} is out.`, url })
+  }
+
+  private unknown(d: SavedDraft, why: string): void {
+    Object.assign(d, { status: 'unknown', approval: null, reason: `${why} It may have gone out. Look there, then say whether it did.` })
+    this.event({ what: 'unknown', channel: d.channel, role: d.role, by: d.by, approvedBy: d.approvedBy, text: `${this.name(d)}: it isn’t clear whether it went out.` })
+  }
+
+  private pause(c: SavedConnection, why: string): void {
+    c.autoPaused = why
+    this.event({ what: 'paused', channel: c.channel, role: c.role, text: `Nothing is published automatically on ${CHANNELS[c.channel].name} until you let it go on: ${why}` })
+  }
+
+  /** Whether an unclear one is there after all. Only looks; sending again is never decided here. */
+  private async lookFor(d: SavedDraft, inside = false): Promise<boolean> {
+    const c = this.connection(d.connection)
+    const adapter = ADAPTERS[d.channel]
+    if (!c || c.expired || !adapter?.find) return false
+    const { list: files, close } = attach(d.files)
+    const work = () => adapter.find!(this.line(c), this.outgoing(d, files)).catch(() => null)
+    const got = await (inside ? work() : this.inLane(c.id, work))
+    await close()
+    if (!got || d.status !== 'unknown') return false
+    this.out(d, got, d.approvedBy)
+    this.changed()
+    return true
+  }
+
+  /* ---------- Picked or automatic ---------- */
+
+  /** What the user would agree to. */
+  async offer(role: Role, ids: string[]): Promise<ConsentOffer> {
+    await this.ready()
+    return this.offerNow(role, ids)
+  }
+
+  private offerNow(role: Role, ids: string[]): ConsentOffer & { parts: SavedConsent[] } {
+    if (!ROLES_OUT.includes(role) || !Array.isArray(ids)) throw new Error('Say who it’s for.')
+    const left: ConsentOffer['left'] = []
+    const parts: Omit<SavedConsent, 'text' | 'at'>[] = []
+    for (const id of [...new Set(ids)].sort()) {
+      const c = this.connection(id)
+      const info = CHANNELS[c?.channel ?? String(id).split(':')[0]]
+      if (!info) continue
+      const kinds = c && !c.expired ? this.possible(role, c) : []
+      if (!c || !kinds.length) {
+        left.push({ channel: info.id, why: info.level !== 'automatic' ? info.why : !c || c.expired ? 'It isn’t connected.' : `${roleName(role)} has nothing to publish there with this connection.` })
+        continue
+      }
+      parts.push({ role, connection: id, kinds, who: c.who.id, terms: this.terms(role, c) })
+    }
+    const text = parts.length
+      ? `${roleName(role)} publishes for the project “${this.world.project().name}” without asking you. ${role === 'marketing' ? 'An AI writes the texts and chooses the pictures and videos' : 'An AI writes the texts'}, and other people see them right away:\n${parts.map((p) => p.terms).join('\n')}${role === 'support' ? `\n${REPORTS_TERM}` : ''}${pagesTerm(this.data.pages)}\nA text waits for you first when it has something unusual in it: a link that leads outside the project’s own pages (issues, pull requests and discussions in your own GitHub repository count as yours, although other people write there, too), a Bitcoin or Ethereum address, a phone number, a mention of somebody other than the person it answers, an e-mail address, a path of this computer, the name of a private repository or HTML, or when it says nearly the same as a recent one.\nYou can stop this at any time. What’s out by then stays out.`
+      : ''
+    return { role, text, connections: parts.map((p) => p.connection), left, stamp: hash([this.id, role, text, parts.map((p) => [p.connection, p.who, p.kinds])]), parts: parts.map((p) => ({ ...p, text, at: 0 })) }
+  }
+
+  /** "picked", or "auto" for the connections of an offer the user agreed to. */
+  async setMode(role: Role, mode: Mode, ids: string[] = [], stamp = ''): Promise<void> {
+    await this.ready()
+    if (!ROLES_OUT.includes(role)) throw new Error('Say who it’s for.')
+    if (mode === 'auto') {
+      const { parts, stamp: now } = this.offerNow(role, ids)
+      if (!parts.length) throw new Error('None of these channels can be automatic.')
+      if (stamp !== now) throw new Error('Something changed since you read this. Read it again before you agree.')
+      this.data.consents = [...this.data.consents.filter((c) => c.role !== role), ...parts.map((p) => ({ ...p, at: Date.now() }))]
+      this.event({ what: 'mode', role, text: `You turned on automatic publishing for ${theRole(role)}: ${list(parts.map((p) => CHANNELS[this.connection(p.connection)!.channel].name))}.` })
+    } else {
+      this.data.consents = this.data.consents.filter((c) => c.role !== role)
+      if (this.data.modes[role] === 'auto') this.event({ what: 'mode', role, text: `${roleName(role)} asks you before publishing again.` })
+    }
+    this.data.modes = { ...this.data.modes, [role]: mode === 'auto' ? 'auto' : 'picked' }
+    this.sweep()
+    this.changed()
+    this.wake()
+  }
+
+  /**
+   * The project's own pages, one address per line. With "auto" on, a page more is a text more that can go
+   * out unasked: then nothing is saved yet, and this returns what the user has to agree to. Their answer
+   * comes back as `stamp`.
+   */
+  async setPages(lines: string[], stamp = ''): Promise<{ text: string; stamp: string } | null> {
+    await this.ready()
+    const pages = pagesOf(lines)
+    const added = pages.filter((p) => !this.data.pages.includes(p))
+    const roles = ROLES_OUT.filter((r) => this.data.modes[r] === 'auto' && this.data.consents.some((c) => c.role === r))
+    if (added.length && roles.length) {
+      const text = `${list(roles.map((r, i) => (i ? theRole(r) : roleName(r))))} can then publish links to ${added.length === 1 ? 'this page' : 'these pages'}, and to everything below, without asking you:\n${added.join('\n')}`
+      const now = hash([this.id, text, pages])
+      if (stamp !== now) return { text, stamp: now }
+    }
+    const before = pagesTerm(this.data.pages)
+    if (pages.join() === this.data.pages.join()) return null
+    this.data.pages = pages
+    for (const c of this.data.consents) c.text = c.text.replace(before, '').replace('\nA text waits', () => `${pagesTerm(pages)}\nA text waits`)
+    // What's on its way with a link to a page that isn't there any more.
+    for (const d of this.data.drafts) {
+      const odd = d.status === 'approved' && d.approval?.by === 'consent' ? this.odd(d) : null
+      if (odd) this.back(d, odd)
+    }
+    this.event({ what: 'mode', text: pages.length ? `You set the project’s own pages: ${pages.join(', ')}` : 'You removed the project’s own pages.' })
+    this.changed()
+    return null
+  }
+
+  /** Let a channel go on after something went wrong in "auto". */
+  async resume(id: string): Promise<void> {
+    await this.ready()
+    this.need(id).autoPaused = null
+    this.changed()
+    this.wake()
+  }
+
+  async aiNote(id: string, on: boolean): Promise<void> {
+    await this.ready()
+    const c = this.need(id)
+    if (!on && CHANNELS[c.channel].ai.required) throw new Error(`${CHANNELS[c.channel].name} wants texts by an AI to say so.`)
+    if (c.aiNote === on) return
+    c.aiNote = on
+    // What the user agreed to says whether there's a notice.
+    if (this.data.consents.some((x) => x.connection === id)) this.event({ what: 'mode', channel: c.channel, role: c.role, text: `You turned the AI notice ${on ? 'on' : 'off'} on ${CHANNELS[c.channel].name}.` })
+    this.checkConsents()
+    this.sweep()
+    this.changed()
+  }
+
+  /* ---------- Reports to the team ---------- */
+
+  /** It waits for the user, or for its session when they agreed to that. */
+  async report(by: string, input: ReportInput): Promise<{ id: string; status: 'waits for the user' | 'gets a session' }> {
+    await this.ready()
+    const item = this.data.items.find((i) => i.id === input?.source)
+    if (!item) throw new Error('What this is about is no longer here.')
+    if (!['bug', 'question', 'idea'].includes(input.kind)) throw new Error('It has to be a bug, a question or an idea.')
+    if (this.data.reports.filter((r) => r.status === 'waiting').length >= MAX_WAITING) throw new Error('Too many reports wait for the user already.')
+    const text = (k: keyof typeof REPORT_MAX) => {
+      const t = clean(String(input[k] ?? '')).trim()
+      if (t.length > REPORT_MAX[k]) throw new Error(`“${k}” can have ${REPORT_MAX[k]} characters at most.`)
+      if (hasSecret(t, this.secrets())) throw new SecretError()
+      return untrusted(t, REPORT_MAX[k])
+    }
+    const r: ProblemReport = { id: randomUUID(), kind: input.kind, version: text('version'), steps: text('steps'), expected: text('expected'), actual: text('actual'), source: item.id, sourceUrl: item.url, channel: item.channel, by, createdAt: Date.now(), status: 'waiting', decidedAt: null, releasedBy: null, work: null }
+    this.data.reports.unshift(r)
+    const auto = this.data.modes.support === 'auto' && this.data.consents.some((c) => c.role === 'support' && c.text.includes(REPORTS_TERM)) && this.queue.queued < MAX_QUEUED
+    if (auto) this.release(r, 'consent')
+    this.changed()
+    return { id: r.id, status: auto ? 'gets a session' : 'waits for the user' }
+  }
+
+  async decide(id: string, release: boolean): Promise<void> {
+    await this.ready()
+    const r = this.data.reports.find((x) => x.id === id)
+    if (r?.status !== 'waiting') throw new Error('This report no longer waits.')
+    if (release && !this.data.items.some((i) => i.id === r.source)) throw new Error('What this is about is no longer here.')
+    if (release) this.release(r, 'you')
+    else Object.assign(r, { status: 'dismissed', decidedAt: Date.now() })
+    this.changed()
+  }
+
+  private release(r: ProblemReport, by: 'you' | 'consent'): void {
+    Object.assign(r, { status: 'released', decidedAt: Date.now(), releasedBy: by })
+    this.queue.queue(r)
+  }
+
+  async pauseReports(on: boolean): Promise<void> {
+    await this.ready()
+    this.queue.pause(on)
+  }
+
+  async tryReport(id: string): Promise<void> {
+    await this.ready()
+    this.queue.again(id)
+  }
+
+  async copyReport(id: string): Promise<void> {
+    await this.ready()
+    this.world.copy(this.queue.text(id))
+  }
+
+  async reportDiff(id: string): Promise<ReportDiff> {
+    await this.ready()
+    return this.queue.diff(id)
+  }
+
+  /** What changed as a patch, on the clipboard. */
+  async copyDiff(id: string): Promise<void> {
+    await this.ready()
+    this.world.copy(await this.queue.patch(id))
+  }
+
+  /** See ReportQueue.shut. */
+  async shut(path: string): Promise<string | null | undefined> {
+    await this.ready()
+    return this.queue.shut(path)
+  }
+
+  async mergeReport(id: string, stamp: string): Promise<void> {
+    await this.ready()
+    await this.queue.merge(id, stamp)
+  }
+
+  async dropReport(id: string): Promise<void> {
+    await this.ready()
+    await this.queue.drop(id)
+  }
+
+  /** What a session is up to that works on something from outside. False when it isn't one of this project's. */
+  session(rt: SessionRuntime): boolean {
+    return this.loaded && this.queue.follow(rt)
+  }
+
+  /* ---------- From time to time ---------- */
+
+  /** Once a minute, and after starting. */
+  async tick(): Promise<void> {
+    await this.load()
+    if (this.blocked || this.closed) return
+    const before = this.data.items.length + this.data.reports.length
+    this.tidy()
+    this.sweep()
+    if (this.data.items.length + this.data.reports.length !== before) this.changed()
+    const now = Date.now()
+    for (const c of this.data.connections) {
+      if (ADAPTERS[c.channel]?.read && !c.expired && now > (c.readAt ?? 0) + READ_EVERY && now > c.retryAt && now > (c.pausedUntil ?? 0)) await this.look(c)
+    }
+    this.wake()
+    await this.queue.tick()
+  }
+
+  /** After starting: what became of the ones that were going out when Switchboard ended. */
+  async lookBack(): Promise<void> {
+    await this.load()
+    for (const d of this.data.drafts.filter((x) => x.status === 'unknown')) await this.lookFor(d)
+  }
+
+  stopChanged(): void {
+    void this.load().then(() => {
+      this.tell()
+      this.wake()
+      if (this.loaded) this.queue.stopChanged()
+    }, () => {})
+  }
+
+  /** Before Switchboard ends. */
+  settled(): Promise<unknown> {
+    return this.writing
+  }
+}
+
+/** Says nothing about what was found, because this goes to an agent. */
+class SecretError extends Error {
+  constructor() {
+    super('There’s something in it that looks like a key or a password. Take it out.')
+  }
+}
+
+const bearer = (c: SavedConnection): Record<string, string> => {
+  const token = c.tokens?.access ?? c.fields.token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}

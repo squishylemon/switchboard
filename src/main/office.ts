@@ -5,16 +5,20 @@
 // Money is counted in tokens. The ones its sessions use are the studio's income. Wages, rent and
 // everything it buys come out of that. None of it ever stops a prompt: a studio in debt still works.
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join } from 'node:path'
 import {
-  answerTo, applicantAnswer, askOf, bondKey, BUILDINGS, canCompact, cantPlace, CAR, dayOf, fairRate, findSpot, floorOf, FLOORS, GEAR, hireCost, hourScore, isWorkTime, ITEM, managerRate, MANAGER, MAX_AWARDS, MIN_PAYDAY, modPrice, moodOf, nextWant, NO_DAY, NO_MODS, NOBODY,
-  OVERTIME, owed, pieceCost, reserveOf, ROLE, roleName, rollWorkspace, SAFE_LEVELS, SELL, STARTER, wantsRaise, WALLS, workdayMs, YOU,
-  type Answer, type CarMod, type ChatKind, type Day, type Feedback, type Job, type JobStatus, type Live, type NetEntry, type News, type OfficeState, type Own, type Piece, type Placed, type Portfolio, type Repo, type RepoText, type Screen, type Thought, type Trait, type Worker, type Workspace
+  answerTo, applicantAnswer, askOf, bondKey, BUILDINGS, canCompact, cantPlace, CAR, CLAUDES_CAR_PAUSE, CLAUDES_PAUSE, CLAUDES_SHARE, claudesNow, claudesSpare, claudesWants, dayOf, dice, fairRate, findSpot, floorOf, FLOORS, GEAR, hireCost, hourScore, isWorkTime, ITEM, managerRate, MANAGER, MAX_AWARDS, MIN_PAYDAY, modPrice, moodOf, nextWant, NO_DAY, NO_MODS, NOBODY,
+  OVERTIME, owed, pieceCost, reserveOf, ROLE, roleName, outreachRole, rollWorkspace, SAFE_LEVELS, SELL, STARTER, wantsRaise, WALLS, workdayMs, YOU,
+  type Answer, type CarMod, type ChatKind, type Day, type Feedback, type Job, type JobStatus, type Live, type NetEntry, type News, type OfficeState, type Own, type Piece, type Placed, type Portfolio, type Repo, type RepoText, type Screen, type Thought, type Trait, type Want, type Worker, type Workspace
 } from '../shared/office'
+import { DECOR, stampOf, type Plan } from '../shared/arrange'
 import { devicesOf } from '../shared/devices'
+import { DRAFT_KINDS, type Role as OutreachRole } from '../shared/outreach'
+import { toolLabel } from '../shared/connectors'
 import { AGENT_TOOLS, basename, COMMAND_TOOLS, doingOf, EDIT_TOOLS, editLines, toolSummary, type Doing } from '../shared/tools'
-import type { AgentRun, SessionRuntime, TranscriptItem } from '../shared/types'
+import { christmasOf, FROM_TEAM, MAX_EACH, PRESENT, PRESENTS, type Gift } from '../shared/gifts'
+import type { AgentRun, Project, SessionRuntime, TranscriptItem } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { emit } from './events'
 import { log } from './log'
@@ -23,11 +27,15 @@ import { asCandidate, asCar, asHours, asLook, asMods, asPiece, asRate, asTerms, 
 import { asWorkspace, designDesk } from './officeDesk'
 import { sessionTokens, tokensOf } from './officeHistory'
 import { NetLog } from './officeNet'
-import { outermost, portfolioOf, record, repoOf, textOf } from './officeRepo'
-import { asSaved, fresh, hourOf, KEEP_CHAT, KEEP_NOTES, withBasics, type Saved } from './officeSave'
+import { isSecret, outermost, portfolioOf, record, repoOf, textOf } from './officeRepo'
+import { bringBack, keepBefore, retire } from './officeFiles'
+import { asSaved, fresh, hourOf, KEEP_CHAT, KEEP_GIFTS, KEEP_NOTES, withBasics, type Saved } from './officeSave'
 import { BIG_CHANGE, NOTES_A_JOB, notesIn, passedOn, QUIET, STUCK_AT, testResult, WAITS_LONG } from './officeTalk'
-import { agentName, atTheDesk, brief, couldHelp, GOODBYE, handSomeOver, LEFT, LONG_JOB_MS, notYourJob, personnelFile, placed, Places, teamOf, tooNew, type Team } from './officeTeam'
+import { agentName, atTheDesk, brief, couldHelp, GOODBYE, GUARDED, handSomeOver, LEFT, LONG_JOB_MS, notYourJob, personnelFile, placed, Places, teamOf, tooNew, type Team } from './officeTeam'
+import { deny, instead, isOurs, LOOKS, refusal, safeLook, SERVER, toolsOf, using, withoutSecrets, type OutreachAgents } from './outreach/agents'
 import { store } from './store'
+import { plainCall, whereTo } from './ours'
+import { askFirst, guardStrangers, lateWords, noteStranger, strangersIn, toStranger } from './strangers'
 
 const M = 1e6
 const HOUR = 3_600_000
@@ -59,6 +67,10 @@ export interface OfficeWorld {
   allSessions: () => string[]
   /** The folder a session works in; '' when nobody knows. */
   cwdOf: (sessionId: string) => string
+  /** The project a session is in. */
+  projectOf: (sessionId: string) => Project | undefined
+  /** The tools of Marketing and Support. */
+  outreach: OutreachAgents
   /** Its name, team or work changed. */
   changed: () => void
 }
@@ -97,6 +109,8 @@ interface Shift {
   noted: number
 }
 
+/** What Claude Code answers when the user's rules don't allow a call: nobody is asked then. */
+const RULED_OUT = /^(?:Permission to use .{1,2000}? has been denied|WebFetch denied access to |(?:<tool_use_error>)?(?:Error: )?No such tool available)/s
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
 const bound = (v: number) => Math.max(0, Math.min(100, v))
 const amount = (n: number) => (n >= 999.5e6 ? `${Math.round(n / 1e8) / 10}B` : n >= 999_500 ? `${Math.round(n / 1e5) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`)
@@ -129,32 +143,26 @@ export class Office {
   /** When somebody last wrote a kind of message to the manager. */
   private said = new Map<string, number>()
   readonly net = new NetLog()
+  /** Tool calls that wait for permission or were denied: they use nothing, whatever they were going to do. */
+  private held = new Set<string>()
   private ticker: NodeJS.Timeout
 
   constructor(private place: OfficePlace, private world: OfficeWorld) {
     const now = Date.now()
     this.data = fresh(now)
-    if (existsSync(place.file)) {
-      try {
-        const raw = JSON.parse(readFileSync(place.file, 'utf8'))
-        const old = raw.version !== 2
-        if (old) this.backup()
-        this.data = asSaved(raw, now, old ? world.allSessions() : [])
-        if (!this.data.founded) throw new Error('there’s no studio in it')
-        if (old) log({ kind: 'info', summary: `Office: “${this.data.name}” moved to the new books. The file from before is kept next to it` })
-      } catch (e) {
-        // Keep the file: it may be possible to repair by hand.
-        this.data = fresh(now)
-        log({ kind: 'warn', summary: `The studio’s file couldn’t be read, so it starts empty: ${(e as Error).message}` })
-        try {
-          renameSync(place.file, `${place.file}.broken-${now}`)
-        } catch (x) {
-          log({ kind: 'warn', summary: `Couldn’t put the studio’s old file aside: ${(x as Error).message}` })
-        }
-      }
+    const damaged = existsSync(place.file) && !this.load(now)
+    // An older version puts a studio aside when it doesn't know somebody's role.
+    const back = this.data.founded ? null : bringBack(place.file)
+    if (back && this.load(now)) {
+      const text = damaged ? `The studio’s file was damaged, so the studio is back as it was on ${new Date(back.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Anything newer is missing, but the damaged file is kept` : 'The studio is back. An older Switchboard couldn’t read its file and had only put it aside'
+      this.news('money', text)
+      log({ kind: 'info', summary: `Office: “${this.data.name}”. ${text} (${back.path})` })
+      this.flush()
     }
     // Nothing runs across a restart.
     for (const j of this.data.jobs) if (j.status === 'running') Object.assign(j, { status: 'stopped', endedAt: j.endedAt ?? j.startedAt })
+    for (const j of this.data.jobs) if (j.outreach === 'support' && j.agentId) noteStranger(j.sessionId, j.agentId)
+    this.forgetOutreach()
     for (const w of this.data.workers) for (const f of w.feedback) if (f.reached === 'waiting') f.reached = 'next'
     this.ticker = setInterval(() => this.safely(() => this.tick()), TICK_MS)
     this.ticker.unref()
@@ -169,14 +177,57 @@ export class Office {
     }
   }
 
-  /** Copy the file of an older version before anything touches it. */
-  private backup(): void {
-    const to = this.place.file.replace(/\.json$/, '-before-0.4.json')
+  /** Read the studio's file. False if it's damaged: then it has been put aside. */
+  private load(now: number): boolean {
+    const { file } = this.place
+    let text: string
     try {
-      copyFileSync(this.place.file, existsSync(to) ? to.replace(/\.json$/, `-${Date.now()}.json`) : to)
+      text = readFileSync(file, 'utf8')
     } catch (e) {
-      // No reason to start with an empty studio.
-      log({ kind: 'warn', summary: `Couldn’t copy the studio’s file from before: ${(e as Error).message}` })
+      // Something else may have it open: that's no damage, and the next start tries again.
+      log({ kind: 'warn', summary: `The studio’s file can’t be opened right now: ${(e as Error).message}` })
+      return true
+    }
+    try {
+      const raw = JSON.parse(text)
+      const old = raw.version !== 2
+      // 0.4.0 writes version 2 as well, but knows no presents. What it doesn't know it leaves in.
+      if (old) keepBefore(file, '0.4')
+      else if (raw.founded && !('gifts' in raw)) keepBefore(file, '0.4.1')
+      this.data = asSaved(raw, now, old ? this.world.allSessions() : [])
+      if (!this.data.founded) throw new Error('there’s no studio in it')
+      if (old) log({ kind: 'info', summary: `Office: “${this.data.name}” moved to the new books. The file from before is kept next to it` })
+      return true
+    } catch (e) {
+      // Keep the file: it may be possible to repair by hand.
+      this.data = fresh(now)
+      log({ kind: 'warn', summary: `The studio’s file couldn’t be read, so it’s put aside: ${(e as Error).message}` })
+      try {
+        renameSync(file, `${file}.broken-${now}`)
+      } catch (x) {
+        log({ kind: 'warn', summary: `Couldn’t put the studio’s old file aside: ${(x as Error).message}` })
+      }
+      return false
+    }
+  }
+
+  /** Books from before this was left out can quote messages and drafts (see `quiet`). */
+  private forgetOutreach(): void {
+    const jobs = new Set(this.data.jobs.map((j) => j.id))
+    const theirs = this.data.jobs.filter((j) => j.outreach)
+    for (const j of theirs) if (!KEPT.test(j.report)) j.report = ''
+    const ids = new Set(theirs.map((j) => j.id))
+    for (const w of this.data.workers) {
+      const role = outreachRole(w.role)
+      if (!role && !theirs.some((j) => j.worker === w.id)) continue
+      const all = this.thoughtsOf(w.id)
+      // A job that's no longer in the books was one of these if that's what they are.
+      const left = all.filter((t) => !ids.has(t.jobId) && (!role || jobs.has(t.jobId)))
+      if (left.length === all.length) continue
+      this.thoughts.set(w.id, left)
+      this.unsaved.add(w.id)
+      w.papers = Math.min(w.papers, left.length)
+      this.save()
     }
   }
 
@@ -211,10 +262,11 @@ export class Office {
     this.saveTimer = { at, timer: setTimeout(() => this.flush(), within) }
   }
 
-  flush(): void {
+  /** False when it couldn't be saved. It's tried again. */
+  flush(): boolean {
     if (this.saveTimer) clearTimeout(this.saveTimer.timer)
     this.saveTimer = null
-    if (!this.data.founded) return
+    if (!this.data.founded) return true
     const write = (file: string, data: unknown) => {
       writeFileSync(file + '.tmp', JSON.stringify(data))
       renameSync(file + '.tmp', file)
@@ -225,9 +277,11 @@ export class Office {
       if (this.unsaved.size) mkdirSync(this.place.thoughts, { recursive: true })
       for (const id of this.unsaved) write(this.thoughtsFile(id), this.thoughts.get(id) ?? [])
       this.unsaved.clear()
+      return true
     } catch (e) {
       log({ kind: 'warn', summary: `Couldn’t save the studio: ${(e as Error).message}` })
       this.save(15_000)
+      return false
     }
   }
 
@@ -236,10 +290,13 @@ export class Office {
     this.flush()
     const old = this.place
     this.place = place
-    this.flush()
+    const saved = this.flush()
     try {
+      // The only file there is.
+      if (!saved) throw new Error('it can’t be saved in its new place')
       if (existsSync(old.thoughts)) renameSync(old.thoughts, place.thoughts)
       rmSync(old.file, { force: true })
+      retire(old.file, this.data.founded)
     } catch (e) {
       log({ kind: 'warn', summary: `Couldn’t move all of the studio’s files: ${(e as Error).message}` })
     }
@@ -250,8 +307,12 @@ export class Office {
   private thoughtsFile = (id: string) => join(this.place.thoughts, `thoughts-${id}.json`)
 
   state(): OfficeState {
-    const { version: _v, countedTo: _c, seen: _s, left: _l, hour: _h, edits: _e, ...s } = this.data
-    return { id: this.place.id, ...s, jobs: s.jobs.map((j) => ({ ...j, brief: '', report: clip(j.report, 200) })) }
+    const { version: _v, countedTo: _c, seen: _s, left: _l, hour: _h, edits: _e, undo, gifts, ...s } = this.data
+    // What was sold since then doesn't come back.
+    const added = undo ? s.items.filter((p) => undo.added.includes(p.id)) : []
+    // What's in the player's own presents is a surprise.
+    const list = gifts.list.map((g) => (g.to === YOU && !g.given ? { ...g, present: '' } : g))
+    return { id: this.place.id, ...s, gifts: { year: christmasOf(new Date()), list }, arranged: undo && { at: undo.at, added: added.map((p) => p.id), cost: priceOf(added) }, jobs: s.jobs.map((j) => ({ ...j, brief: '', report: clip(j.report, 200) })) }
   }
 
   liveNow(): Record<string, Live> {
@@ -333,10 +394,15 @@ export class Office {
       day.upkeep += BUILDINGS[d.tier].upkeep * share
       this.raises(now)
     }
+    this.christmas(now)
     this.award(now)
     this.longWaits(now)
     if (now >= d.incomeAt) this.deliver(now)
-    if (this.watching) return this.changed(500)
+    if (this.watching) {
+      // With little owed there's nobody to pay, and so nobody who would end this payday.
+      this.payday()
+      return this.changed(500)
+    }
     // Nobody is there to carry it in, or to hand out the pay.
     d.funds += d.delivery
     d.delivery = 0
@@ -419,18 +485,18 @@ export class Office {
     if (!w?.owed) return 0
     const n = this.hand(w)
     this.settled.set(id, Date.now())
-    this.shopping(w, w.id, w.name, w.traits)
+    this.shopping(w)
     this.payday()
     this.changed()
     return n
   }
 
-  private hand(p: Pick<Worker, 'owed' | 'paid' | 'savings'>): number {
+  private hand(p: Pick<Worker, 'owed' | 'paid' | 'savings'>, share = SAVE_SHARE): number {
     const n = p.owed
     this.take(n)
     p.owed = 0
     p.paid += n
-    p.savings += n * SAVE_SHARE
+    p.savings += n * share
     return n
   }
 
@@ -440,8 +506,8 @@ export class Office {
     const rent = d.rent
     d.rent = 0
     this.take(rent)
-    const wage = this.hand(d.manager)
-    if (wage) this.shopping(d.manager, MANAGER, 'Claude', CLAUDE_LIKES)
+    const wage = this.hand(d.manager, CLAUDES_SHARE)
+    if (wage) this.claudeShops()
     this.settled.set('', Date.now())
     const back = Math.min(d.loan, Math.max(0, d.funds))
     d.loan -= back
@@ -480,20 +546,26 @@ export class Office {
   /** Open the studio. What its sessions used so far is in the safe; a new session starts with nothing. */
   async found(name: string): Promise<void> {
     if (this.data.founded || this.opening) return
-    if (existsSync(this.place.file)) throw new Error('This studio is there already, but its file couldn’t be read. Start Switchboard again to have another try.')
+    if (existsSync(this.place.file)) throw new Error('There’s already a studio here, but its file couldn’t be opened. Nothing is lost. Close Switchboard and open it again to try once more.')
     this.opening = true
     try {
       const sessions = this.world.sessionsOf(this.place.id)
       let funds = 0
       for (const id of sessions) funds += await this.before(id)
       const now = Date.now()
+      const empty = this.data
       this.data = {
         ...fresh(now), founded: now, name: words(name, 24) || 'My studio', funds, seen: sessions, left: this.data.left,
         items: STARTER.map((p) => ({ ...p, id: newId() }))
       }
       this.news('money', `${this.data.name} opened its doors`)
+      if (!this.flush()) {
+        clearTimeout(this.saveTimer!.timer)
+        this.saveTimer = null
+        this.data = empty
+        throw new Error(`The new studio couldn’t be saved, so it wasn’t opened. Nothing is lost. Check that the disk isn’t full and that Switchboard may write to ${dirname(this.place.file)}, then try again.`)
+      }
       this.changed()
-      this.flush()
     } finally {
       this.opening = false
     }
@@ -505,6 +577,7 @@ export class Office {
     for (const w of this.data.workers) rmSync(this.thoughtsFile(w.id), { force: true })
     rmSync(this.thoughtsFile(MANAGER), { force: true })
     rmSync(this.place.file, { force: true })
+    retire(this.place.file, this.data.founded)
     // Claude in its sessions still thinks it has a team.
     this.data = { ...fresh(Date.now()), left: [...new Set([...this.data.left, ...this.data.sessions])].slice(-100) }
     this.live.clear()
@@ -593,6 +666,73 @@ export class Office {
     this.changed()
   }
 
+  /**
+   * Apply a plan from shared/arrange.ts: all of it or nothing. The window only says where things go;
+   * what they are and cost is worked out here. Desks keep their cables, since whoever moves them plugs
+   * them in again. Returns what was bought.
+   */
+  arrange(raw: unknown): Placed[] {
+    const d = this.data
+    const plan = raw as Partial<Plan> | null
+    if (!Array.isArray(plan?.items) || !Array.isArray(plan.add)) throw new Error('That isn’t a plan for an office.')
+    if (plan.from !== stampOf(d.items, d.tier)) throw new Error('The office has changed since this plan was made. Make a new one.')
+    const to = new Map(plan.items.map((p) => [p?.id, p]))
+    if (to.size !== plan.items.length || to.size !== d.items.length) throw new Error('That plan doesn’t have everything in it that’s in the office.')
+    const known = (p: Pick<Placed, 'item'>) => Object.hasOwn(ITEM, p.item)
+    const moved = d.items.map((p): Placed => {
+      const q = to.get(p.id)
+      if (!q || q.item !== p.item || q.tint !== p.tint || q.worker !== p.worker) throw new Error('That plan doesn’t have everything in it that’s in the office.')
+      // What a newer version put there stays where it is.
+      return known(p) ? { ...p, ...spotIn(p.item, q), tint: p.tint } : p
+    })
+    const added = plan.add.map((p): Placed => {
+      const it = known(p ?? { item: '' }) ? ITEM[p.item] : null
+      if (!it || it.fixed || !DECOR.includes(it.kind)) throw new Error('That isn’t for sale.')
+      return { id: newId(), item: it.id, ...spotIn(it.id, p) }
+    })
+    const all = [...moved, ...added]
+    const there = all.filter(known)
+    for (const p of there) {
+      const why = cantPlace(p, there, d.tier, p.id)
+      if (why) throw new Error(why)
+    }
+    if (!added.length && stampOf(moved, d.tier) === plan.from) return []
+    const cost = priceOf(added)
+    if (cost) this.spend(cost, 'The new décor')
+    d.undo = { at: Date.now(), added: added.map((p) => p.id), cost, before: d.items.map(({ id, x, y, turn }) => ({ id, x, y, turn })) }
+    d.items = all
+    this.news('shop', `${d.name} was rearranged`)
+    this.changed()
+    // The view takes a while to act it out, but it's done.
+    this.flush()
+    return added
+  }
+
+  /**
+   * Put everything back to where it was before the last plan. Its décor goes back to the shop for the
+   * full price; what was sold since then is gone, and what was bought since then stays where it is.
+   * Returns what came back into the safe.
+   */
+  undoArrange(): number {
+    const d = this.data
+    const u = d.undo
+    if (!u) throw new Error('There’s nothing to undo.')
+    const was = new Map(u.before.map((p) => [p.id, p]))
+    const back = d.items.filter((p) => u.added.includes(p.id))
+    const items = d.items.filter((p) => !back.includes(p)).map((p): Placed => ({ ...p, ...was.get(p.id) }))
+    const there = items.filter((p) => Object.hasOwn(ITEM, p.item))
+    const newer = there.find((p) => !was.has(p.id) && cantPlace(p, there, d.tier, p.id))
+    if (newer) throw new Error(`The ${ITEM[newer.item].name.toLowerCase()} from after that is in the way. Move it first.`)
+    const refund = priceOf(back)
+    d.items = items
+    d.undo = null
+    d.funds += refund
+    this.day().shop -= refund
+    this.changed()
+    this.flush()
+    return refund
+  }
+
   /** Put up wallpaper or lay a floor, buying it first if need be. */
   decorate(what: 'wall' | 'floor', n: number): void {
     const d = this.data
@@ -618,6 +758,8 @@ export class Office {
     for (const p of moved) p.y = to.y
     this.unplug(moved.map((p) => p.id))
     d.items = withBasics(d.items, d.tier)
+    // The old layout was for the old walls.
+    d.undo = null
     this.news('shop', `The studio moved up: ${next.name}`)
     this.changed()
   }
@@ -636,15 +778,15 @@ export class Office {
     n.wired = n.wired.filter((w) => !ids.includes(w))
   }
 
-  /* ---------- What the player buys for themselves and Claude ---------- */
+  /* ---------- What the player buys for themselves ---------- */
 
   private own(who: unknown): Own {
-    if (who !== 'you' && who !== MANAGER) throw new Error('They buy their own things.')
-    return who === 'you' ? this.data.mine : this.data.manager
+    if (who !== 'you') throw new Error('They buy their own things.')
+    return this.data.mine
   }
 
   /** One piece of a desk, the way `look` has it. New colours for something they have are free. */
-  gear(who: 'you' | typeof MANAGER, piece: Piece, look: Partial<Workspace>): void {
+  gear(who: 'you', piece: Piece, look: Partial<Workspace>): void {
     const o = this.own(who)
     const p = asPiece(piece)
     const all = asWorkspace(look, o.wish)
@@ -658,21 +800,22 @@ export class Office {
   }
 
   /** Another car, without the old one's extras, or a new colour for this one, which is free. */
-  car(who: 'you' | typeof MANAGER, spec: unknown): void {
+  car(who: 'you', spec: unknown): void {
     const o = this.own(who)
+    if (!Object.hasOwn(CAR, String((spec as any)?.model))) throw new Error('That car isn’t for sale.')
     const car = asCar(spec)
     const model = CAR[car.model!]
     if (model.id === o.car.model) o.car = { ...car, mods: o.car.mods }
     else {
       this.spend(model.price, `The ${model.name}`)
       o.car = car
-      this.news('car', who === 'you' ? `You bought a ${model.name}` : `You gave Claude a ${model.name}`, who === 'you' ? null : MANAGER)
+      this.news('car', `You bought a ${model.name}`)
     }
     this.changed()
   }
 
   /** Extras for a car. Taking one off is free. */
-  tune(who: 'you' | typeof MANAGER, raw: unknown): void {
+  tune(who: 'you', raw: unknown): void {
     const o = this.own(who)
     const now = o.car.mods ?? NO_MODS
     const mods = asMods(raw)
@@ -680,6 +823,106 @@ export class Office {
     if (cost) this.spend(cost, 'That')
     o.car = { ...o.car, mods: { ...now, ...mods } }
     this.changed()
+  }
+
+  /* ---------- Christmas ---------- */
+
+  /** The team's presents for the player, once each Christmas; and after it, whatever is left under the tree finds its owner. */
+  private christmas(now: number): void {
+    const { gifts, founded, workers } = this.data
+    const year = christmasOf(new Date(now))
+    const late = gifts.list.filter((g) => !g.given && g.year !== year)
+    for (const g of late) this.receive(g, now)
+    if (late.length) this.news('shop', late.length > 1 ? 'The presents left under the tree were handed out' : 'The present left under the tree was handed over')
+    // Every year is written down, so that no change of the PC's clock brings the same ones twice.
+    const team = year !== null && !gifts.years.includes(year)
+    if (team) {
+      gifts.years.push(year)
+      const d = dice((founded % 1e9) + year)
+      const from = [...workers.map((w) => ({ id: w.id, name: w.name })), { id: MANAGER, name: 'Claude' }].map((p) => ({ p, k: d.next() })).sort((a, b) => a.k - b.k)
+      const had = gifts.list.filter((g) => g.to === YOU).map((g) => g.present)
+      // Something new, as long as there is.
+      const what = PRESENTS.map((p) => ({ p, k: d.next() + (had.includes(p.id) ? 1 : 0) })).sort((a, b) => a.k - b.k)
+      for (let i = 0; i < FROM_TEAM; i++) {
+        const { p } = from[i % from.length]
+        this.wrap({ present: what[i].p.id, to: YOU, from: p.id, by: p.name, year }, now)
+      }
+      this.news('shop', 'There are presents for you under the tree')
+    }
+    if (late.length || team) this.keepGifts()
+  }
+
+  private wrap(g: Pick<Gift, 'present' | 'to' | 'from' | 'by' | 'year'>, now: number): Gift {
+    const gift: Gift = { id: newId(), ...g, at: now, given: null }
+    this.data.gifts.list.push(gift)
+    return gift
+  }
+
+  /** Save at once: nobody should pay for or get anything twice. */
+  private keepGifts(): void {
+    const { gifts } = this.data
+    const old = gifts.list.filter((g) => g.given)
+    const gone = new Set(old.slice(0, Math.max(0, old.length - KEEP_GIFTS)))
+    if (gone.size) gifts.list = gifts.list.filter((g) => !gone.has(g))
+    this.changed()
+    this.flush()
+  }
+
+  /** It's theirs now: they're glad about it, more so when it suits them, and a toy goes on their desk if there's room. */
+  private receive(g: Gift, now: number): void {
+    g.given = now
+    const w = this.worker(g.to)
+    const p = Object.hasOwn(PRESENT, g.present) ? PRESENT[g.present] : null
+    const traits = w?.traits ?? (g.to === MANAGER ? CLAUDE_LIKES : [])
+    // Nobody knows what the player likes, but a team that always gets it wrong would be sad. It's kept with the present.
+    if (g.to === YOU ? Math.random() < 2 / 3 : p?.loves.some((t) => traits.includes(t))) g.loved = true
+    if (w) {
+      const n = g.loved ? 14 : 7
+      const left = w.morale ? w.morale.n * (1 - (now - w.morale.at) / (2 * DAY)) : 0
+      if (left < n) w.morale = { at: now, n, why: 'a present' }
+      w.fun = bound(w.fun + n * 2)
+    }
+    const o: Own | undefined = w ?? (g.to === MANAGER ? this.data.manager : g.to === YOU ? this.data.mine : undefined)
+    if (!o || !p?.toy) return
+    // Workers who haven't bought their toys yet still get to choose them. The player's desk may start with this one.
+    const has = o.bought.includes('toys')
+    if (!has && w) return
+    const toys = has ? o.wish.toys : []
+    if (toys.length >= 4 || toys.includes(p.toy)) return
+    o.wish = { ...o.wish, toys: [...toys, p.toy] }
+    if (!has) o.bought = [...o.bought, 'toys']
+  }
+
+  /** A present for somebody, wrapped and under the tree. The same one twice for one person is a double click. */
+  buyGift(present: unknown, to: unknown): Gift {
+    const { gifts } = this.data
+    const now = Date.now()
+    const year = christmasOf(new Date(now))
+    if (year === null) throw new Error('Presents are only for sale at Christmas, from 1 December to 6 January.')
+    const p = Object.hasOwn(PRESENT, String(present)) ? PRESENT[String(present)] : null
+    if (!p) throw new Error('That isn’t for sale.')
+    const name = to === MANAGER ? 'Claude' : this.worker(String(to))?.name
+    if (!this.data.founded || !name) throw new Error('They don’t work here any more.')
+    const theirs = gifts.list.filter((g) => g.to === to && g.year === year)
+    if (theirs.some((g) => g.present === p.id)) throw new Error(`You have ${p.name} for ${name} already.`)
+    if (theirs.length >= MAX_EACH) throw new Error(`${MAX_EACH} presents are enough for ${name} this Christmas.`)
+    this.spend(p.price, 'That present')
+    const g = this.wrap({ present: p.id, to: String(to), from: YOU, by: 'You', year }, now)
+    this.keepGifts()
+    return g
+  }
+
+  /** Hand a present to whoever it's for, or open one of the player's own. */
+  giveGift(id: unknown): Gift {
+    const g = this.data.gifts.list.find((x) => x.id === id)
+    if (!g) throw new Error('That present isn’t there any more.')
+    if (g.given) throw new Error(g.to === YOU ? 'You’ve opened that one already.' : 'They have that one already.')
+    this.receive(g, Date.now())
+    const what = PRESENT[g.present]?.name ?? 'a present'
+    if (g.to === YOU) this.news('shop', `${g.by} gave you ${what}`)
+    else this.news('shop', `You gave ${this.worker(g.to)?.name ?? 'Claude'} ${what}`, g.to)
+    this.keepGifts()
+    return g
   }
 
   /* ---------- People ---------- */
@@ -748,6 +991,8 @@ export class Office {
     this.pay(id)
     const d = this.data
     d.workers = d.workers.filter((x) => x !== w)
+    // Their presents go with them, wrapped or not.
+    d.gifts.list = d.gifts.list.filter((g) => g.to !== id)
     for (const i of d.items) if (i.worker === id) delete i.worker
     this.live.delete(id)
     this.thoughts.delete(id)
@@ -812,26 +1057,62 @@ export class Office {
   }
 
   /** People buy the next thing they'd like from what they saved, one on a payday, and keep something back. */
-  private shopping(o: Own & { savings: number; rate: number }, id: string, name: string, traits: Trait[]): void {
-    const spare = o.savings - reserveOf({ rate: o.rate, traits })
-    const want = nextWant({ ...o, id, traits })
+  private shopping(w: Worker): void {
+    const spare = w.savings - reserveOf(w)
+    const want = nextWant(w)
     if (want) {
-      if (spare < want.price) return
-      o.savings -= want.price
-      if (want.kind === 'piece') o.bought = [...o.bought, want.piece]
-      else if (want.kind === 'mod') o.car = { ...o.car, mods: { ...(o.car.mods ?? NO_MODS), ...want.mods } }
-      else o.car = { ...o.car, model: want.model, kind: CAR[want.model].kind, extra: 'none', mods: NO_MODS }
-      this.news(want.kind === 'piece' ? 'desk' : 'car', `${name} bought ${want.name}`, id)
+      if (spare >= want.price) this.buys(w, want, w.id, w.name)
       return
     }
-    const w = this.worker(id)
     // Claude may think up the new one, on the user's plan, so not whenever there's money.
-    if (!w || spare < REDECORATE || Date.now() - (w.redoneAt ?? w.hiredAt) < 30 * DAY) return
+    if (spare < REDECORATE || Date.now() - (w.redoneAt ?? w.hiredAt) < 30 * DAY) return
     w.redoneAt = Date.now()
     w.savings -= REDECORATE
     if (this.data.ownDesks) void this.design(w, true)
     else w.wish = rollWorkspace(Date.now() % 1e9, w.role, w.traits)
     this.news('desk', `${w.name} is redoing their desk`, w.id)
+  }
+
+  private buys(o: Own & { savings: number }, want: Want, id: string, name: string): void {
+    o.savings -= want.price
+    if (want.kind === 'piece') {
+      if (want.look) o.wish = { ...o.wish, ...want.look }
+      if (!o.bought.includes(want.piece)) o.bought = [...o.bought, want.piece]
+    } else if (want.kind === 'mod') o.car = { ...o.car, mods: { ...(o.car.mods ?? NO_MODS), ...want.mods } }
+    else o.car = { ...o.car, model: want.model, color: want.color ?? o.car.color, kind: CAR[want.model].kind, extra: 'none', mods: NO_MODS }
+    this.news(want.kind === 'piece' ? 'desk' : 'car', `${name} bought ${want.name}`, id)
+  }
+
+  /** Claude takes a few days between two things, whatever is saved. What makes room stays Claude's. */
+  private claudeShops(): void {
+    const m = this.data.manager
+    const now = Date.now()
+    // The clock may have been ahead.
+    m.boughtAt = Math.min(m.boughtAt, now)
+    m.carAt = Math.min(m.carAt, now)
+    if (now - m.boughtAt < CLAUDES_PAUSE) return
+    const { next, car, settled } = claudesWants(m)
+    const spare = claudesSpare(m)
+    const want = car && settled && now - m.carAt >= CLAUDES_CAR_PAUSE && spare >= car.price ? car : next
+    if (!want || spare < want.price) return
+    if (want.kind === 'car') {
+      m.garage = [...m.garage, m.car]
+      m.kept = m.kept.filter((k) => k !== 'car')
+      m.carAt = now
+    }
+    const old = want.kind === 'piece' ? claudesNow(m, want.piece) : undefined
+    if (old) m.shelf = [...m.shelf, old.id]
+    m.boughtAt = now
+    this.buys(m, want, MANAGER, 'Claude')
+  }
+
+  /** The player sets Claude's day rate, or null: it grows with the work again. */
+  claudesPay(rate: unknown): void {
+    if (rate !== null && !Number.isFinite(rate)) throw new Error('That isn’t a day rate.')
+    const m = this.data.manager
+    m.pay = rate === null ? null : managerRate({ jobs: 0, pay: rate as number })
+    m.rate = managerRate(m)
+    this.changed()
   }
 
   /** Have Claude think up a worker's desk, in their voice. The dice's version stays if that fails. */
@@ -1073,7 +1354,7 @@ export class Office {
   /** Who works on a session's next message; null for just Claude. */
   team(sessionId: string): Team | null {
     const d = this.data
-    return d.founded && d.sessions.includes(sessionId) ? teamOf(d.workers) : d.left.includes(sessionId) ? LEFT : null
+    return d.founded && d.sessions.includes(sessionId) ? teamOf(d.workers, toolsOf, SERVER) : strangersIn(sessionId).length ? GUARDED : d.left.includes(sessionId) ? LEFT : null
   }
 
   /** A CLI process started for this session and knows nothing yet. */
@@ -1111,6 +1392,14 @@ export class Office {
     const w = this.whoIs(sessionId, input)
     const size = Number(input.context_window?.context_window_size)
     if (size) for (const s of this.shifts.values()) if (s.sessionId === sessionId && (input.agent_id ? s.job?.agentId === input.agent_id : s.who === MANAGER)) s.window = size
+    if (input.agent_id && w && outreachRole(w.role) === 'support') noteStranger(sessionId, String(input.agent_id))
+    // Support's report only gets to the manager through Switchboard (see `heard`). One that comes late doesn't.
+    const late = lateWords(sessionId, id, input)
+    if (late) return late
+    if (!d.sessions.includes(sessionId)) {
+      const closed = guardStrangers(sessionId, id, input)
+      if (closed || id === 'before') return closed ?? {}
+    }
     if (id === 'prompt' && !d.sessions.includes(sessionId)) {
       if (!d.left.includes(sessionId)) return {}
       d.left = d.left.filter((s) => s !== sessionId)
@@ -1118,23 +1407,32 @@ export class Office {
       return add('UserPromptSubmit', GOODBYE)
     }
     if (id === 'prompt') {
-      const key = teamOf(d.workers).key
+      const key = teamOf(d.workers, toolsOf, SERVER).key
       const full = this.briefed.get(sessionId) !== key
       this.briefed.set(sessionId, key)
       places.heard(d.workers)
       return add('UserPromptSubmit', brief({ studio: d.name, workers: d.workers, live: (x) => this.live.get(x), jobs: d.jobs, sessionId, full, notes: d.manager.feedback.slice(-6), places }))
     }
+    const no = id === 'before' && this.guard(sessionId, input, w)
+    if (no) return no
+    if (id === 'after' && input.tool_name === 'Grep' && w && outreachRole(w.role)) return withoutSecrets(input, isSecret)
     if (id === 'before' && !input.agent_id) {
       // Once the session is taken away from the team, Claude may do everything itself again.
       const why = d.sessions.includes(sessionId) ? notYourJob(String(input.tool_name), input.tool_input, d.workers, places) : null
       if (why) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }
+      const plain = this.plain(sessionId, input)
+      if (plain) return plain
       if (input.tool_name === 'SendMessage') return this.reach(sessionId, input.tool_input)
       // Somebody hired or renamed since the process started goes by another name there.
       const to = AGENT_TOOLS.has(String(input.tool_name)) ? places.who(String(input.tool_input?.subagent_type ?? ''), d.workers) : undefined
       const type = to && places.of(to, true)
-      return type && type !== input.tool_input.subagent_type ? { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: placed(to, type, input.tool_input) } } : {}
+      return to && type && (type !== input.tool_input.subagent_type || outreachRole(to.role)) ? { hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: placed(to, type, input.tool_input) } } : {}
     }
-    if (id === 'after' && !input.agent_id) return add('PostToolUse', [d.sessions.includes(sessionId) ? places.news(d.workers) : '', atTheDesk(this.handOver(MANAGER, sessionId))].filter(Boolean).join('\n\n'))
+    if (id === 'after' && !input.agent_id) {
+      const news = [d.sessions.includes(sessionId) ? places.news(d.workers) : '', atTheDesk(this.handOver(MANAGER, sessionId))].filter(Boolean).join('\n\n')
+      const report = this.heard(sessionId, input)
+      return report ? instead(input, report, news) : add('PostToolUse', news)
+    }
     if (!w) return {}
     const again = id === 'start' && d.jobs.some((j) => j.agentId === input.agent_id && (j.rounds > 1 || j.endedAt !== null))
     if (id === 'start') return add('SubagentStart', [personnelFile(w, d.workers.filter((o) => o !== w), places.changed(w)), again ? '' : this.readNotes(w, sessionId)].filter(Boolean).join('\n\n'))
@@ -1154,6 +1452,70 @@ export class Office {
   }
 
   /**
+   * What nobody gets past, asked before every call of the manager and of each agent: Marketing and
+   * Support have only their own tools, nobody else has those, and Switchboard's data stays closed.
+   */
+  private guard(sessionId: string, input: any, w: Worker | undefined): Record<string, unknown> | null {
+    const tool = String(input.tool_name)
+    const { agent_id: agent } = input
+    const { cwd, folders } = this.where(sessionId, input)
+    const was = !agent ? null : strangersIn(sessionId).includes(String(agent)) ? 'support' : this.jobOf(sessionId, agent)?.outreach ?? this.placesIn(sessionId).role(String(input.agent_type))
+    const role = agent && w ? outreachRole(w.role) : null
+    if (was !== role) return deny('Your main skill was changed while you were at this job. End it now, with a short report.')
+    if (role && w) {
+      const project = this.world.projectOf(sessionId)
+      const why = refusal(role, tool, input.tool_input, folders, cwd, isSecret)
+      if (why) return deny(why)
+      if (LOOKS.includes(tool)) return safeLook(tool, input.tool_input, cwd, folders)
+      if (!isOurs(tool)) return null
+      if (!project) return deny('This conversation isn’t in a project, and channels and messages belong to one. Say so in your report.')
+      return this.world.outreach.allow(input.tool_use_id, tool, { sessionId, agent, role, name: w.name, project: project.id })
+    }
+    if (isOurs(tool)) return deny('Only the studio’s Marketer and Support specialist can use this. Give them the job.')
+    const files = EDIT_TOOLS.has(tool) || LOOKS.includes(tool)
+    const into = files ? whereTo(tool, input.tool_input, cwd, folders) : null
+    if (into === 'away') return deny('This leads to another computer, or it’s a kind of path the studio doesn’t use. Give an ordinary path, like C:/folder/file.')
+    if (into) return deny(tool === 'Grep' || tool === 'Glob' ? 'Switchboard’s own data, or the record of a conversation, is in there. It’s closed to everybody in the studio. Name a folder that doesn’t have it.' : 'This is Switchboard’s own data. It’s closed to everybody in the studio.')
+    // The manager's own messages go to `reach`, which can say more.
+    const closed = tool === 'SendMessage' && !agent ? null : toStranger(sessionId, input)
+    return closed ?? askFirst(input) ?? (agent ? this.plain(sessionId, input) : null)
+  }
+
+  /** The folder a call is made in, and all that belong to the session. */
+  private where(sessionId: string, input: any): { cwd: string; folders: string[] } {
+    const home = this.world.cwdOf(sessionId)
+    return { cwd: String(input.cwd || home), folders: [...(this.world.projectOf(sessionId)?.folders ?? []), home].filter(Boolean) }
+  }
+
+  /** The call goes on with the path that was checked, if it was written in some odd way. */
+  private plain(sessionId: string, input: any): Record<string, unknown> | null {
+    const { cwd, folders } = this.where(sessionId, input)
+    const plain = EDIT_TOOLS.has(input.tool_name) || LOOKS.includes(input.tool_name) ? plainCall(input.tool_name, input.tool_input, cwd, folders, false) : null
+    return plain && using(plain)
+  }
+
+  private jobOf(sessionId: string, agent: unknown): Job | undefined {
+    return this.data.jobs.findLast((j) => j.sessionId === sessionId && j.agentId === agent)
+  }
+
+  private fromSupport(sessionId: string, agent: unknown): boolean {
+    return !!agent && strangersIn(sessionId).includes(String(agent))
+  }
+
+  /** What the manager hears instead of Support's own words, which could be a stranger's; null for anybody else's report. */
+  private heard(sessionId: string, input: any): string | null {
+    const r = input.tool_response
+    if (!AGENT_TOOLS.has(String(input.tool_name)) || !Array.isArray(r?.content)) return null
+    if (!this.fromSupport(sessionId, r.agentId) && this.placesIn(sessionId).role(String(r.agentType)) !== 'support') return null
+    return this.world.outreach.summary(String(r.agentId), this.jobOf(sessionId, r.agentId)?.who ?? 'Support')
+  }
+
+  /** Which of the two for the outreach work here. */
+  get outreach(): OutreachRole[] {
+    return this.data.founded ? this.data.workers.flatMap((w) => outreachRole(w.role) ?? []) : []
+  }
+
+  /**
    * Claude Code only finds agents by their id. The manager may use somebody's name: put the id of
    * their job there. Notes that wait for them go along, because an agent that's picked up again
    * doesn't get what the SubagentStart hook says.
@@ -1164,9 +1526,12 @@ export class Office {
     const to = String(message?.to ?? '').trim().replace(/^@/, '')
     const known = jobs.findLast((j) => j.agentId === to)
     const w = known ? this.worker(known.worker) : workers.find((x) => x.name.toLowerCase() === to.toLowerCase()) ?? places.who(to, workers)
+    if (strangersIn(sessionId).includes(to) && !w) return toStranger(sessionId, { tool_name: 'SendMessage', tool_input: message }) ?? {}
     if (!to || !w) return {}
     const mine = jobs.filter((j) => j.worker === w.id && j.sessionId === sessionId && j.agentId)
     const job = known ?? mine.findLast((j) => j.status === 'running') ?? mine.at(-1)
+    // Support's answer would come without Switchboard's summary, and somebody with another main skill still has the old tools.
+    if (outreachRole(w.role) === 'support' || (job && (job.outreach ?? null) !== outreachRole(w.role))) return deny(`${w.name} can't be sent anything about an earlier job. Give them a new one with the Agent tool, with everything they need in it.`)
     const notes = job && typeof message.message === 'string' ? this.readNotes(w, sessionId) : ''
     if (known && !notes) return {}
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', ...(job
@@ -1177,7 +1542,7 @@ export class Office {
   /** Tell somebody who has been on a job for long, once, that others could take over part of it. */
   private tooLong(w: Worker, agentId: unknown): string {
     const s = [...this.shifts.values()].find((x) => x.who === w.id && x.job?.status === 'running' && x.job.agentId === agentId)
-    if (!s || s.nudged || Date.now() - s.startedAt < LONG_JOB_MS) return ''
+    if (!s || w.role === 'support' || s.nudged || Date.now() - s.startedAt < LONG_JOB_MS) return ''
     const places = this.placesIn(s.sessionId)
     const free = couldHelp(w, this.data.workers.filter((x) => x === w || places.of(x)), (id) => !!this.live.get(id)?.working)
     if (!free.length) return ''
@@ -1208,7 +1573,7 @@ export class Office {
       // Somebody the process can't start never gets the job: the hook says so to the manager.
       if (!w || a.status !== 'running' || !places.of(w)) return
       const job: Job = {
-        id: a.toolUseId, worker: w.id, who: w.name, sessionId, agentId: a.taskId, title: clip(a.description, 90), brief: clip(String(input?.prompt ?? ''), 6000), status: 'running', startedAt: Date.now(), endedAt: null,
+        id: a.toolUseId, worker: w.id, who: w.name, sessionId, agentId: a.taskId, title: clip(a.description, 90), brief: clip(String(input?.prompt ?? ''), 6000), status: 'running', ...(outreachRole(w.role) ? { outreach: outreachRole(w.role)! } : {}), startedAt: Date.now(), endedAt: null,
         tokens: 0, tools: 0, errors: 0, rounds: 1, files: [], models: [], images: [], report: '', verdict: null, context: null
       }
       s = { who: w.id, sessionId, job, text: '', calls: new Map(), message: '', nudged: false, startedAt: job.startedAt, window: M, devices: new Set(), wrong: 0, noted: 0 }
@@ -1245,7 +1610,7 @@ export class Office {
     const w = this.worker(s.who)
     const now = Date.now()
     s.calls.clear()
-    Object.assign(job, { status, endedAt: now, report: clip(s.text || job.report, 12000) })
+    Object.assign(job, { status, endedAt: now, report: quiet(s) ? this.world.outreach.kept(job.agentId ?? '') : clip(s.text || job.report, 12000) })
     if (w) {
       w.lastWorkAt = now
       w.workMs += now - s.startedAt
@@ -1299,13 +1664,14 @@ export class Office {
         this.think(s, l, b.text)
         Object.assign(l, { doing: 'think', label: 'Thinking' })
       } else if (b.kind === 'text' && item.role === 'assistant') {
-        if (s.job) this.notes(s, b.text)
+        // A message Support quotes could have a "Note for" somebody in it.
+        if (s.job && s.job.outreach !== 'support') this.notes(s, b.text)
         // Words before the next step are a note to themselves; the last ones are the report.
         if (s.text) this.think(s, l, s.text)
         s.text = b.text
         // Whether it was the report only shows when the job ends right after it.
         Object.assign(l, { doing: 'talk', label: s.who === MANAGER ? 'Talking to you' : 'Making a note' })
-        this.show(l, { kind: 'talk', title: s.who === MANAGER ? 'Reply' : 'Note', lines: b.text.split('\n'), image: null, at: Date.now() })
+        this.show(l, { kind: 'talk', title: s.who === MANAGER ? 'Reply' : 'Note', lines: quiet(s) ? [] : b.text.split('\n'), image: null, at: Date.now() })
       } else if (b.kind === 'tool_use') this.uses(s, l, b.id, b.name, b.input)
       else if (b.kind === 'tool_result') this.gets(s, l, b.toolUseId, b.content, b.isError, b.media?.at(-1)?.kind === 'image' ? b.media.at(-1)!.src : null)
       else if (item.role === 'user' && b.kind === 'text' && s.who === MANAGER) {
@@ -1320,10 +1686,10 @@ export class Office {
   }
 
   /** The newest call somebody is waiting for, over everything they have open. */
-  private open(who: string): { call: Call; waiting: NonNullable<Live['waiting']> } | null {
-    let call: Call | undefined
-    for (const s of this.shifts.values()) if (s.who === who) for (const c of s.calls.values()) if (!call || c.at >= call.at) call = c
-    return call ? { call, waiting: { label: callLabel(call.name, call.input), since: call.at } } : null
+  private open(who: string): { shift: Shift; call: Call; waiting: NonNullable<Live['waiting']> } | null {
+    let last: { shift: Shift; call: Call } | undefined
+    for (const s of this.shifts.values()) if (s.who === who) for (const c of s.calls.values()) if (!last || c.at >= last.call.at) last = { shift: s, call: c }
+    return last ? { ...last, waiting: { label: callLabel(last.call.name, last.call.input, quiet(last.shift)), since: last.call.at } } : null
   }
 
   /** What they wait for and are online for, from the calls that are open. */
@@ -1346,10 +1712,11 @@ export class Office {
     if (!o) return void Object.assign(l, { doing: 'think', label: 'Thinking' })
     const { doing } = doingOf(o.call.name, o.call.input)
     Object.assign(l, { doing, label: o.waiting.label })
-    this.show(l, screenFor(doing, o.call.name, o.call.input))
+    this.show(l, screenFor(doing, o.call.name, o.call.input, quiet(o.shift)))
   }
 
   private think(s: Shift, l: Live, text: string): void {
+    if (quiet(s)) return
     const t = text.trim()
     const file = s.who === MANAGER ? this.data.manager : this.worker(s.who)
     // Last words of somebody who left aren't kept.
@@ -1392,15 +1759,15 @@ export class Office {
   private uses(s: Shift, l: Live, id: string, name: string, input: any): void {
     if (s.text) this.think(s, l, s.text)
     s.text = ''
-    s.calls.set(id, { name, input, at: Date.now(), net: this.net.begin(s.who, name, input), told: false })
+    s.calls.set(id, { name, input, at: Date.now(), net: this.held.has(id) ? [] : this.net.begin(s.who, name, input), told: false })
     for (const x of devicesOf(name, input)) s.devices.add(x)
     const { doing } = doingOf(name, input)
-    const label = callLabel(name, input)
+    const label = callLabel(name, input, quiet(s))
     const last = this.thoughts.get(s.who)?.at(-1)
     if (last && !last.then && Date.now() - last.at < 10 * 60_000) last.then = label
     this.waits(l, s.who)
     Object.assign(l, { doing, label, waiting: { label, since: Date.now() }, devices: this.devices(s.who) })
-    this.show(l, screenFor(doing, name, input))
+    this.show(l, screenFor(doing, name, input, quiet(s)))
     if (s.job) s.job.tools++
     const w = this.worker(s.who)
     if (!w) return
@@ -1417,8 +1784,10 @@ export class Office {
   private gets(s: Shift, l: Live, id: string, content: string, failed: boolean, image: string | null): void {
     const c = s.calls.get(id)
     s.calls.delete(id)
+    this.held.delete(id)
     if (!c) return
-    this.net.end(c.net, c.name, c.input, content, failed)
+    if (failed && RULED_OUT.test(content)) this.net.drop(s.who, c.net)
+    else this.net.end(c.net, c.name, c.input, content, failed)
     const w = this.worker(s.who)
     if (s.job) this.tells(s, c, content, failed)
     if (failed) {
@@ -1426,7 +1795,9 @@ export class Office {
       if (w) w.errors++
     }
     const { doing } = doingOf(c.name, c.input)
-    if (image) this.show(l, { kind: 'look', title: basename(toolSummary(c.name, c.input)) || 'Screenshot', lines: [], image, at: Date.now() })
+    // What they asked for is on the screen already; the answer stays out.
+    if (quiet(s)) this.waits(l, s.who)
+    else if (image) this.show(l, { kind: 'look', title: basename(toolSummary(c.name, c.input)) || 'Screenshot', lines: [], image, at: Date.now() })
     else if (doing !== 'write' && doing !== 'plan') {
       const first = screenFor(doing, c.name, c.input)
       const out = content.split('\n').map((x) => (doing === 'read' ? x.replace(/^\s*\d+[\t→]/, '') : x))
@@ -1520,10 +1891,33 @@ export class Office {
     this.liveChanged()
   }
 
+  /** A tool call mustn't run, or not before the user allows it. */
+  hold(sessionId: string, id: string): void {
+    if (this.held.has(id)) return
+    this.held.add(id)
+    this.callOf(sessionId, id, (s, c) => { this.net.drop(s.who, c.net); c.net = [] })
+  }
+
+  /** The user allowed it: it runs from now on. */
+  allowed(sessionId: string, id: string): void {
+    if (this.held.delete(id)) this.callOf(sessionId, id, (s, c) => { c.net = this.net.begin(s.who, c.name, c.input) })
+  }
+
+  private callOf(sessionId: string, id: string, change: (s: Shift, c: Call) => void): void {
+    for (const s of this.shifts.values()) {
+      const c = s.sessionId === sessionId && s.calls.get(id)
+      if (!c) continue
+      change(s, c)
+      this.waits(this.at(s.who), s.who)
+      this.liveChanged()
+    }
+  }
+
   /** What a session is up to: whether the manager works, and who waits for an answer. */
   runtime(rt: SessionRuntime): void {
     if (!this.data.founded) return
     if (rt.status !== 'idle') this.see(rt.sessionId)
+    for (const p of rt.pending) if (p.toolUseId) this.hold(rt.sessionId, p.toolUseId)
     const working = ['starting', 'running', 'waiting'].includes(rt.status)
     const was = this.busy.has(rt.sessionId)
     const l = this.at(MANAGER)
@@ -1572,6 +1966,13 @@ export class Office {
     this.flush()
   }
 
+  /** Another studio's file takes the place of this one's: nothing here may write or tell anything any more. */
+  leave(): void {
+    this.stop()
+    for (const t of [this.saveTimer?.timer, this.sendTimer?.timer, this.liveTimer]) if (t) clearTimeout(t)
+    this.data = fresh(Date.now())
+  }
+
 }
 
 /** Remember a file somebody made, once. */
@@ -1579,7 +1980,15 @@ function keep(list: string[], file: string): void {
   if (!list.includes(file) && list.length < 40) list.push(file)
 }
 
-const callLabel = (name: string, input: any): string => clip(AGENT_TOOLS.has(name) ? `Giving out a job: ${input?.description ?? ''}` : doingOf(name, input).label, 160)
+/**
+ * Marketing and Support work with what people wrote to the project and with texts that aren't out yet.
+ * None of that gets into the studio, its books or the window: only which tool they use.
+ */
+const quiet = (s: Shift): boolean => !!s.job?.outreach
+/** Reports Switchboard wrote for them (OutreachAgents.kept). */
+const KEPT = /^((Wrote|Filed) [a-z\d ]+\.( You find everything under “Marketing & support”\.)?)?$/
+
+const callLabel = (name: string, input: any, quiet = false): string => clip(quiet && (name === 'Grep' || name === 'Glob') ? 'Looking through the files' : AGENT_TOOLS.has(name) ? `Giving out a job: ${input?.description ?? ''}` : doingOf(name, input).label, 160)
 
 /** A place in the grid, from whatever the view sent. */
 function spotIn(item: string, p: { x: number; y: number; turn: number; tint: number }): { x: number; y: number; turn: number; tint: number } {
@@ -1587,6 +1996,9 @@ function spotIn(item: string, p: { x: number; y: number; turn: number; tint: num
   const below = (n: number, max = 1) => (Number.isInteger(n) && n >= 0 && n < max ? n : 0)
   return { x: p.x, y: p.y, turn: below(p.turn, ITEM[item].turns), tint: below(p.tint, ITEM[item].tints) }
 }
+
+/** What these cost in the shop. */
+const priceOf = (items: Placed[]): number => items.reduce((n, p) => n + (ITEM[p.item]?.price ?? 0), 0)
 
 /** What was paid for in a piece, without its colours. */
 function kindOf(p: Piece, w: Workspace): string {
@@ -1600,8 +2012,10 @@ function kindOf(p: Piece, w: Workspace): string {
 }
 
 /** What a tool call puts on the monitor. */
-function screenFor(kind: Doing, name: string, input: any): Screen {
+function screenFor(kind: Doing, name: string, input: any, quiet = false): Screen {
   const at = Date.now()
+  // The view picks what to draw by the tool, the kind of a draft and what a file ends with (office/roleScreens.ts).
+  if (quiet) return { kind, title: LOOKS.includes(name) ? name + extname(String(input?.file_path ?? '')) : toolLabel(name), lines: DRAFT_KINDS.includes(input?.kind) && name.endsWith('__draft') ? [`kind: ${input.kind}`] : [], image: null, at }
   const s = (title: string, lines: string[]): Screen => ({ kind, title, lines, image: null, at })
   const file = basename(String(input?.file_path ?? input?.notebook_path ?? ''))
   if (kind === 'write') return s(file, editLines(name, input).flatMap((p, i) => [...(i ? [' ⋯'] : []), ...p.removed.map((x) => '-' + x), ...p.added.map((x) => '+' + x)]))

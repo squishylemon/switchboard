@@ -8,6 +8,7 @@ import { PermissionDock } from './PermissionCard'
 import { Composer } from './Composer'
 import { ProjectView } from './ProjectView'
 import { Guard, plainOf, Unshown } from './Guard'
+import { ShieldAlert } from 'lucide-react'
 
 // Switchboard Lite is built without the games. (The constant itself, because the bundler doesn't see
 // through LITE here and would put them in after all.)
@@ -93,6 +94,12 @@ export default function SessionView() {
 
   return (
     <main className="main">
+      {(session?.outside || runtime?.outside) && (
+        <div className="outside-note" role="note">
+          <ShieldAlert size={16} aria-hidden />
+          <p><strong>This conversation works on a stranger’s report.</strong> Claude asks you before every command, every change and every look at the web. That can’t be turned off here, because the report could try to mislead Claude.</p>
+        </div>
+      )}
       {loading && !items ? (
         <div className="center muted">Loading…</div>
       ) : view === 'room' && RoomView ? (

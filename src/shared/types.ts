@@ -1,6 +1,8 @@
 // Types shared by the Electron main process, the preload bridge and the React UI.
 
 import type { Live, OfficeList, OfficeMode, OfficeState } from './office'
+import type { OutreachState } from './outreach'
+import type { VideoProgress } from './video'
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -30,6 +32,7 @@ export interface RateWindow {
 }
 
 export interface AccountUsage {
+  /** When Anthropic said this. Claude Code answers from its own copy for a minute, so that can be earlier than when it was asked. */
   fetchedAt: number
   subscriptionType: string | null
   /** False when plan limits don't apply or couldn't be read. */
@@ -61,7 +64,17 @@ export interface UsageReset {
   endsAt: string | null
   /** Limits it clears: five_hour, seven_day… */
   clears: string[]
+  /** It can be used before a limit is reached. Claude Code refuses to use such a one once a limit is. */
+  anytime?: boolean
 }
+
+/**
+ * How it went once the terminal for a free reset was closed, going by the usage before and after:
+ * a limit dropped, nothing changed, or nobody can tell. Then the account stays locked until the user has looked.
+ */
+export type ResetOutcome = 'used' | 'unchanged' | 'unknown'
+/** Before that: the terminal is open, or it's closed and the usage of after that isn't known yet. */
+export type ResetStep = 'open' | 'checking' | ResetOutcome
 
 export interface UsageNotice {
   /** The limit it's about: five_hour, seven_day… */
@@ -93,6 +106,8 @@ export interface Account {
   /** Epoch ms until which the account is rate-limited (from a rejected rate_limit_event). */
   limitedUntil: number | null
   limitedReason: string | null
+  /** When a limit was last hit: a reading from before says nothing about it. */
+  limitedAt?: number
   lastError: string | null
 }
 
@@ -101,6 +116,10 @@ export interface AccountView extends Account {
   stats: Record<string, DayStats>
   liveSessions: number
   loginInProgress: boolean
+  /** The free reset that's being used, or how the last one went since Switchboard started. */
+  freeReset?: ResetStep
+  /** While that is 'checking': no new usage can be read, for minutes already. */
+  resetStalled?: boolean
 }
 
 /** A Claude Code permission rule: a tool name, optionally followed by a pattern in brackets. */
@@ -197,6 +216,8 @@ export interface SessionSummary {
   updatedAt: number
   file: string
   accountId: string | null
+  /** It works on something from outside, so it's locked down: always permission mode "default", and nothing is allowed for good. */
+  outside?: boolean
 }
 
 /**
@@ -419,6 +440,8 @@ export interface Continuing extends Omit<SessionPrefs, 'accountId'> {
 
 export interface SessionRuntime {
   sessionId: string
+  /** See SessionSummary.outside. */
+  outside?: boolean
   /** The permission mode it changed to on the way, by the user or by Claude Code (after a plan, for example). */
   mode?: PermissionMode | null
   status: RuntimeStatus
@@ -549,6 +572,12 @@ export type MainEvent =
   | { type: 'officeRepo'; office: string; path: string }
   /** Which offices there are, and which sessions stay where. */
   | { type: 'offices'; list: OfficeList }
+  /** A project's channels, comments and drafts. The full edition only. */
+  | { type: 'outreach'; state: OutreachState }
+  /** The video being made; null when it's over, however it ended. The full edition only. */
+  | { type: 'video'; progress: VideoProgress | null }
+  /** Something in a project's list of videos changed (api.videos.list). The full edition only. */
+  | { type: 'videos'; project: string }
 
 /** The newest models, and the first Claude Code version that has them. Older versions can't list or run them. */
 export const NEWEST_MODELS = { names: 'Opus 5.6 and Sonnet 5.6', since: '2.1.354' }

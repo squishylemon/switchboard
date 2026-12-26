@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { OUTSIDE } from '../../../shared/tools'
 import { langOf, langOfFile } from '../code/langs'
 import { Fence } from './Code'
 import { Guard, Unshown } from './Guard'
@@ -10,8 +11,9 @@ const textOf = (n: Hast): string => n.value ?? n.children?.map(textOf).join('') 
 
 /** Always the same objects, so blocks stay on the page while a message streams in. */
 const COMPONENTS: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer">
+  // A link asks before it opens, unless its words are its whole address.
+  a: ({ href, children, node }) => (
+    <a href={href} target={node && textOf(node as Hast) === href ? '_blank' : OUTSIDE} rel="noreferrer">
       {children}
     </a>
   ),
@@ -39,7 +41,7 @@ function MarkdownImpl({ text }: { text: string }) {
 const MAX_TEXT = 200_000
 const MAX_INDENT = 200
 /** Lists and quotes a hundred levels deep, or a text as long as a book, would hold up the window for minutes. */
-function tooMuch(text: string): boolean {
+export function tooMuch(text: string): boolean {
   if (text.length > MAX_TEXT) return true
   if (text.length <= MAX_INDENT) return false
   for (let at = 0; at >= 0 && at < text.length; at = text.indexOf('\n', at) + 1 || -1) {

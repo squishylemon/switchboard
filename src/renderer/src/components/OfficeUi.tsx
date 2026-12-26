@@ -7,6 +7,7 @@ import { drawCar } from '../office/cars'
 import { CAM_H, CAM_W, drawCam, drawDesk, type Cam } from '../office/desk'
 import { Desktop } from '../office/desktop'
 import { FLOOR_ART, sprite, WALL_ART } from '../office/furniture'
+import { MORE_WALL_TONES } from '../office/furniture-more'
 import { NEON } from '../office/overlay'
 import { drawPerson, portrait } from '../office/people'
 import { MANAGER_LOOK, type OfficeSim } from '../office/sim'
@@ -140,7 +141,7 @@ export function Stepper({ label, value, onStep }: { label: string; value: ReactN
 }
 
 /** A question before something that can't be undone. */
-export function Sure({ ask, yes, onYes, children, disabled }: { ask: string; yes: string; onYes: () => void; children: (open: () => void) => ReactNode; disabled?: boolean }) {
+export function Sure({ ask, yes, no = 'Cancel', onYes, children, disabled }: { ask: string; yes: string; no?: string; onYes: () => void; children: (open: () => void) => ReactNode; disabled?: boolean }) {
   const [open, setOpen] = useState(false)
   const mark = useRef<HTMLSpanElement>(null)
   const back = useRef(false)
@@ -158,7 +159,7 @@ export function Sure({ ask, yes, onYes, children, disabled }: { ask: string; yes
       <p>{ask}</p>
       <div className="o-row">
         <Btn look="bad" autoFocus onClick={() => { setOpen(false); onYes() }}>{yes}</Btn>
-        <Btn onClick={cancel}>Cancel</Btn>
+        <Btn onClick={cancel}>{no}</Btn>
       </div>
     </div>
   )
@@ -166,7 +167,7 @@ export function Sure({ ask, yes, onYes, children, disabled }: { ask: string; yes
 
 /** The two colours of each wallpaper behind the desk in the close-up. */
 const WALL: [string, string][] = [['#7fa99b', '#78a294'], ['#efe2c4', '#e9dab8'], ['#a8573f', '#9d4f3a'], ['#2c3a66', '#283560'], ['#d08a68', '#c98260'], ['#8f5a38', '#865232'], ['#b4b5ba', '#adaeb4'], ['#f4d5dc', '#efcbd4'],
-  ['#2b3f66', '#34507f'], ['#a9bd9a', '#a0b491'], ['#e6e2d8', '#dbd6ca'], ['#2f6b4f', '#38795a'], ['#a9d3ee', '#b6dbf2'], ['#2a4a4c', '#315558'], ['#2f5f9e', '#3869a8'], ['#b8913f', '#c29b49']]
+  ['#2b3f66', '#34507f'], ['#a9bd9a', '#a0b491'], ['#e6e2d8', '#dbd6ca'], ['#2f6b4f', '#38795a'], ['#a9d3ee', '#b6dbf2'], ['#2a4a4c', '#315558'], ['#2f5f9e', '#3869a8'], ['#b8913f', '#c29b49'], ...MORE_WALL_TONES]
 
 export const wallOf = (n: number): [string, string] => WALL[n] ?? WALL[0]
 

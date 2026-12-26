@@ -101,6 +101,32 @@
 .net-what { overflow-wrap: anywhere; }
 .net-numbers { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
 
+/* The network rack up close. Its buttons lie over a picture (office/rack.ts). */
+.rack-pic { position: relative; align-self: center; }
+.rack-pic button { position: absolute; padding: 0; border: 0; background: none; }
+.rack-pic button.on, .rack-pic button:hover { background: rgba(255, 255, 255, 0.14); box-shadow: inset 0 0 0 var(--px) #fff6dc; }
+.rack-pic button:focus-visible { z-index: 1; outline: 2px solid #ffffff; outline-offset: 0; box-shadow: 0 0 0 5px var(--control); }
+.rack-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.rack-key li { display: flex; align-items: center; gap: 6px; }
+.rack-side { display: contents; }
+.rack-side > .o-btn { align-self: flex-start; }
+.rack.wide { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 14px 18px; }
+.rack.wide > :first-child { grid-column: 1 / -1; }
+.rack.wide > .rack-pic { align-self: start; }
+.rack.wide > .rack-side { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.rack.wide .rack-card { position: static; align-self: stretch; }
+.rack-card { position: sticky; z-index: 2; bottom: 0; padding: 10px 12px 12px; background: var(--paper-l); box-shadow: 0 0 0 1px var(--border-strong), 0 calc(-2 * var(--px)) 0 1px rgba(91, 51, 32, 0.18); overflow-wrap: anywhere; }
+.rack-now { display: flex; align-items: center; gap: 7px; }
+.rack-cable { display: inline-block; width: 16px; height: 5px; margin-right: 6px; vertical-align: 2px; box-shadow: 0 0 0 1px #3a1c14; }
+/* With little height it would lie over the rack */
+@container office (max-height: 560px) { .rack-card { position: static; } }
+.rack-card .o-row { margin-top: 4px; }
+.rack-last { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.rack-last li { display: flex; align-items: center; gap: 7px; }
+.rack-last i { flex: none; width: 8px; height: 8px; box-shadow: 0 0 0 1px #3a1c14; }
+.rack-last span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rack-last time { color: var(--ink2); font-variant-numeric: tabular-nums; }
+
 /* Wages, in the books */
 .o-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; table-layout: fixed; }
 .o-table :is(th, td) { padding: 4px 0 4px 6px; text-align: right; font-weight: 400; box-shadow: 0 1px 0 rgba(181, 143, 88, 0.35); }

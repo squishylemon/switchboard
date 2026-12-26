@@ -2,6 +2,7 @@
 import { floorOf, ITEM, MANAGER, sizeOf, WORLD, type Placed } from '../../../shared/office'
 import { pick } from './chance'
 import { YOU as MINE } from './lines'
+import { rackOf, useOf, type Net } from './rack'
 import type { Actor, OfficeSim, Script } from './sim'
 import { spot, T, type Point } from './world'
 
@@ -88,6 +89,18 @@ function search(cost: Float64Array, from: number, to: number): number[] {
   }
   return []
 }
+
+/** The cables that are plugged in, in the order of the ports. The manager's comes with the switch. */
+export function pluggedIn(s: OfficeSim): Cable[] {
+  const n = s.state.network
+  return n.router && n.switch ? s.cables.filter((c) => c.who === MANAGER || n.wired.includes(c.id)) : []
+}
+
+/** How the rack looks right now. */
+export const netOf = (s: OfficeSim): Net => ({
+  router: s.state.network.router, switch: s.state.network.switch, step: rackOf(s.state),
+  ports: pluggedIn(s).map((c) => useOf(s.liveOf(c.who), s.online(c.who)))
+})
 
 /* ---------- Drawing ---------- */
 

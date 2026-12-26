@@ -17,7 +17,7 @@ export default defineConfig(({ mode }) => {
     renderer: {
       root: resolve('src/renderer'),
       define,
-      build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), splash: resolve('src/renderer/splash.html') } } },
+      build: { rollupOptions: { input: { index: resolve('src/renderer/index.html'), splash: resolve('src/renderer/splash.html'), ...(mode === 'lite' ? {} : { video: resolve('src/renderer/video.html') }) } } },
       // The worker that colours code loads each language when it's needed.
       worker: { format: 'es' },
       plugins: [react()]

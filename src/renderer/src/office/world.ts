@@ -21,7 +21,7 @@ const RAMP_W = 3 * T
 
 /** Parking spaces, nearest to the door first; the way to the door stays free. */
 export const SPACES: number[] = []
-for (let i = 0; i < 10; i++) for (const side of [-1, 1]) SPACES.push(DOOR.x + side * (3 + i * 2) * T)
+for (let i = 0; i < 11; i++) for (const side of [-1, 1]) SPACES.push(DOOR.x + side * (3 + i * 2) * T)
 
 const rng = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647
 
@@ -116,7 +116,7 @@ export function route(blocked: Uint8Array, from: Point, to: Point): Point[] | nu
 }
 
 /** Where people sit on soft things: [x, y] from the top-left corner of the tiles, for their feet. */
-export const SEATS: Record<string, [number, number][]> = { sofa: [[12, 10], [35, 10]], armchair: [[8, 10]], beanbag: [[8, 13]], massage: [[8, 9]], hammock: [[24, 9]] }
+export const SEATS: Record<string, [number, number][]> = { sofa: [[12, 10], [35, 10]], armchair: [[8, 10]], beanbag: [[8, 13]], massage: [[8, 9]], hammock: [[24, 9]], pouf: [[8, 12]], nappod: [[16, 9]] }
 /** The same when it faces left. */
 const SEATS_LEFT: Record<string, [number, number][]> = { sofa: [[5, 21], [5, 39]], armchair: [[5, 12]] }
 /** A place on something, the way it stands, and where whoever sits there looks. */

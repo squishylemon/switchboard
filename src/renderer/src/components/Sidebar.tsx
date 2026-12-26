@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowDownToLine, ChevronDown, ChevronRight, FolderKanban, LoaderCircle, Plus, SquarePen, Search, Settings, Users } from 'lucide-react'
 import { APP_NAME } from '../../../shared/edition'
 import { projectFinder } from '../../../shared/projects'
-import { useApp } from '../state'
+import { useApp, waitsIn } from '../state'
 import { basename, combinedUsage } from '../util'
 import { SessionRow } from './SessionRow'
 import { UsageBar } from './UsageBar'
@@ -19,6 +19,7 @@ export default function Sidebar() {
   const projectPage = useApp((s) => s.projectPage)
   const runtimes = useApp((s) => s.runtimes)
   const accounts = useApp((s) => s.accounts)
+  const outreach = useApp((s) => s.outreach)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -89,6 +90,8 @@ export default function Sidebar() {
         {projects.map((p) => {
           const list = byProject.get(p.id)
           if (!list) return null
+          const w = waitsIn(outreach[p.id])
+          const waits = w.drafts + w.reports
           return (
             <div className="group project" key={p.id}>
               <div className={`project-row ${p.id === projectPage ? 'active' : ''}`}>
@@ -100,6 +103,11 @@ export default function Sidebar() {
                   <span className="group-name">{p.name}</span>
                   <span className="group-count">{list.length}</span>
                 </button>
+                {!__LITE__ && waits > 0 && (
+                  <button className="project-waits" onClick={() => useApp.getState().openOutreach(p.id)} title={`Marketing & support: ${waits} waiting for you`} aria-label={`Marketing & support in ${p.name}: ${waits} waiting for you`}>
+                    <span className="waits">{waits}</span>
+                  </button>
+                )}
               </div>
               {rows(p.id, list)}
             </div>

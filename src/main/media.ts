@@ -88,6 +88,9 @@ function register(file: string, version = ''): string {
   return `${SCHEME}://m/${token}`
 }
 
+/** URL for a file somebody is to look at. A new version of it gets a new one. */
+export const checkedUrl = (file: string, version: string): string => register(file, version)
+
 /** URL for an image held as base64 in a message. Falls back to a data: URL if it can't be cached. */
 export function imageUrl(mediaType: string, data: string): string {
   const ext = EXT_FOR[mediaType]

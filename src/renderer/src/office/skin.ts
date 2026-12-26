@@ -61,6 +61,7 @@ const ROWS = {
   chat: ['.pppppppp.', 'pppppppppp', 'ppiippiipp', 'pppppppppp', 'ppiiiiiipp', 'pppppppppp', '.pppppppp.', '..pp......', '.pp.......'],
   talk: ['.bbbbbbb...', 'bbbbbbbbb..', 'bbibibibb..', 'bbbbbbbbb..', '.bbbppppppp', '..bbppppppp', '..b.ppipipp', '....ppppppp', '....ppppppp', '........pp.', '.........p.'],
   coin: ['..yyyy..', '.yYYyyy.', 'yYyyyyyo', 'yYyyoyyo', 'yyyyoyyo', 'yyyyyyyo', '.yyyyyo.', '..oooo..'],
+  horn: ['.......rr..', '.....rrRr.y', '..rrrRRRr..', 'pprrRRRRr.y', 'pprrrrrrr.y', '..rrrrrrr..', '..ii.rrrr.y', '..ii...rr..', '...ii......'],
   close: ['ii...ii', 'iii.iii', '.iiiii.', '..iii..', '.iiiii.', 'iii.iii', 'ii...ii'],
   plus: ['..ii..', '..ii..', 'iiiiii', 'iiiiii', '..ii..', '..ii..'],
   minus: ['......', '......', 'iiiiii', 'iiiiii', '......', '......'],

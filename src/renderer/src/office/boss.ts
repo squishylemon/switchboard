@@ -1,7 +1,9 @@
 /** The player: what they do by themselves, and what they're told to do. */
 import { MANAGER, owed, type Placed } from '../../../shared/office'
 import { amountText } from '../room/safe'
+import { awardWaits, pinUp, turnTo } from './board'
 import { pick, rand } from './chance'
+import { admireSeason, bringGift, giveSweets, isTree, waiting } from './festive'
 import { idle, lifeOf } from './life'
 import { YOU as MINE } from './lines'
 import { plugIn, setUp, undone } from './network'
@@ -16,6 +18,8 @@ export function* bossLife(s: OfficeSim, a: Actor): Script {
   for (;;) {
     yield
     if (s.asked && !s.asked.seen) { yield* toComputer(s, a); s.release(a); continue }
+    if (waiting(s)) { yield* giveSweets(s, a); s.release(a); continue }
+    if (awardWaits(s)) { yield* pinUp(s, a); s.release(a); continue }
     if (s.atDoor > 0) { yield* bringIn(s, a); s.release(a); continue }
     if (due(s)) { yield* payRound(s, a); s.release(a); continue }
     if (undone(s)) { yield* plugIn(s, a); s.release(a); continue }
@@ -180,7 +184,11 @@ export function* orderTo(s: OfficeSim, a: Actor, hit: Hit, had: Actor['carry'] =
     return
   }
   if (hit.kind === 'cat') { yield* stroke(s, a); return }
-  if (hit.kind === 'car') { yield* s.walk(a, { x: Math.floor(s.spaceOf(hit.id) / T), y: 30 }, true); a.dir = 'down'; return }
+  if (hit.kind === 'treat') { yield* giveSweets(s, a, true); return }
+  if (hit.kind === 'gift') { yield* bringGift(s, a, hit.id); return }
+  if (hit.kind === 'tree') { const d = s.decor.find(isTree); if (d) yield* admireSeason(s, a, d); return }
+  if (hit.kind === 'decor') { const d = s.decor[+hit.id]; if (d) yield* admireSeason(s, a, d); return }
+  if (hit.kind === 'car') { const c = s.cars.find((x) => x.id === hit.id); if (c) yield* s.walk(a, { x: Math.floor(c.x / T), y: 30 }, true); a.dir = 'down'; return }
   if (hit.kind === 'person' || hit.kind === 'papers') {
     const m = s.actors.get(hit.id)
     if (m?.where !== 'here' || m === a) return
@@ -190,8 +198,16 @@ export function* orderTo(s: OfficeSim, a: Actor, hit: Hit, had: Actor['carry'] =
     if (had === 'wages' && w && w.owed > 0) s.handPay(a, w)
     return
   }
-  const p = s.item(hit.id)
+  const p = hit.kind === 'movers' ? undefined : s.item(hit.id)
   if (!p) return
+  if (hit.kind === 'drawer') {
+    if (!(yield* s.walkUp(a, () => { const q = s.item(p.id); return q ? s.beside(q, a) : null }, true))) return
+    a.up = 'Looking through the drawer'
+    a.low = true
+    try { s.board.open = true; yield* s.hold(a, 2.6, ['one', 'type0'], 1.6) } finally { s.board.open = false; a.low = false }
+    if (s.board.want && p.id === s.items('board')[0]?.id) yield* turnTo(s, a, s.board.want)
+    return
+  }
   if (p.item === 'network') {
     if (undone(s)) yield* setUp(s, a)
     else yield* s.walkUp(a, () => { const q = s.item(p.id); return q ? s.beside(q, a) : null }, true)
@@ -220,6 +236,8 @@ export function* orderTo(s: OfficeSim, a: Actor, hit: Hit, had: Actor['carry'] =
   }
   if (p.item === 'desk' || p.item === 'manager' || p.item === 'board' || p.item === 'cabinet') {
     yield* s.walkUp(a, () => { const q = s.item(p.id); return q ? (q.item === 'board' || q.item === 'cabinet' ? s.beside(q, a) : s.next(spot(q.x + 1, q.y + 1), a)) : null }, true)
+    // They asked for the other side on the way.
+    if (p.item === 'board' && s.board.want && p.id === s.items('board')[0]?.id) yield* turnTo(s, a, s.board.want)
     return
   }
   yield* myTurn(s, a, p)

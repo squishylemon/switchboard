@@ -2,6 +2,152 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.4.1 (26 December 2026)
+
+### Marketing and support (not in Lite)
+
+- A project can now have accounts on other platforms, where the Marketer publishes and the Support specialist answers. Open **Marketing & support** on the project’s page.
+- Every draft waits for you, and only goes out as you approved it. Or choose automatic for the Marketer or the Support specialist, only on the channels you agree to.
+- You can connect Discord, GitHub, YouTube, Mastodon, WordPress, Ghost and Telegram, and choose automatic there. You can also connect DeviantArt, Lemmy and DEV, where you approve everything that goes out.
+- The Support specialist reads the comments on them and drafts answers. That doesn’t work on Discord and Ghost, and on DEV and Hashnode you answer yourself.
+- The connections to the platforms were only tested against local test servers, not with real accounts. Start with **Hand picked**, and look at your first posts on the platform.
+- Files can have hidden data in them, such as the place a phone wrote into a photo. Switchboard takes that out of pictures, and out of videos for Mastodon and Telegram, but a route recorded by an action camera can stay in. GIFs, and videos for YouTube and Vimeo, go out exactly as they are.
+- Bluesky is in the list of channels too, but Switchboard can’t connect it yet.
+- You can also connect Vimeo, for videos and answers. You approve each one. With a free account, you have to ask Vimeo for upload access first. If a video looks real but was altered or made with AI, it can only go up for **Only you** first. Set Vimeo’s label for that on Vimeo itself, then open the video to others.
+- You can also connect a blog on Hashnode, if it has the paid Pro plan. You approve every post, and answer comments there yourself. Hashnode counts posts that are mainly there to promote something as spam.
+- Some have conditions. WordPress.com needs a paid plan with hosting features. Ghost’s smallest hosted plan can’t be connected. Telegram needs a bot for each project, and a discussion group for comments.
+- Lemmy needs a server with version 0.19 and the real password of your account. Switchboard doesn’t keep the password, but a separate account is safer. Some servers limit promotion or want accounts like this marked as a bot, so read their rules first.
+- Articles on DEV carry DEV’s own AI label. **Fully Autonomous** is already selected for what the Marketer writes, and only you can change it. DEV doesn’t allow articles an AI helped with to promote a business, a program or a course, not even your own.
+- For Reddit, LinkedIn, Steam, Threads, Pinterest, Facebook, Instagram and others, the text is ready to copy and you post it yourself. Most have a checklist. Threads only lets apps sign in that have a server of their own, and Switchboard has none.
+- Start both with a click: **Write a devlog about the latest work**, **Make a devlog video** or **Write about the latest release** in the **Outbox**, and **Draft replies to new comments** in the **Inbox**. If nobody has that skill yet, there’s a button to hire somebody.
+- Drafts show their pictures and videos, just as they go out. If a file has changed since, the draft can’t go out.
+- The Support specialist can also write posts for your Discord server, with a webhook of their own.
+- **Stop everything** holds back all posts and answers, in every project, until you allow sending again. It also interrupts the work on reports.
+- Switchboard encrypts the keys it keeps on this computer, and doesn’t give them to anybody in the studio.
+- In automatic mode, a text waits for you first when it has something unusual in it. That’s a link or an address that leads outside the project’s own pages, a mention of somebody other than the person it answers, an e-mail address, a phone number that starts with +, a Bitcoin or Ethereum address, HTML, or a pointer to another project. It also waits when it says nearly the same as a recent one. Titles, and the texts and captions of a video, are checked too.
+- Links to files, commits and raw files in your own repository wait too, because strangers can put things there.
+- You can add up to 20 pages of your own that automatic mode may link to, like your site or your game’s page on itch.io.
+- In automatic mode, Switchboard itself adds the notice that an AI wrote a text. You can turn that off for each channel that can be automatic. On Mastodon and DEV it’s always there, also when you approve each text.
+- What couldn’t go out automatically within 24 hours waits for you.
+
+### Devlog videos (not in Lite)
+
+- The Marketer can now make devlog videos: up to 3 minutes long, or a Short of up to 1 minute. They choose pictures from your project and plan the scenes. The video has text on the screen and music, but no voice.
+- Choose one of 5 styles: clean, adventure, pixel, paper or loud.
+- Make a video from scratch under **Videos**, or change one the Marketer made: its scenes, texts, pictures, style, music and thumbnail. A preview shows at once how each scene looks.
+- If you change a video that’s in a draft, make it again. The draft gets the new one and needs a new approval.
+- Or have the Marketer start on one with **Make a devlog video**.
+- Your own computer makes the video. How long that takes depends on how fast it is.
+- The video goes into a draft, with its thumbnail, captions, title and description. Nothing is uploaded until you approve it, or automatic mode allows it.
+- On YouTube, the captions are uploaded with the video. Choose their language in the draft.
+- The Marketer makes at most 10 videos a day for each project.
+- Videos that no draft or post uses are deleted after 30 days, or earlier if a project has more than 3 GB of them.
+
+### Problem reports (not in Lite)
+
+- Let a report from the Support specialist through, and Claude works on it in a conversation of its own. It works in a separate copy of your project, so your files stay as they are.
+- Claude asks you there before every command, change, connector and look at the web, whatever your settings say. These requests are marked **From a stranger’s report**.
+- Look at the changes file by file. Files with a warning are listed first. Copy them and put them in yourself with `git apply`, or drop them. Git keeps dropped changes for 30 days.
+- Or click **Merge the changes**. That puts them into your current branch as one commit, and nothing is pushed. It was only tested on Windows with git 2.55.
+- At most 3 reports start in 24 hours for each project, one at a time. The others wait for their turn, and you can pause them.
+- If the Support specialist is automatic, reports start by themselves, but only if you agreed to that.
+- You need git 2.41 or newer, and your project has to be a git repository. The copy only has what’s committed, without installed packages or files such as `.env`, so some projects may not build there.
+
+### Free limit resets
+
+- On Windows, you can now use a free limit reset from Switchboard. Choose **Use reset…** under **Settings → Usage** or **Settings → Accounts**.
+- If Switchboard doesn’t know of a reset, choose **Check for a free reset…** under **Settings → Usage**. Claude Code then looks for one, and you decide whether to use it.
+- A window opens for that account and waits until you press C. Then Claude Code starts in it and asks whether to trust an empty folder: choose **Yes**. After that, it asks once more before it uses the reset. A used reset can’t be undone.
+- If you’ve lost that window, choose **I can’t find that window…**. Make sure it’s really closed first, or you could use a second reset by mistake.
+- A reset only counts for the Claude account it belongs to.
+- Afterwards Switchboard checks whether the reset was used. That usually takes about a minute. Until it knows, you can’t start another one for that Claude account, not even after a restart or if the same account is in your list twice.
+- If Switchboard can’t tell, it stays locked. Look at your resets on claude.ai, then click **Unlock…** under **Settings → Usage**.
+- A session that waits for that account goes on by itself once its limit is free.
+- On macOS and Linux, there’s a link to claude.ai, where you can use the reset.
+- Anthropic decides which accounts can do this. If Claude Code doesn’t know the command yet, use the reset on claude.ai.
+- Some resets can be used at any time, also before you reach a limit. Claude Code turns those down once a limit is at 100%. They aren’t used up then: use them on claude.ai.
+- Using a reset from Switchboard hasn’t been tried with a real one yet. If it doesn’t work, use it on claude.ai.
+
+### Links
+
+- A link in the chat or in the release notes now shows its full address and asks before it opens. If its text already is the address, it opens right away.
+
+### Fixes
+
+- Typing `/` in the message box and pressing an arrow key twice no longer takes down the whole window. This happened in 0.4.0.
+
+### Cars and the car park (not in Lite)
+
+- Your car and Claude’s now stand in the car park, in the two spaces closest to the door. Nobody else parks there any more.
+- Everybody keeps a space of their own. There are two more than before, so there’s room for the largest team.
+- Click your car to open your own panel.
+
+### The job board (not in Lite)
+
+- The board now shows only the jobs that are going on, with a card for each, up to 15.
+- When a job is finished, somebody takes its card down and puts it in the drawer under the board.
+- Click the drawer for the older jobs, sorted by day. With more than eight, you can search them by job or person.
+- A link in a job’s report also shows its full address and asks before it opens.
+- The awards are on the back of the board, and somebody turns it over by hand to see them. A new employee of the hour gets their picture put up there.
+
+### The network rack (not in Lite)
+
+- The rack grows with your team: from a router and a small switch to a rack of its own with 4 people connected, a full one with 9 and a large one with 15. You and Claude count too.
+- Click it to see it up close. Every cable has its own port, with a light that shows whether its owner uses the network, uses only the computer, is at work or isn’t there.
+- Pick a port to see whose it is, what they’re doing and their last three connections. The arrow keys go from port to port.
+- The lights follow the tools and commands the agents use. They aren’t a recording of all your network traffic.
+
+### More to customize (not in Lite)
+
+- There are 25 new things in the shop, from a gumball machine and a pizza oven to a nap pod, a model railway and a dinosaur skeleton. Your team uses them, admires them and talks about them.
+- There are 6 new wallpapers and 6 new floors, such as a mountain view, a lawn and the deck of a spaceship.
+- Sofas, armchairs, beanbags, floor lamps and many rugs come in more colours.
+
+### Auto decorate (not in Lite)
+
+- Not sure where to put things? Under **Build**, **Auto decorate…** finds a new layout for everything in the office. Choose how much new décor may cost: from nothing to 10M tokens, but never more than what’s in the safe.
+- You see it in the office first: the old places, what moves and what’s new. **Another one** looks for a different layout. Nothing moves until you agree.
+- Then Heave & Niece come with their van and carry it out. That takes two minutes at most, or no time at all with **Finish now**.
+- Don’t like it? **Undo auto decorate…** brings back the old layout, and you get the full price of the new décor back. That works until you auto decorate again or move to a bigger building.
+
+### Claude’s own things (not in Lite)
+
+- Claude now saves for things in Claude’s own taste, and buys them alone: small things for the desk and, once in a while, a car. The news says what it was.
+- The shop where you bought things for Claude is gone. Everything you’ve already bought there stays Claude’s.
+- You can set Claude’s day rate. Click Claude, then **Pay**. There you also see what Claude is saving for. **Things** shows what Claude has.
+
+### Lock screens (not in Lite)
+
+- Monitors lock when nobody is using them. There are more than 20 lock screens, and everybody has the ones that suit them.
+- They change every one to two weeks. Legends also have one of their own.
+
+### Life outside (not in Lite)
+
+- There’s more going on outside. People walk by, some with a dog or a pram, and now and then it rains.
+- The grass and the trees grow in real time, even while Switchboard is closed. When it’s time, a firm comes to mow the lawn or trim the trees. Grass grows fastest in early summer and hardly at all in winter.
+- At Christmas, with the decorations on, it snows. A plough then clears the road and the car park, and two people clear the way to the door.
+- It all costs nothing. To have it quieter, turn off **Life outside** under **Your studio → Studio**. The work still gets done, but you don’t see anybody. The weather stays. That counts for all studios on this computer.
+
+### Christmas, Halloween and Easter (not in Lite)
+
+- The office dresses up for the season, by your computer’s date: at Christmas from 1 December to 6 January, at Halloween from 15 October to 1 November, and at Easter from two weeks before until Easter Monday.
+- People wear hats, admire the decorations and talk about them. It all costs nothing, and makes way for your furniture.
+- At Halloween, children come to the door for sweets, most of them between 17:00 and 21:00. Click them to give them some. If you take too long, a colleague does it.
+- Would you rather not? Under **Your studio → Studio**, turn off **Decorate for Christmas, Halloween and Easter**. That counts for all studios on this computer.
+
+### Christmas presents (not in Lite)
+
+- From 1 December to 6 January, you can buy presents for your team and for Claude. There are 12 to choose from, and one person can get up to 3 each Christmas.
+- They wait under the Christmas tree. Click one to take it to whoever it’s for. A present makes them happier, most of all one that suits them.
+- Your team has 3 presents for you too. Click one to open it.
+- What’s left after Christmas is handed out. Everybody’s presents from earlier years are kept, so you can look at them again.
+
+### Going back to 0.4.0 (not in Lite)
+
+- Once you’ve hired a Marketer or a Support specialist, stay on 0.4.1. In 0.4.0, you’d see an empty studio. Nothing is lost: 0.4.0 only renames the studio’s file and leaves it in the same folder.
+- 0.4.1 brings that studio back by itself. If you’ve founded a new one in its place, Switchboard asks when it starts which of the two you want. The other one is kept as a file. If another program is using the file, Switchboard tries again at the next start.
+- Stay on 0.4.1 with new furniture, too. 0.4.0 doesn’t show the new things, and you can’t buy, move or hire there. Everything is there again in 0.4.1.
+
 ## 0.4.0 (25 December 2026)
 
 ### After a usage limit

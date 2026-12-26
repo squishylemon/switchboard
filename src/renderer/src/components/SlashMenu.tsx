@@ -45,7 +45,8 @@ export function useSlashMenu({ text, accountId, cwd, pick }: { text: string; acc
     if (!typing) setLists({})
   }, [typing])
   useEffect(() => setAt(0), [text])
-  useEffect(() => list.current?.children[at]?.scrollIntoView({ block: 'nearest' }), [at])
+  // In braces: scrollIntoView returns a promise now, and React would take that for the clean-up.
+  useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [at])
 
   const found = typing ? matches(text, all ?? []) : null
   if (!found || (all && !found.length)) return { onKey: () => false, menu: null }

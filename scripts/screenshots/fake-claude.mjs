@@ -2,6 +2,7 @@
 // It speaks just enough of the stream-json protocol for Switchboard: initialize, get_usage,
 // mcp_status, interrupt, and scripted turns. What the message says decides which one plays (see the
 // end of the file). `plugin list` prints what seed.mjs made up.
+import './date.cjs'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'

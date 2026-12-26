@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { join } from 'node:path'
 import type { Block, MediaRef, SessionSummary, TokenUsage, TranscriptItem } from '../shared/types'
 import { imageUrl, producedMedia } from './media'
+import { isOutside } from './outside'
 import { store } from './store'
 
 /** The API's usage object in the shape the transcript keeps. */
@@ -177,7 +178,7 @@ export function listSessions(): SessionSummary[] {
         c = { mtime: st.mtimeMs, size: st.size, summary }
         cache.set(file, c)
       }
-      if (c.summary) out.push({ ...c.summary, accountId: store.data.sessionAccounts[id] ?? null })
+      if (c.summary) out.push({ ...c.summary, accountId: store.data.sessionAccounts[id] ?? null, ...(isOutside(id, c.summary.cwd) ? { outside: true } : {}) })
     }
   }
   out.sort((a, b) => b.updatedAt - a.updatedAt)

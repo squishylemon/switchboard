@@ -204,7 +204,9 @@ export const AWARDS = {
   /** To the winner, from a rival. */
   congratulateRival: ['Well done. I suppose', 'Enjoy it while it lasts', 'I was a close second', 'Next one’s mine', 'It’s smaller than I expected', 'Even I would’ve voted for you', 'Fine. That was good work', 'I’m clapping. Look'],
   /** To somebody who’s sad at the board. */
-  comfort: ['You’ll get one, {other}', 'I’d give you one', 'Awards aren’t everything', 'Biscuit?', 'I think you’re great', 'Next one’s yours', 'Come on, let’s get a drink', 'I never win at bingo, either']
+  comfort: ['You’ll get one, {other}', 'I’d give you one', 'Awards aren’t everything', 'Biscuit?', 'I think you’re great', 'Next one’s yours', 'Come on, let’s get a drink', 'I never win at bingo, either'],
+  /** Pinning up the award of {other}. Said by the player or a colleague, never by the winner. */
+  pinUp: ['Up you go, {other}', 'A bit higher… there', 'Is it straight?', 'This spot’s for {other}', 'One more for the board', 'Where did the pins go?', 'Smile, {other}! Oh, it’s a photo', 'Now everybody can see it', 'Well earned, {other}', 'That looks good up there']
 }
 
 /* ---------- Pay ---------- */
@@ -290,7 +292,11 @@ export const BOARD = {
   /** Takes a job from the board: {job}. */
   take: ['This one’s mine', 'I’ll take {job}', 'Ooh, {job}', 'I can do that one', 'Dibs!', 'Right up my street', 'Let’s see… this one', 'Got one! Back to my desk', 'That one has my name on it', 'I’ll have a go at this'],
   /** Nothing on it. */
-  empty: ['Nothing for me?', 'All done? Wow', 'An empty board. Suspicious', 'I’ll check again later', 'Not a single note', 'So… coffee?', 'I could dust it', 'Clean as a new repo']
+  empty: ['Nothing for me?', 'All done? Wow', 'An empty board. Suspicious', 'I’ll check again later', 'Not a single note', 'So… coffee?', 'I could dust it', 'Clean as a new repo'],
+  /** Puts the card of a finished job into the drawer: {job}. */
+  drawer: ['In the drawer you go', 'Filed. Done. Lovely', 'One less on the board', 'Into the drawer: {job}', 'Goodbye, {job}', 'That drawer’s filling up', 'A whole drawer of done', 'Rest well, little card', 'Done means drawer', 'This one’s for the archive'],
+  /** Turns the board over, to the awards or back to the jobs. */
+  turn: ['And… flip!', 'Let’s see the other side', 'Mind your fingers', 'Over it goes', 'It squeaks every time', 'Other side, please', 'Hold on, I’m turning it', 'This never gets old']
 }
 
 /** Bringing a note to a colleague's desk. */
@@ -313,6 +319,231 @@ export const BUY = {
   superCar: ['Did you hear that engine?', 'Oh, that? That’s mine', 'Nought to lunch in 3 seconds', 'Please don’t breathe on it', 'It’s parked in the sun for you', 'I drove round the block twice', 'Listen to it purr!', 'It has no room for shopping', 'You can look. From there', 'I’ll take the noisy way home', 'Yes, it’s fast. Thanks', 'Did I drop my keys? Oh, these?'],
   admireCar: ['Whoa! Whose is that?', 'Can I have a ride, {other}?', 'That’s yours, {other}?', 'It’s louder than the printer', 'I’m in the wrong job', 'May I sit in it? Just once?', 'My car is hiding now', 'That colour!', 'What does it run on? Wages?', 'I can hear it in my mug', 'Beautiful. Where do bags go?', 'Take a picture of me with it!'],
   admireDesk: ['Ooh, is that new?', 'Nice one, {other}!', 'Where did you get that?', 'I want one, too', 'Your desk is getting fancy', 'Good taste, {other}', 'That suits you', 'Can I try it?']
+}
+
+/** Claude has bought something for Claude's own desk, or a car. Each line fits both. */
+export const CLAUDE_BUYS = ['I bought myself something', 'I treated myself', 'Yes, it’s mine. All mine', 'I read every review first', 'Managers need nice things, too', 'I thought about it for 2 seconds', 'Tasteful, don’t you think?', 'I chose the colour myself', 'Does it suit me?', 'No more window shopping', 'I’ll take good care of it', 'I made a list of pros. No cons']
+
+/** Presents from the player. Nothing here says what's inside, or that it's Christmas. */
+export const GIFT = {
+  /** The player, to {other}. */
+  give: ['This is for you, {other}', 'I got you something', 'Here. Don’t shake it', 'A little something for you', 'I saw it and thought of you', 'Open it, {other}!', 'I wrapped it myself. Sorry', 'Surprise!', 'Guess what’s inside', 'It’s not a bug, I promise'],
+  /** Unwrapping it. */
+  open: ['For me? Really?', 'What could it be…', 'Can I shake it first?', 'So much tape…', 'I’ll save the paper', 'Is it a pony?', 'This ribbon has a password', 'Wait, I want to guess', 'Nearly there…', 'I’m no good at waiting'],
+  /** It fits them. */
+  love: ['It’s just what I wanted!', 'How did you know?', 'I love it!', 'I’m never giving this back', 'You really know me', 'Best present ever!', 'Wow. I’m speechless', 'I’ve wanted one for years', 'It’s perfect. Thank you!', 'I’m showing everybody'],
+  /** It doesn't quite fit them. Still kind. */
+  okay: ['Oh! That’s… nice', 'Thank you. How thoughtful', 'Somebody chose this with care', 'I’ll find a place for it', 'Ooh, that’s new to me', 'Thanks! Lovely paper, too', 'That’s kind of you', 'I’m sure I’ll enjoy it', 'Well, that’s a surprise', 'You shouldn’t have. Really'],
+  /** Some time later, whether it fitted or not. */
+  after: ['Look what I got!', 'I kept the ribbon', 'What do I give back?', 'I’ve told my mum about it', 'That was a nice surprise', 'I should write a thank-you card', 'I found more tape on my sleeve', 'I do like presents', 'Somebody thought of me', 'The box is nice, too']
+}
+
+/** Lock screens. */
+export const LOCK = {
+  /** They've just picked a new one. */
+  made: ['New lock screen. Fancy, hm?', 'It took me ages to choose', 'Even my clock looks good', 'That’s so me', 'I’ll leave just to see it', 'Better than the old one', 'Don’t guess my password', 'Look, but don’t log in', 'Pretty and secure', 'Now I need a break to use it'],
+  /** On the screen, under the clock, in one line. For short breaks, not for when they've gone home. */
+  status: ['Back in 5', 'Getting coffee', 'Back soon', 'Be right back', 'Stretching my legs', 'Not at my desk', 'Locked. Nice try', 'Out for a bit', 'Gone thinking', 'Taking a break', 'Please don’t touch', 'Ask the rubber duck']
+}
+
+/* ---------- Visitors ---------- */
+
+/**
+ * Heave & Niece, who come to rearrange the office: a contractor and his niece. Either of them can say any line,
+ * but `uncle` is only for him and `niece` only for her. `team` is for whoever is moved.
+ */
+export const CONTRACTOR = {
+  arrive: ['Hello! We’re here to rearrange', 'Did somebody order a new layout?', 'Right, where do we start?', 'We’ve brought our tape measure', 'Nice place! Let’s shuffle it', 'Don’t mind us. Carry on', 'Your furniture called us', 'Heave and Niece. We’re both here'],
+  /** Looking round and measuring. */
+  look: ['Hm. That could go there', 'Measure twice, move once', 'I can see it already', 'A bit to the left…', 'This corner has potential', 'Two steps… yes, that fits', 'Let’s give that some air', 'Where did I put my pencil?'],
+  /** Carrying things. */
+  move: ['Mind your toes!', 'Lift with the knees…', 'Coming through!', 'Heavier than it looks', 'And… hup!', 'Easy… easy…', 'What’s in here? Bricks?', 'One more push', 'Not a scratch. I looked', 'Round the corner we go'],
+  /** To each other, while they work. */
+  uncle: ['Your end or my end?', 'That’s my niece. Strong as two', 'In my day we had no trolley', 'She does the thinking', 'You push, I’ll point', 'Forty years, still two thumbs', 'Mind the corner, dear', 'She reads the plan. I lift'],
+  niece: ['Uncle, the plan’s upside down', 'Bend your knees, Uncle', 'That’s a rug. Not a hat', 'One day it’s “Niece & Heave”', 'I’ll do the maths, you heave', 'Uncle, that’s not our trolley', 'I measured it. Trust me', 'He gives every sofa a name'],
+  done: ['There. Much better', 'And no screws left over!', 'Everything’s in its place', 'Have a walk round', 'I’d work here', 'Straight as a ruler', 'What do you think?', 'Same room, new office'],
+  leave: ['That’s us done. Bye!', 'Call us if it moves by itself', 'Enjoy the new view', 'Right, off to the next one', 'Thanks for having us!', 'We’ll see ourselves out', 'Keep the pencil. We have ten', 'Be nice to that floor'],
+  /** Somebody whose desk is being moved. */
+  team: ['Hey, I was sitting there!', 'Careful with my mug!', 'Do I move, too?', 'Will I get a window?', 'My crumbs had a system', 'Where’s my desk going?', 'Ooh, new neighbours', 'Goodbye, old corner', 'Don’t mix up my cables', 'Can I ride along on it?']
+}
+
+/**
+ * The words of the auto decorate window. Not spoken, so they may be longer than a bubble. {n} is an amount of tokens.
+ * They match arrange() and undoArrange() in the main process.
+ */
+export const DECORATE = {
+  title: 'Auto decorate',
+  button: 'Auto decorate…',
+  about: 'Finds a new layout for everything in the office. You see it first, and nothing moves until you agree.',
+  budget: {
+    label: 'New décor',
+    /** A budget of 0. */
+    none: 'None, only move things',
+    upTo: 'Up to {n}',
+    hint: 'It never buys furniture people work with.'
+  },
+  looking: 'Looking for a layout…',
+  another: 'Another one',
+  /** What the layout on show costs. */
+  cost: 'The new décor costs {n} tokens.',
+  free: 'This layout costs nothing.',
+  accept: 'Use this layout',
+  acceptFor: 'Use this layout for {n}',
+  cancel: 'Leave it as it is',
+  /** The plan is the office as it is, with nothing new. */
+  same: 'No better layout found, so everything stays where it is.',
+  /** Agreed. By then it's done and paid for; the movers only act it out. */
+  coming: 'Agreed. Heave & Niece are on their way.',
+  undo: {
+    button: 'Undo auto decorate…',
+    ask: 'Put everything back to where it was?',
+    /** {n} is what the new décor cost that's still there (OfficeState.arranged.cost). */
+    refund: 'The new décor goes back to the shop, and you get {n} tokens back.',
+    /** That's 0. */
+    free: 'There’s no new décor to give back, so you get no tokens back.',
+    /** Always true, so always next to it. */
+    rest: 'What you’ve moved since then goes back, too. What you’ve sold stays sold. What you’ve bought since then stays where it is.',
+    limit: 'You can undo it until you auto decorate again or move to a bigger building.',
+    yes: 'Put it back',
+    no: 'Keep it like this',
+    /** {n} is what undoArrange() gives back. */
+    done: 'Everything is back where it was. You got {n} tokens back.',
+    doneFree: 'Everything is back where it was.'
+  },
+  /** For what the window sees before it asks. An error from the main process has more in it: show that as it is. */
+  refused: {
+    /** Something was bought, sold, moved, turned or assigned since the preview, or the studio moved. */
+    changed: 'The office has changed since this preview. Look for a new layout.',
+    poor: 'There isn’t enough in the safe: the new décor costs {n} tokens. Choose a smaller budget.',
+    /** {name} is something bought after it, that stands where something has to go back to. */
+    blocked: 'Something you bought later is in the way: {name}. Move it first, then undo.',
+    nothing: 'There’s nothing to undo.'
+  },
+  /** For drawKey: the signs in the preview. What's moved and turned has the sign for `moved`; `turned` is only for the same spot. */
+  key: { old: 'Old place', moved: 'Moved', turned: 'Turned', new: 'New' }
+}
+
+/** Trick-or-treaters at the door. */
+export const TREAT = {
+  child: ['Trick or treat!', 'Boo! Is anybody there?', 'Guess what I am!', 'Do you have any sweets?', 'Is this office haunted?', 'My bag still has room', 'I’m very scary. Mum said so', 'Treat, please. Or trick!', 'Do robots live here?', 'We’re real monsters. Honest'],
+  /** Whoever hands out the sweets, just before they do. There are two or three children. */
+  player: ['Aah! Monsters!', 'Happy Halloween!', 'Take two. One’s for the road', 'Treat! Definitely treat', 'You scared me. Well done', 'Here you go. Sweets!', 'Help yourselves', 'Don’t eat them all at once', 'Great costumes!', 'Please don’t haunt the printer'],
+  /** The children, with their sweets. */
+  thanks: ['Thank you!', 'Thanks! Happy Halloween!', 'This is the best door!', 'Bye! Boo!', 'One for me, one for my ghost', 'You’re nice for a grown-up', 'Can we come back tomorrow?', 'My bag’s getting heavy!', 'Wow, sweets!', 'We won’t haunt you. Promise']
+}
+
+/* ---------- Outside ---------- */
+
+/**
+ * The firms from outside.ts, while they work and when they've finished. Two come from each, and either of
+ * them can say any line. The grass has grown for `mowing`, and there's snow on the ground for `roads`.
+ */
+export const FIRM = {
+  mowing: {
+    work: ['Straight lines, happy lawn', 'Who hid a sock in here?', 'Mind the daisies!', 'What? I can’t hear you!', 'It’s like a haircut, but bigger', 'Up… and down… and up', 'This grass has ambitions', 'My father taught me this. Twice', 'Watch your feet, please!', 'I dream in stripes'],
+    done: ['Look at those stripes!', 'Short back and sides', 'Please don’t walk on it. Yet', 'It’ll grow back. It always does', 'Smell that? Fresh grass', 'Tuft and Daughter, at your lawn', 'Not one blade out of line', 'We missed a bit. On purpose']
+  },
+  trees: {
+    work: ['Timber! Well, twigs', 'Hold the ladder, please', 'Just a little off the top', 'Hello up here!', 'Is this branch important?', 'I’ve got leaves in my ears', 'Watch out below!', 'My uncle’s good at pointing', 'A bird’s watching me work', 'Snip. Snip. Oops'],
+    done: ['Now you can see the sky', 'That’s one tidy tree', 'It feels lighter already', 'Twig and Nephew. We branch out', 'Nobody fell. Good day', 'It wanted a fringe. I said no', 'All the twigs are in the van', 'See you when it’s bushy again']
+  },
+  roads: {
+    work: ['Make way for the plough!', 'Snow? What snow?', 'Mind the heap!', 'Left a bit… there’s the road', 'I found a car park under here', 'One road down, the town to go', 'Shovel, breathe, shovel', 'Cold hands, warm engine', 'Please don’t build it back', 'I think that was a hedge'],
+    done: ['There. You can walk again', 'Road’s clear!', 'Town Works. And so do we', 'Take small steps, all the same', 'Best heap in town, that one', 'If it snows again, so do we', 'Now for something hot', 'Your car’s in there somewhere']
+  },
+  bins: {
+    work: ['Binjamin! Bins, please!', 'One person’s rubbish…', 'So many noodle boxes', 'Heave… and in it goes', 'Who throws away a good chair?', 'Paper here, the rest there', 'Don’t mind the beeping', 'This one’s heavy. Old plans?', 'I’ve smelled worse', 'Stand clear of the back'],
+    done: ['All empty. Fill them up!', 'See you next time!', 'Clean as a whistle. Nearly', 'Bye, bins', 'On to the next street', 'That was a good one', 'Lids down, please', 'We take everything but advice']
+  }
+}
+
+/** People who walk past the office. Each key but `any` is for a kind of walker, or for weather that's really there. */
+export const PASSER = {
+  any: ['What do they do in there?', 'Is that a robot at the desk?', 'I only came out for bread', 'Nice office. Big windows', 'Which way was the bus stop?', 'I’d like to work there', 'Did I lock the door?', 'I’m not lost. I’m exploring', 'They always look so busy', 'Somebody waved at me!', 'Now, what did I come out for?', 'Ten thousand steps. Nearly'],
+  /** With a dog, to it or about it. */
+  dog: ['Not that lamp post again', 'Who’s walking whom?', 'Drop it. Whatever it is', 'He says hello to everybody', 'No, we’ve sniffed that one', 'Come on, just one more corner', 'That’s a car, not a cat', 'Such a good dog. Mostly', 'We go where the nose goes', 'Leave that poor bush alone', 'Yes, that’s an office. Come on', 'Home’s the other way, silly'],
+  /** Pushing a pram. */
+  pram: ['Shh. Finally asleep', 'Look, an office! Say “office”', 'Round the block once more', 'Please don’t honk', 'We’ve lost a tiny sock', 'Who dropped the giraffe again?', 'I’ve forgotten what sleep is', 'No, you can’t work there yet'],
+  /** Running, or on a bicycle. */
+  fast: ['On your left!', 'Can’t stop! Personal best!', 'Is it uphill both ways?', 'Nearly home. I say that a lot', 'Why do I do this?', 'Make way! Sorry!', 'Just one more street', 'My watch says I’m proud'],
+  /** Only while it rains. */
+  rain: ['Lovely weather. For ducks', 'My umbrella’s on strike', 'Who ordered this?', 'My socks are swimming', 'It’s only water', 'I knew I’d need this umbrella', 'Around that puddle… or not', 'It looks so dry in there'],
+  /** Only with snow on the ground. */
+  snow: ['Crunch, crunch, crunch', 'Careful, it’s slippery', 'I can’t feel my nose', 'Is there a path under here?', 'So quiet, with all this snow', 'Who wants a snowball?', 'My boots have a leak', 'I’m walking like a penguin']
+}
+
+/** Employees about what goes on outside. */
+export const OUTSIDE = {
+  /** Looking out of the window. Each key but `any` needs the thing to be there to see; the first four are the keys of FIRM. */
+  window: {
+    mowing: ['I could watch that all day', 'Now I want to mow something', 'Look at those neat rows', 'So that’s the noise', 'If only my code were that tidy', 'They missed a bit. No, got it', 'Goodbye, jungle', 'Can they do my hair, too?'],
+    trees: ['That ladder makes me nervous', 'Don’t look down. I’m looking', 'More light for my desk!', 'I should prune my inbox, too', 'Oh no, I liked that branch', 'Now that’s a branch cleanup', 'How do they get back down?', 'The tree looks surprised'],
+    roads: ['Here comes the plough!', 'That heap’s taller than me', 'It’s like a very big eraser', 'So we can go home after all', 'Somebody has a warm job', 'I want to drive that', 'Bye, snow. It was nice', 'Look at it go!'],
+    bins: ['Is it bin day already?', 'There go my old drafts', 'Did I throw away my lunch?', 'That truck’s hungry', 'Beep, beep, beep… I know', 'Real garbage collection', 'Goodbye, noodle boxes', 'I hope my mug isn’t in there'],
+    any: ['I’m only resting my eyes', 'Outside looks so detailed', 'Fresh air. In theory', 'Just checking it’s still there', 'I do my best thinking here', 'So that’s where the sky went', 'It’s a nice view. For a wall', 'I’m watching the car park grow', 'Who left the world on?', 'One more minute'],
+    dog: ['Dog! Everybody, a dog!', 'Look at those ears!', 'Can we get an office dog?', 'The cat has seen it, too', 'I need to say hello to it', 'That tail is having a good day', 'Best thing I’ve seen all day', 'It looked at me!'],
+    walker: ['Where are they all going?', 'I think they saw me. Wave!', 'Nice coat', 'They’ve got the right idea', 'Another fan of our office', 'I should go for a walk, too', 'Do they know we can see them?', 'That one walks like my boss'],
+    bird: ['Hello, bird', 'It’s looking for a bug. Same', 'Do you have wings to spare?', 'That one sings off-key', 'It built a nest. I built a list', 'Shh. Don’t tell the cat', 'So small, and so loud', 'I’d like to fly to lunch, too'],
+    squirrel: ['A squirrel! No, it’s gone', 'It’s hiding something', 'I also forget where I put things', 'That’s one fast squirrel', 'It has more savings than me', 'Up the tree. Down the tree', 'Nuts. Literally', 'It never uses the stairs'],
+    /** Only while it rains. */
+    rain: ['Good day to be indoors', 'I left my window open. At home', 'Listen to it on the roof', 'My umbrella’s at home. Dry', 'The lawn’s having a drink', 'Rain makes me want soup', 'Which drop wins? The left one', 'I’m staying until it stops'],
+    /** Only with snow on the ground. */
+    snow: ['Everything’s so white', 'I want to jump in that', 'Who’s first in the snow?', 'I can see somebody’s footprints', 'The car park has disappeared', 'It looks like an empty page', 'One snowball. Just one', 'I’m glad the heating works']
+  },
+  /** Meeting them, on the way in or out. */
+  meet: {
+    /** Somebody walking by. */
+    walker: ['Hello!', 'Out for a walk?', 'You first', 'Yes, I work in there', 'No, the robot’s friendly', 'Bus stop? Down the road', 'Enjoy your walk!', 'Hi! Sorry, after you'],
+    dog: ['Hello, you! Yes, you!', 'May I pat your dog?', 'Who’s a good dog?', 'What’s your name, fluffy?', 'I don’t have any treats. Sorry!', 'That nose is cold!', 'You’ve made my day', 'Can you stay? Do you code?'],
+    /** One of the firms, any of them. */
+    firm: ['Thank you! That looks great', 'Do you need a coffee?', 'I’ll walk round, don’t worry', 'That’s hard work. Thanks!', 'It’s never looked better', 'Is that thing hard to drive?', 'Shall I hold something?', 'You’re making us look good']
+  },
+  /** What they answer: a walker, somebody with a dog, or one of the firms. */
+  answer: {
+    walker: ['Hello! Nice office', 'Hello there!', 'You look like you need some air', 'Thanks. You, too!', 'Is it fun in there?', 'So you’re the one who waves', 'Can’t stop. My bus!', 'Oh! People do come out'],
+    dog: ['Go on, he loves that', 'Careful, he licks', 'Now he’ll want to work here', 'He likes you!', 'Say hello! …He’s shy', 'He only wants your sandwich', 'You’ve got a friend now', 'That’s his happy tail'],
+    firm: ['All part of the job', 'No trouble at all', 'Coffee? You’re my hero', 'Tell your boss!', 'Mind the machine, please', 'You type, we tidy', 'Somebody has to do it', 'Nice of you to say so']
+  }
+}
+
+/* ---------- Seasons ---------- */
+
+/** `chat` is for any time in the season, also before and after the day itself. `admire` is for when they stand in front of a decoration: at Christmas that's always the tree. */
+export const SEASON = {
+  christmas: {
+    chat: ['Is anybody up for carols?', 'I’ve had biscuits for lunch', 'There’s still tape on my thumb', 'Who ate the gingerbread roof?', 'I asked for socks. I mean it', 'One more song about bells…', 'Are you on the nice list?', 'I’m wishing for zero bugs', 'My scarf is still half a scarf', 'Is there any cocoa?', 'Sprouts are a tradition. Sadly', 'Happy holidays, everybody!'],
+    admire: ['What a lovely tree', 'Is the tree straight? Nearly', 'It smells of pine in here', 'The cat has plans for that tree', 'So many lights!', 'I could look at it all day', 'It’s so cosy in here', 'Who carried that tree in?', 'Can the tree stay until March?', 'The star’s my favourite part']
+  },
+  halloween: {
+    chat: ['I’m dressed as a tired person', 'Are there any sweets left?', 'Did the lights just flicker?', 'Boo! …Sorry', 'My inbox is the scary part', 'What was that? Oh, my chair', 'I watched a scary film. Alone', 'Ghosts don’t scare me. Much', 'What rhymes with pumpkin?', 'Something moved in my code', 'Was that the cat? Say yes', 'Halloween suits this office'],
+    admire: ['Ooh, spooky', 'I’d better not touch it', 'Somebody had fun with this', 'Is that thing looking at me?', 'Creepy. Can we keep it?', 'I’m not walking past that alone', 'Lovely and gruesome', 'I like it best in the dark']
+  },
+  easter: {
+    chat: ['I found an egg in my drawer', 'Is chocolate a breakfast?', 'Has anybody seen a rabbit?', 'I hid an egg. I forgot where', 'Ears first or tail first?', 'Spring! My plant noticed, too', 'I painted an egg. It’s abstract', 'How do rabbits carry eggs?', 'My desk is full of foil', 'Lunch is egg-shaped today', 'I hide better than I find', 'I do like Easter'],
+    admire: ['So many colours!', 'It looks like spring in here', 'Did the rabbit do all this?', 'That’s cheerful', 'Cute! Who made that?', 'Can you eat the decorations?', 'Pastel suits this office', 'Now I want chocolate']
+  }
+}
+
+/* ---------- Marketing and Support ---------- */
+
+/**
+ * Small talk about posts, comments and issues, never about what one of them says. `sent` is only for when
+ * something really went out, `good` and `bad` for how people took it. Nobody makes fun of those who write in.
+ */
+export const MARKETING = {
+  idle: ['What’s our story today?', 'Is that a good headline?', 'I count characters in my sleep', 'I have a title. No text yet', 'Let’s not say “excited”', 'What’s new? Really new?', 'A picture would say it better', 'No exclamation marks today', 'Titles are the hard part', 'I like a good first line'],
+  work: ['What did we really build?', 'Shorter. Shorter…', 'Is that true? I’ll check', 'Is that out yet? No? Then cut', 'First the facts, then the fun', 'No made-up numbers', 'One idea per post', 'Which picture shows it best?', 'Would I read this?', 'Every place has its own tone'],
+  sent: ['It’s out!', 'Posted. Deep breath', 'Off it goes', 'I’ll try not to refresh', 'Our post is live!', 'Be nice to it, internet', 'Read it twice, posted it once', 'Out in the world now', 'No typos. I think', 'Now for some tea'],
+  good: ['People like it!', 'That went down well', 'What kind comments', 'They like what we built', 'The team should see this', 'That made my day', 'So plain words do work', 'I’ll remember that headline', 'A good day for our post', 'I’m refreshing with joy'],
+  bad: ['Hm. That’s a quiet post', 'That one didn’t land', 'My headline was too clever', 'I’ll learn from this one', 'Next time, less text', 'They have a point', 'Perhaps the wrong day', 'Well, I liked it', 'Fair criticism. Noted', 'The next one will be clearer']
+}
+
+export const SUPPORT = {
+  idle: ['No new questions right now', 'Does anybody need help?', 'I like a good bug report', 'Every question is a good one', 'I’m all ears', 'Kettle on, inbox open', 'People notice the small things', 'I save the nicest comments', 'Quiet today. Everybody all right?', 'Somebody’s first issue is special'],
+  work: ['Let’s see what they wrote', 'Good question', 'Does it happen here, too?', 'Step one, step two…', 'I’ll check before I answer', 'Thanks for telling us', 'What would help them most?', 'Is that in the docs?', 'Has anybody else seen this?', 'Let’s find out together'],
+  sent: ['Answered!', 'I hope that helps', 'Reply sent', 'Short, kind and true', 'One answer, on its way', 'Right. Who’s next?', 'Nobody should wait too long', 'I read it aloud first', 'Write back any time', 'There. One more answered'],
+  good: ['They said thank you!', 'Aww, what a nice message', 'That’s why I do this', 'That goes on my wall', 'What a lovely comment', 'Glad we could help', 'Kind words. I’ll pass them on', 'They made my day', 'The team will love this', 'I’m smiling at my screen'],
+  bad: ['I’d be annoyed, too', 'That’s not how it should be', 'I’m sorry they had that', 'They’re right to tell us', 'Ouch. But good to know', 'Let’s make that right', 'That must be frustrating', 'I’m glad they wrote to us', 'Not a good day for them', 'We can do better']
 }
 
 /* ---------- The player's character ---------- */

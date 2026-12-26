@@ -4,7 +4,9 @@
 //   npm run screenshots -- usage office  only these
 import { spawn, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import extra from './extra.mjs'
 import { animate, record } from './film.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
@@ -12,6 +14,30 @@ const work = join(root, '.demo')
 const data = join(work, 'data')
 const outDir = join(root, 'docs', 'screenshots')
 const PORT = 9333
+
+/** An ordinary day, dry and without a season, so that the pictures look the same whenever this runs. */
+const DAY = '2026-06-09T10:57:00Z'
+/**
+ * Pictures that need another day, a taller lawn, or a studio where nothing has happened yet. Each is taken by a run
+ * of its own, before the others.
+ */
+const APART = {
+  'office-season': { DEMO_DAY: '2026-12-15T11:12:00Z' },
+  'office-outside': { DEMO_MOWN: '75' },
+  'office-lock': {},
+  'office-rack': {},
+  'office-decorate': {}
+}
+const only = process.argv.slice(2)
+const apart = !!process.env.DEMO_APART
+if (!apart) {
+  for (const [name, env] of Object.entries(APART)) {
+    if (!only.length || only.includes(name)) execFileSync(process.execPath, [import.meta.filename, name], { env: { ...process.env, ...env, DEMO_APART: '1' }, stdio: 'inherit' })
+  }
+  if (only.length && only.every((n) => n in APART)) process.exit()
+}
+process.env.DEMO_SHIFT = String(Date.parse(process.env.DEMO_DAY ?? DAY) - Date.now())
+const { page } = createRequire(import.meta.url)('./date.cjs')
 
 /** The version the pictures show: the latest in the changelog, also when package.json is still behind. */
 const version = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').match(/^## (\d+\.\d+\.\d+)/m)[1]
@@ -24,9 +50,8 @@ process.env.TZ = zoneAt(11)
 // Nothing of yours gets in: not your settings for Claude Code, and not your home folder.
 for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC|MCP)/i.test(k)) delete process.env[k]
 
-const only = process.argv.slice(2)
-/** Whether any of these pictures is wanted. */
-const wants = (...names) => !only.length || names.some((n) => only.includes(n))
+/** Whether any of these pictures is wanted from this run. */
+const wants = (...names) => names.some((n) => (only.length ? only.includes(n) : true) && (apart || !(n in APART)))
 
 rmSync(work, { recursive: true, force: true })
 mkdirSync(data, { recursive: true })
@@ -53,7 +78,7 @@ const unmap = () => {
 }
 process.on('exit', unmap)
 
-execFileSync(process.execPath, [join(import.meta.dirname, 'seed.mjs'), demo], { stdio: 'inherit' })
+execFileSync(process.execPath, ['-r', join(import.meta.dirname, 'date.cjs'), join(import.meta.dirname, 'seed.mjs'), demo], { stdio: 'inherit' })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -71,7 +96,7 @@ async function open(folder) {
   if (drive) Object.assign(env, { USERPROFILE: demo, HOME: demo })
   // The two switches keep the office and the room moving while nobody can see the window.
   const flags = ['--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', `--remote-debugging-port=${PORT}`]
-  app = spawn(electron, ['-r', join(import.meta.dirname, 'away.cjs'), folder, ...flags], { env: { ...env, SWITCHBOARD_DATA_DIR: demo }, stdio: 'inherit' })
+  app = spawn(electron, ['-r', join(import.meta.dirname, 'date.cjs'), '-r', join(import.meta.dirname, 'away.cjs'), folder, ...flags], { env: { ...env, SWITCHBOARD_DATA_DIR: demo }, stdio: 'inherit' })
   let target
   for (let i = 0; i < 100 && !target; i++) {
     await sleep(200)
@@ -95,6 +120,11 @@ async function open(folder) {
     if (m.error) w?.reject(new Error(m.error.message))
     else w?.resolve(m.result)
   }
+  // Once more from the start, on the day the pictures show
+  await cdp('Page.enable')
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: page })
+  await cdp('Page.reload')
+  await sleep(1500)
   await resize(1280, 800)
   await clock(11)
   await motion(false)
@@ -178,7 +208,18 @@ async function shot(name) {
   if (await evaluate(`!!document.querySelector('.office')`)) await evaluate(`document.activeElement.blur()`) // no cursor in the message box
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: size.width - 4, y: size.height - 4 }) // nothing should light up under your mouse
   await sleep(500) // let transitions and fonts settle
-  const { data } = await cdp('Page.captureScreenshot', { format: 'webp', quality: 90 })
+  if (name.startsWith('office')) {
+    // The job board stays on its other side, with the employee of the hour. In front of the chat there are no bubbles.
+    if (name === 'office') await evaluate('sim.board.turns = sim.scene.flip = 1')
+    if (name === 'office-chat') await evaluate(`sim.say = () => {}; for (const a of sim.actors.values()) a.say = null`)
+    await sleep(250)
+  }
+  // Grass and pixel art make big files, so those get a little less quality.
+  let data
+  for (let quality = 90; quality >= 82; quality -= 2) {
+    data = (await cdp('Page.captureScreenshot', { format: 'webp', quality })).data
+    if (data.length * 0.75 < 398_000) break
+  }
   save(`${name}.webp`, Buffer.from(data, 'base64'))
 }
 
@@ -193,6 +234,39 @@ async function film(name, selector, box, zoom, secs) {
   save(`${name}.png`, animate(await watch((secs * 1000) / every), scale, 84, 2500))
   save(`${name}-still.png`, animate(await watch(1), scale, 84, 0))
 }
+
+/** Puts the office's simulation in `sim`, by way of React's own records. No firm comes to mow or plough unasked. */
+const grab = () =>
+  waitFor(
+    `(() => {
+      const world = document.querySelector('.o-world')
+      const key = Object.keys(world).find((k) => k.startsWith('__reactFiber'))
+      for (let f = world[key]; f; f = f.return)
+        for (let h = f.memoizedState; h && typeof h === 'object' && 'next' in h; h = h.next)
+          if (h.memoizedState?.actors instanceof Map) {
+            window.sim = h.memoizedState
+            sim.firmAt = 1e9
+            sim.board.turns = sim.scene.flip = 1
+            return true
+          }
+    })()`,
+    'the simulation'
+  )
+const DARK = 'Add a dark mode to the settings page, with a toggle, an icon and a help page.'
+/** A new session in the office, with `text` as its first message. */
+async function studio(text) {
+  await motion(true)
+  await resize(1440, 900)
+  await clock(11)
+  await closeLog()
+  await click('.new-session-btn')
+  await click('.view-switch button[aria-label="Office"]')
+  await shown('.o-tools')
+  await grab()
+  if (text) await send(text)
+}
+/** By now the others are at work, and only Mia is still thinking out loud. */
+const busy = () => waitFor(`document.querySelector('.o-team').textContent.includes('Run the settings tests')`, 'the team to get to work')
 
 async function session(title) {
   await click('.session-row', title)
@@ -225,7 +299,7 @@ async function closeSettings() {
 try {
   await open(demoApp)
 
-  // The list of changes opens by itself: seed.mjs says the last version was 0.3.0.
+  // The list of changes opens by itself: seed.mjs says that the version before was the last one.
   await shown('.whats-new[open]')
   await closeLog()
   await shot('whats-new')
@@ -361,20 +435,14 @@ try {
       await shot('project')
     }
     await session('Fix proration')
+    await sleep(800) // a request can't be answered right after it comes up
     await click('.perm-actions .btn', 'Allow once')
     await gone('.perm-dock-wrap')
   }
 
   if (wants('office', 'office-worker', 'office-thoughts', 'office-shop', 'office-hire', 'office-books', 'office-files', 'office-chat', 'office-night')) {
-    await motion(true)
-    await resize(1440, 900)
-    await clock(11)
-    await click('.new-session-btn')
-    await click('.view-switch button[aria-label="Office"]')
-    await shown('.o-tools')
-    await send('Add a dark mode to the settings page, with a toggle, an icon and a help page.')
-    // By now the others are at work, and only Mia is still thinking out loud.
-    await waitFor(`document.querySelector('.o-team').textContent.includes('Run the settings tests')`, 'the team to get to work')
+    await studio(DARK)
+    await busy()
     await shot('office')
     await click('.o-team button', 'Mia')
     await sleep(1500)
@@ -423,6 +491,7 @@ try {
       await shot('office-chat')
     }
   }
+  await extra({ wants, studio, DARK, busy, click, evaluate, shot, sleep, larger })
   await close()
 
   if (wants('office-arrive')) {
@@ -444,6 +513,7 @@ try {
     await send('Add a dark mode to the settings page, with a toggle, tests and a help page.')
     await waitFor(`document.querySelector('.topbar').textContent.includes('5 agents')`, 'the jobs to be given out')
     await clock(10)
+    await sleep(400)
     await film('office-arrive', '.o-world', { x: 270, y: 210, w: 690, h: 530 }, 2, 18)
     await close()
   }

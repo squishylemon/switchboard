@@ -189,12 +189,13 @@ export class Continuer {
     }
   }
 
-  /** Another account may have become free since, or a reset that was only a guess is known now. */
+  /** Another account may have become free since, a free reset was used, or a time that was only a guess is known now. */
   private sooner(id: string, w: Waiting): void {
     const now = Date.now()
     const other = store.data.settings.autoFailover && this.accounts.accounts.some((a) => a.id !== w.accountId && this.accounts.usable(a) && !this.accounts.blockedUntil(a.id, w.limit))
     const known = w.guess && !this.accounts.guessed.has(w.accountId) && this.accounts.get(w.accountId)?.limitedUntil
-    const at = Math.max(w.earliest, other ? now : known ? known + MARGIN : w.at)
+    const lifted = (this.accounts.resetAt.get(w.accountId) ?? 0) > (w.since ?? 0) && !this.accounts.blockedUntil(w.accountId, w.limit)
+    const at = Math.max(w.earliest, other || lifted ? now : known ? known + MARGIN : w.at)
     if (known ? at !== w.at : at < w.at) this.set(id, { ...w, guess: w.guess && !known, at })
   }
 

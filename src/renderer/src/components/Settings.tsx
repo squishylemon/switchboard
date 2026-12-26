@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Megaphone, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
 import { APP_NAME, LITE } from '../../../shared/edition'
 import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
@@ -11,15 +11,20 @@ import { UsageBar } from './UsageBar'
 import { UsageEvents } from './UsageEvents'
 import { MODES } from './Composer'
 import { SetupCard } from './SetupCard'
+import { useModal } from './modal'
 import ExtensionsTab from './ExtensionsTab'
 import ThemesTab from './ThemesTab'
 import { canSpeak, speak, stopSpeaking, voices } from '../voice'
+
+// Switchboard Lite is built without it. (The constant itself, or the bundler puts it in after all.)
+const ChannelsTab = __LITE__ ? null : lazy(() => import('./OutreachSettings'))
 
 const TABS: { id: SettingsTab; label: string; icon: ReactNode }[] = [
   { id: 'accounts', label: 'Accounts', icon: <Users size={15} /> },
   { id: 'usage', label: 'Usage', icon: <Gauge size={15} /> },
   { id: 'permissions', label: 'Permissions', icon: <ShieldCheck size={15} /> },
   { id: 'extensions', label: 'Plugins & connectors', icon: <Plug size={15} /> },
+  ...(LITE ? [] : [{ id: 'channels' as const, label: 'Channels', icon: <Megaphone size={15} /> }]),
   { id: 'themes', label: 'Themes', icon: <Palette size={15} /> },
   { id: 'general', label: 'General', icon: <SettingsIcon size={15} /> }
 ]
@@ -90,7 +95,7 @@ function AccountCard({ a, index, count }: { a: AccountView; index: number; count
           <UsageBar label="Weekly" value={a.usage.sevenDay?.utilization ?? null} resetsAt={a.usage.sevenDay?.resetsAt} />
         </div>
       )}
-      {a.loggedIn && a.usage?.available && <UsageEvents usage={a.usage} />}
+      <UsageEvents account={a} usage={a.loggedIn && a.usage?.available ? a.usage : null} />
       {a.lastError && <div className="acct-error">{a.lastError}</div>}
 
       <div className="acct-actions">
@@ -293,7 +298,7 @@ function UsageTab() {
                     {u.modelScoped.map((m) => (
                       <UsageBar key={m.name} label={`Weekly · ${m.name}`} value={m.utilization} resetsAt={m.resetsAt} />
                     ))}
-                    <UsageEvents usage={u} />
+                    <UsageEvents account={a} usage={u} check />
                     {u.extra?.enabled && (
                       <div className="stat-sub">
                         Extra usage: {u.extra.usedCredits ?? 0}
@@ -302,7 +307,10 @@ function UsageTab() {
                     )}
                   </>
                 ) : (
-                  <div className="muted small">{a.loggedIn ? (u?.error ? `Couldn't read plan limits: ${u.error}` : 'No plan-limit data yet. Press Refresh.') : 'Sign in to see plan limits.'}</div>
+                  <>
+                    <div className="muted small">{a.loggedIn ? (u?.error ? `Couldn't read plan limits: ${u.error}` : 'No plan-limit data yet. Press Refresh.') : 'Sign in to see plan limits.'}</div>
+                    <UsageEvents account={a} usage={null} />
+                  </>
                 )}
                 {u?.fetchedAt ? <div className="stat-sub">Updated {new Date(u.fetchedAt).toLocaleTimeString()}</div> : null}
               </div>
@@ -753,6 +761,8 @@ function GeneralTab() {
 
 export default function SettingsModal() {
   const tab = useApp((s) => s.settingsTab)
+  const box = useRef<HTMLDivElement>(null)
+  useModal(box)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && useApp.getState().closeSettings()
     window.addEventListener('keydown', onKey)
@@ -760,11 +770,11 @@ export default function SettingsModal() {
   }, [])
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && useApp.getState().closeSettings()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Settings">
-        <nav className="modal-nav">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} ref={box}>
+        <nav className="modal-nav" aria-label="Pages">
           <div className="modal-nav-title">Settings</div>
           {TABS.map((t) => (
-            <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} onClick={() => useApp.setState({ settingsTab: t.id })}>
+            <button key={t.id} className={`nav-item ${tab === t.id ? 'on' : ''}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => useApp.setState({ settingsTab: t.id })}>
               {t.icon} {t.label}
             </button>
           ))}
@@ -777,6 +787,7 @@ export default function SettingsModal() {
           {tab === 'usage' && <UsageTab />}
           {tab === 'permissions' && <PermissionsTab />}
           {tab === 'extensions' && <ExtensionsTab />}
+          {tab === 'channels' && ChannelsTab && <Suspense><ChannelsTab /></Suspense>}
           {tab === 'themes' && <ThemesTab />}
           {tab === 'general' && <GeneralTab />}
         </div>

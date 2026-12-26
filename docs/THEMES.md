@@ -229,8 +229,11 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.turn-summary` | The folded summary of a finished turn, with the arrow. |
 | `.agent-card` | An agent Claude started. Also a `.tool-card`. |
 | `.usage-event`, `.usage-event.reset` | A special usage event, and free limit resets. |
+| `.reset-ask` | The box that explains a free limit reset before Claude Code opens to use it. |
+| `.reset-actions` | The buttons in it. |
+| `.reset-note` | The line about how a reset went, or where to use one on macOS and Linux. |
 | `.room` | The area around the pixel-art room. |
-| `.office` | The office. Its wood and paper look the same in every theme. |
+| `.office` | The office. Its wood and paper look the same in every theme, also in its panels, such as the job board and the network rack. |
 | `.code-text .add`, `.code-text .del` | Added and removed lines in edits and diffs. |
 | `.composer` | The message box. |
 | `.composer-foot` | The row under it: folder, project, account, mode, model, fast mode. |
@@ -243,7 +246,12 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.cmdlog-jump` | The button that appears when you scroll up in the command log. |
 | `.turn-usage` | The token count under each reply. |
 | `.topbar-tokens` | The session token total in the top bar. |
-| `.modal` | The settings window. |
+| `.modal` | The settings window, and the Marketing & support window. |
+| `.modal.out` | The Marketing & support window. It isn't in Lite. |
+| `.out-item`, `.out-item.on` | A draft in its outbox, and the open one. |
+| `.out-card` | A comment in its inbox, and the preview of a draft. |
+| `.out-report` | A report that waits for you or was decided. |
+| `.out-note` | A notice in it. Has `.warn` or `.bad` when something went wrong. |
 | `.dialog` | The window for adding or editing a project. |
 | `.btn`, `.btn.primary`, `.btn.danger` | Buttons. |
 | `.input`, `.select` | Text fields and dropdowns. |

@@ -16,6 +16,8 @@ export interface Errand {
   until: number
   /** Worth a short walk even in the middle of a job. */
   atWork: boolean
+  /** Something at the job board, which only one of them has to do. */
+  chore?: 'pin' | 'file'
   /** False while it has to wait, for a machine or for somebody. */
   ready?: () => boolean
   go: (s: OfficeSim, a: Actor) => Script
@@ -34,20 +36,21 @@ export function nextErrand(s: OfficeSim, a: Actor): Errand | undefined {
   return i < 0 ? undefined : s.errands.splice(i, 1)[0]
 }
 
+export function give(s: OfficeSim, e: Errand): void {
+  s.errands.push(e)
+  const a = s.actors.get(e.who)
+  // Whoever is only passing the time goes at once.
+  if (a?.where === 'here' && a.open && !a.working && !a.mate && !a.gone) s.run(a, lifeOf(s, a))
+}
+
 /** Look for what's new. The first time, everything is old already. */
 export function notice(s: OfficeSim, first: boolean): void {
   const k = s.known
   const now = Date.now()
-  const give = (e: Errand) => {
-    s.errands.push(e)
-    const a = s.actors.get(e.who)
-    // Whoever is only passing the time goes at once.
-    if (a?.where === 'here' && a.open && !a.working && !a.mate && !a.gone) s.run(a, lifeOf(s, a))
-  }
   for (const n of s.state.notes) {
     if (k.notes.has(n.id)) continue
     k.notes.add(n.id)
-    if (!first && now - n.at < 60_000 && s.actors.get(n.from)?.where === 'here') give({ who: n.from, until: n.at + 90_000, atWork: true, go: (_, a) => deliver(s, a, n) })
+    if (!first && now - n.at < 60_000 && s.actors.get(n.from)?.where === 'here') give(s, { who: n.from, until: n.at + 90_000, atWork: true, go: (_, a) => deliver(s, a, n) })
   }
   const printer = s.items('printer3d')[0]
   s.figures.clear()
@@ -58,7 +61,7 @@ export function notice(s: OfficeSim, first: boolean): void {
     k.printed.add(j.id)
     if (first || !printer || s.actors.get(j.worker)?.where !== 'here') continue
     s.making.add(j.worker)
-    give({ who: j.worker, until: now + 10 * 60_000, atWork: false, ready: () => { const p = s.items('printer3d')[0]; return !p || !s.taken.has(`${p.id}:0`) }, go: (_, a) => printOut(s, a, j) })
+    give(s, { who: j.worker, until: now + 10 * 60_000, atWork: false, ready: () => { const p = s.items('printer3d')[0]; return !p || !s.taken.has(`${p.id}:0`) }, go: (_, a) => printOut(s, a, j) })
   }
   for (const w of s.state.workers) {
     const a = s.actors.get(w.id)
@@ -67,7 +70,7 @@ export function notice(s: OfficeSim, first: boolean): void {
     if (!first && w.won > before && a?.where === 'here') celebrate(s, a)
     const was = k.raises.get(w.id)
     k.raises.set(w.id, { raise: w.raise, rate: w.rate })
-    if (w.raise && w.raise.at !== was?.raise?.at) give({ who: w.id, until: now + 15 * 60_000, atWork: false, go: (_, m) => askForMore(s, m) })
+    if (w.raise && w.raise.at !== was?.raise?.at) give(s, { who: w.id, until: now + 15 * 60_000, atWork: false, go: (_, m) => askForMore(s, m) })
     else if (!first && a?.where === 'here' && was?.raise) answered(s, a, w, was.raise, was.rate)
   }
 }

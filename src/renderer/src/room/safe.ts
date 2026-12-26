@@ -229,10 +229,11 @@ function stack(n: number, stuff: Stuff): HTMLCanvasElement {
   })), stuff === 'silver' ? '#3c4456' : stuff === 'cash' ? '#24462f' : GOLD.line)
 }
 
-/** What doesn't fit: a heap around (cx, y), y being the floor in front of it. Returns how high it is. */
-export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, full = SAFE_FULL): number {
+/** What doesn't fit: a heap around (cx, y), y being the floor in front of it. `walls`: nothing lies further left or right. Returns how high it is. */
+export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, full = SAFE_FULL, walls: [number, number] = [-Infinity, Infinity]): number {
   const n = coinsOutside(amount, full)
   if (!n) return 0
+  const within = (x: number, half: number) => Math.max(walls[0] + half, Math.min(walls[1] - half, x))
   const stuff = stuffOf(full)
   const key = `${stuff} ${n}`
   let c = piles.get(key)
@@ -248,13 +249,14 @@ export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amo
     }), GOLD.line)
     piles.set(key, c)
   }
+  cx = within(cx, (c.width >> 1) + 2)
   g.fillStyle = 'rgba(60,25,10,0.28)'
   g.fillRect(Math.round(cx) - (c.width >> 1) - 2, Math.round(y) - 2, c.width + 4, 4)
   g.drawImage(c, Math.round(cx) - (c.width >> 1), Math.round(y) - c.height + 1)
   // Coins that rolled away. Bars don't roll.
   if (stuff === 'coins' || stuff === 'cash') for (let i = 0; i < Math.min(14, stuff === 'cash' ? n / 4 : n / 9); i++) {
     const a = i * 2.4 + 0.6
-    coin(g, cx + Math.cos(a) * (c.width / 2 + 5 + ((i * 7) % 9)), y + 1 + Math.abs(Math.sin(a)) * 7)
+    coin(g, within(cx + Math.cos(a) * (c.width / 2 + 5 + ((i * 7) % 9)), 4), y + 1 + Math.abs(Math.sin(a)) * 7)
   }
   return c.height
 }

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { APP_ID, APP_NAME, LITE } from '../shared/edition'
-import { toolSummary } from '../shared/tools'
+import { OUTSIDE, toolSummary } from '../shared/tools'
 import { existsSync } from 'node:fs'
 import { connectorLabel, toolLabel } from '../shared/connectors'
 import type { Candidate } from '../shared/office'
@@ -10,6 +10,7 @@ import { AccountManager } from './accounts'
 import { emit } from './events'
 import { Extensions } from './extensions'
 import { allLogs, log } from './log'
+import { isOutside } from './outside'
 import { claudeVersion, dataDir, findClaude } from './paths'
 import semver from 'semver'
 import { Installer, updateClaude } from './installer'
@@ -19,6 +20,9 @@ import { assignProject, listProjects, removeProject, saveProject } from './proje
 import { NoOffice } from './noOffice'
 import type { Office } from './office'
 import { Offices } from './offices'
+import { OUTREACH_TASKS, type OutreachTask } from '../shared/outreach'
+import { Outreach } from './outreach'
+import { OutreachAgents } from './outreach/agents'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { openSplash } from './splash'
@@ -26,6 +30,8 @@ import { store } from './store'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
 import { Updater } from './updater'
+import { Videos } from './video'
+import { VideoShelf } from './video/shelf'
 // electron-vite copies the file into out/ (which is what gets packaged) and resolves this to its path
 // there. Keep it out of resources/: electron-vite treats that as a public dir and leaves files in place.
 import windowIcon from './assets/icon.png?asset'
@@ -107,8 +113,19 @@ function scheduleClaudeUpdates(delay = 20 * 1000): void {
 
 const accounts = new AccountManager(() => claudePath)
 const runner = new SessionRunner(accounts, () => claudePath, () => claudeVer)
-const offices = LITE ? null : new Offices(accounts, () => claudePath)
+const outreach = LITE ? null : new Outreach({
+  sessions: {
+    // Locked down by its folder, whatever is set here (see outside.ts).
+    start: (project, cwd, text) => runner.send({ sessionId: null, cwd, text, attachments: [], model: store.data.settings.defaultModel, effort: store.data.settings.defaultEffort, permissionMode: 'default', accountId: null, fast: false, projectId: project }),
+    stop: (id) => runner.interrupt(id),
+    end: (id) => runner.end(id),
+    now: (id) => runner.runtime(id)
+  }
+})
+const videos = LITE ? null : (outreach!.videos = new VideoShelf(new Videos(), outreach!))
+const offices = LITE ? null : new Offices(accounts, () => claudePath, new OutreachAgents(outreach!))
 runner.office = offices ?? new NoOffice()
+runner.onOutside = (rt) => outreach?.session(rt)
 const extensions = new Extensions(accounts, runner, () => claudePath)
 const updater = new Updater()
 accounts.onModels = (m) => {
@@ -177,6 +194,22 @@ app.on('second-instance', (_e, _argv, _cwd, other) => {
   if (name && name !== APP_NAME) emit({ type: 'notice', text: `${name} uses the same accounts and sessions, so only one of the two can be open. Close ${APP_NAME} first.` })
 })
 
+let asking = false
+/** Open a page in the browser. `ask`: the link was in a text, so its words can say something else than its address. */
+async function openPage(win: BrowserWindow, url: string, ask: boolean): Promise<void> {
+  const u = URL.parse(url)
+  if (!u || !['https:', 'http:'].includes(u.protocol)) return
+  if (ask) {
+    if (asking) return
+    asking = true
+    // The end counts as well: that's where a long address could hide something.
+    const all = u.href.length > 1500 ? `${u.href.slice(0, 1000)}\n… ${u.href.length - 1400} more characters …\n${u.href.slice(-400)}` : u.href
+    const { response } = await dialog.showMessageBox(win, { type: 'question', title: APP_NAME, message: `Open a page on ${u.host} in your browser?`, detail: all, buttons: ['Open the page', 'Don’t open'], defaultId: 1, cancelId: 1, noLink: true }).finally(() => (asking = false))
+    if (response !== 0) return
+  }
+  await shell.openExternal(u.href)
+}
+
 function createWindow(show: boolean): void {
   // No system title bar: the app draws its own top bar and the theme colours the window buttons.
   const chrome =
@@ -204,18 +237,23 @@ function createWindow(show: boolean): void {
       sandbox: true
     }
   })
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) shell.openExternal(url)
+  win.webContents.setWindowOpenHandler(({ url, frameName, disposition }) => {
+    // A middle click or a click with a key held down doesn't say where the link was, so these ask too.
+    void openPage(win, url, frameName === OUTSIDE || disposition !== 'foreground-tab')
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
     if (url !== win.webContents.getURL()) {
       e.preventDefault()
-      if (/^https?:\/\//.test(url)) shell.openExternal(url)
+      void openPage(win, url, true)
     }
   })
   win.on('focus', () => win.flashFrame(false))
-  win.on('closed', () => mainWindow === win && (mainWindow = null))
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+    // Its hidden window would keep the app open.
+    videos?.stop()
+  })
   mainWindow = win
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
@@ -229,6 +267,43 @@ function handle(channel: string, fn: (...args: any[]) => any): void {
       return { ok: false, error: (err as Error).message }
     }
   })
+}
+
+/** An older version put a studio aside and a new one was founded since: only the user knows which one they want. */
+async function chooseStudios(offices: Offices): Promise<void> {
+  const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  // On Windows, & underlines the next letter of a button.
+  const label = (s: string) => (process.platform === 'win32' ? s.replaceAll('&', '&&') : s)
+  const people = (n: number) => (n === 1 ? '1 person' : `${n} people`)
+  const { locked } = offices.choices()
+  if (locked.length && mainWindow) {
+    await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: APP_NAME, message: 'A studio’s file can’t be opened right now',
+      detail: `Another program may be using it:\n${locked.join('\n')}\n\nNothing is lost, and Switchboard hasn’t changed anything. It tries again the next time it starts. If you can’t see your studio until then, there’s no need to start a new one.`, buttons: ['Close'], noLink: true
+    })
+  }
+  // One after the other. An answer can change what's open, so it looks again each time.
+  const asked = new Set<string>()
+  const key = (c: { id: string; before: { studio: { founded: number } } }) => `${c.id} ${c.before.studio.founded}`
+  for (;;) {
+    const next = offices.choices().open.find((c) => !asked.has(key(c)))
+    if (!next || !mainWindow) return
+    asked.add(key(next))
+    const { id, now, before, file } = next
+    const { name, workers, founded } = before.studio
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: APP_NAME, message: `Nothing is lost: you can bring back your studio “${name}”`,
+      detail: `An older Switchboard couldn’t read “${name}” (${people(workers.length)}) and put it aside on ${day(before.at)}. “${now.name}” (${people(now.people)}) is open in its place. Only one of them can be open here.\n\n• Bring back “${name}”: it opens again, and “${now.name}” is put aside.\n• Keep “${now.name}”: it stays open, and “${name}” stays aside.\n• Decide later: “${now.name}” stays open for now. Switchboard asks again the next time it starts.\n\nThe studio you don’t choose isn’t deleted. It stays as a file in ${dirname(file)}, but Switchboard won’t ask about it again.`,
+      buttons: [label(`Bring back “${name}”`), label(`Keep “${now.name}”`), 'Decide later'], defaultId: 2, cancelId: 2, noLink: true
+    })
+    if (response === 2) continue
+    try {
+      const kept = offices.choose(id, founded, response === 0)
+      log({ kind: 'info', summary: response === 0 ? `Office: “${name}” is back. “${now.name}” is kept in ${kept}` : `Office: “${now.name}” stays. “${name}” is kept in ${kept}` })
+    } catch (e) {
+      if (mainWindow) await dialog.showMessageBox(mainWindow, { type: 'warning', title: APP_NAME, message: `“${name}” couldn’t be brought back`, detail: `${(e as Error).message}\n\nNothing is lost. “${now.name}” stays open.`, buttons: ['Close'], noLink: true })
+    }
+  }
 }
 
 /** What the office view asks for; every call says about which office. Switchboard Lite has none. */
@@ -248,6 +323,10 @@ function registerOffice(offices: Offices): void {
   on('sell', (o, item: string) => o.sell(item))
   on('decorate', (o, what: 'wall' | 'floor', n: number) => o.decorate(what, n))
   on('expand', (o) => o.expand())
+  on('arrange', (o, plan: unknown) => o.arrange(plan))
+  on('undoArrange', (o) => o.undoArrange())
+  on('buyGift', (o, present: unknown, to: unknown) => o.buyGift(present, to))
+  on('giveGift', (o, gift: unknown) => o.giveGift(gift))
   on('gear', (o, ...a: Parameters<Office['gear']>) => o.gear(...a))
   on('car', (o, ...a: Parameters<Office['car']>) => o.car(...a))
   on('tune', (o, ...a: Parameters<Office['tune']>) => o.tune(...a))
@@ -264,12 +343,77 @@ function registerOffice(offices: Offices): void {
   on('collect', (o) => o.collect())
   on('pay', (o, id: string) => o.pay(id))
   on('bills', (o) => o.payBills())
+  on('claudesPay', (o, rate: unknown) => o.claudesPay(rate))
   on('net', (o, who: string) => o.net.of(who))
   on('talked', (o, ...a: Parameters<Office['talked']>) => o.talked(...a))
   on('wire', (o, what: string) => o.wire(what))
   on('repo', (o) => o.repo())
   on('repoFile', (o, path: string) => o.repoFile(path))
   on('portfolio', (o, who: string) => o.portfolio(who))
+}
+
+/** Videos from storyboards. Only the user gets here, so any picture will do. */
+function registerVideos(videos: VideoShelf): void {
+  const on = (channel: string, fn: (project: string, ...args: any[]) => unknown) => handle(`videos:${channel}`, fn)
+  on('list', (p) => videos.list(p))
+  on('load', (p, id: string) => videos.board(p, id))
+  on('save', (p, id: string | null, rev: number, storyboard: unknown) => videos.save(p, id, rev, storyboard))
+  on('remove', (p, id: string) => videos.remove(p, id))
+  on('accept', (p, path: unknown) => videos.accept(p, path))
+  on('pictures', (p, refs: string[]) => videos.pictures(p, refs))
+  on('picture', (p, ref: string) => videos.picture(p, ref))
+  on('used', (p) => videos.used(p))
+  on('check', (p, raw: unknown) => videos.check(p, raw))
+  on('make', (p, id: string, rev: number) => videos.make(p, id, rev))
+  on('watch', (p, id: string) => videos.watch(p, id))
+  on('toDraft', (p, id: string, channel: string) => videos.toDraft(p, id, channel))
+  handle('videos:progress', () => videos.videos.progress)
+  handle('videos:cancel', (id?: string) => videos.videos.cancel(id))
+}
+
+/** A project's channels, comments and drafts; every call says which project. Nothing here gives a key back. */
+function registerOutreach(outreach: Outreach, offices: Offices): void {
+  // The user starts Marketing or Support without writing a message: a new conversation in the project, for its team.
+  handle('outreach:start', async (project: string, task: OutreachTask, how: Pick<SendRequest, 'cwd' | 'model' | 'effort' | 'permissionMode' | 'accountId' | 'fast'>) => {
+    outreach.at(project)
+    if (!Object.hasOwn(OUTREACH_TASKS, task)) throw new Error('Switchboard doesn’t know this task.')
+    const { role, text } = OUTREACH_TASKS[task]
+    if (!offices.staffed(project, role)) throw new Error(`Hire a ${role === 'marketing' ? 'Marketer' : 'Support specialist'} for this project’s studio first.`)
+    return runner.send({ sessionId: null, cwd: how.cwd, model: how.model, effort: how.effort, permissionMode: how.permissionMode, accountId: how.accountId, fast: how.fast, text, attachments: [], projectId: project, office: true })
+  })
+  handle('outreach:stop', (on: boolean) => outreach.stop(on === true))
+  handle('outreach:page', (channel: string) => outreach.page(channel))
+  const on = (channel: string, fn: (o: ReturnType<Outreach['at']>, ...args: any[]) => unknown) => handle(`outreach:${channel}`, (project: string, ...args: any[]) => fn(outreach.at(project), ...args))
+  on('state', (o) => o.state())
+  on('connect', (o, ...a: Parameters<typeof o.connect>) => o.connect(...a))
+  on('code', (o, id: string, code: string) => o.code(id, code))
+  on('cancel', (o, id: string) => o.cancel(id))
+  on('disconnect', (o, id: string) => o.disconnect(id))
+  on('startOver', (o) => o.startOver())
+  on('read', (o, id: string) => o.read(id))
+  on('handled', (o, item: string, done: boolean) => o.handled(item, done === true))
+  on('offer', (o, ...a: Parameters<typeof o.offer>) => o.offer(...a))
+  on('mode', (o, ...a: Parameters<typeof o.setMode>) => o.setMode(...a))
+  on('resume', (o, id: string) => o.resume(id))
+  on('aiNote', (o, id: string, note: boolean) => o.aiNote(id, note === true))
+  on('add', (o, draft: Parameters<typeof o.add>[0]) => o.add(draft))
+  on('files', (o, id: string) => o.files(id))
+  on('edit', (o, ...a: Parameters<typeof o.edit>) => o.edit(...a))
+  on('approve', (o, id: string, stamp: string) => o.approve(id, stamp))
+  on('reject', (o, id: string, reason: string) => o.reject(id, reason))
+  on('remove', (o, id: string) => o.remove(id))
+  on('hand', (o, ...a: Parameters<typeof o.hand>) => o.hand(...a))
+  on('posted', (o, id: string) => o.posted(id))
+  on('settle', (o, id: string, went: boolean) => o.settle(id, went === true))
+  on('decide', (o, report: string, release: boolean) => o.decide(report, release === true))
+  on('pauseReports', (o, on: boolean) => o.pauseReports(on === true))
+  on('tryReport', (o, report: string) => o.tryReport(report))
+  on('copyReport', (o, report: string) => o.copyReport(report))
+  on('reportDiff', (o, report: string) => o.reportDiff(report))
+  on('copyDiff', (o, report: string) => o.copyDiff(report))
+  on('pages', (o, lines: string[], stamp?: string) => o.setPages(lines, stamp))
+  on('mergeReport', (o, report: string, stamp: string) => o.mergeReport(report, stamp))
+  on('dropReport', (o, report: string) => o.dropReport(report))
 }
 
 function registerIpc(): void {
@@ -329,6 +473,8 @@ function registerIpc(): void {
   })
   handle('accounts:update', (id: string, patch: { label?: string; enabled?: boolean }) => accounts.update(id, patch))
   handle('accounts:move', (id: string, delta: number) => accounts.move(id, delta))
+  handle('accounts:useReset', (id: string) => accounts.useReset(id))
+  handle('accounts:unlockReset', (id: string) => accounts.unlockReset(id))
   handle('accounts:refresh', (id?: string) => (id ? accounts.refresh(id) : accounts.refreshAll()))
 
   handle('sessions:list', () => listSessions())
@@ -349,7 +495,11 @@ function registerIpc(): void {
 
   handle('projects:list', () => listProjects())
   handle('projects:save', (id: string | null, input: ProjectInput) => saveProject(id, input))
-  handle('projects:remove', (id: string) => removeProject(id))
+  handle('projects:remove', async (id: string) => {
+    removeProject(id)
+    await outreach?.removed(id)
+    await videos?.removed(id)
+  })
   handle('projects:assign', (sessionId: string, projectId: string) => assignProject(sessionId, projectId))
 
   handle('extensions:open', (accountId: string, cwd: string, sessionId?: string) => extensions.open(accountId, cwd, sessionId))
@@ -366,6 +516,8 @@ function registerIpc(): void {
   handle('extensions:commands', (accountId: string | null, cwd: string) => extensions.commands(accountId, cwd))
 
   if (offices) registerOffice(offices)
+  if (outreach && offices) registerOutreach(outreach, offices)
+  if (videos) registerVideos(videos)
 
   handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
@@ -382,7 +534,11 @@ function registerIpc(): void {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'] })
     return r.canceled ? null : r.filePaths[0]
   })
-  handle('shell:openPath', (p: string) => shell.openPath(p))
+  handle('shell:openPath', async (p: string) => {
+    // What's in there comes from a stranger's report.
+    const why = isOutside('', p) ? (outreach ? await outreach.shut(p) : 'This is a copy of a project for a stranger’s report. Only the full Switchboard can check whether it’s safe to open.') : null
+    return why ?? shell.openPath(p)
+  })
 
   // Window chrome follows the theme: the window buttons' colours and the background shown while loading.
   handle('win:chrome', (c: { background: string; color: string; symbolColor: string }) => {
@@ -432,6 +588,7 @@ app.whenReady().then(async () => {
   if (await updating) return
   opened = true
   mainWindow?.show()
+  if (offices) void chooseStudios(offices)
   store.data.lastVersion = app.getVersion()
   store.save()
   void accounts.finishRemoving()
@@ -442,9 +599,12 @@ app.whenReady().then(async () => {
       log({ kind: 'error', accountId: a.id, summary: (e as Error).message })
     }
   }
+  accounts.resumeResets()
   if (claudePath) accounts.refreshAll()
   accounts.startPolling()
   setTimeout(() => runner.startContinuing(), 10_000)
+  void outreach?.start()
+  videos?.start()
   watchThemes()
   updater.schedule()
   scheduleClaudeUpdates()
@@ -458,6 +618,8 @@ app.on('before-quit', () => {
   stopDictationHelper()
   extensions.stop()
   offices?.stop()
+  outreach?.end()
+  videos?.stop(true)
   runner.shutdown()
   store.flush()
 })

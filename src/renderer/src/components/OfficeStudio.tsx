@@ -3,16 +3,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   BUILDINGS, canCompact, dayOf, dice, FLOORS, HIRE_FEE, isWorkTime, ITEM, ITEMS, KINDS, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, OVERTIME, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, SELL, TRAITS, turned, WALLS, workdayMs, YOU,
-  type Candidate, type Day, type Hours, type Item, type ItemKind, type LookSpec, type News, type OfficeState, type RoleId
+  type Candidate, type Day, type Hours, type Item, type ItemKind, type Job, type LookSpec, type News, type OfficeState, type RoleId
 } from '../../../shared/office'
 import { projectFinder } from '../../../shared/projects'
 import { api } from '../api'
 import { payrollOf } from '../office/backstage'
+import type { Page } from '../office/board'
+import { seasonsOn, setSeasons } from '../office/festive'
+import { outsideOn, setOutside } from '../office/outdoors'
 import type { IconName } from '../office/skin'
 import { paint } from '../room/art'
 import { amountText, drawPile, drawSafe } from '../room/safe'
 import { useApp } from '../state'
 import { ago, awardText, awardTime, JobList, LookEditor, oops } from './OfficePeople'
+import { hasGifts, waitingFor, YourGiftsTab } from './OfficeGifts'
+import { Decorate, DecorateEntry, onlyOnce } from './OfficeDecorate'
 import { CarShop, Cup, GearShop, Price, Tabs } from './OfficeShops'
 import '../office/screens.css'
 import { useOffice } from './officePanels'
@@ -70,13 +75,16 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
 
 export function ShopPanel({ state, tab, hand, onTab, onHand }: { state: OfficeState; tab: ShopTab; hand: Hand | null; onTab: (t: ShopTab) => void; onHand: (h: Hand | null) => void }) {
   const [tints, setTints] = useState<Record<string, number>>({})
+  const [planning, setPlanning] = useState(false)
   const tabs: [ShopTab, string][] = [...KINDS, ['house', 'Building']]
+  if (planning) return <Decorate state={state} onClose={() => { onlyOnce(); setPlanning(false) }} />
   return (
     <>
       <div className="o-tabs" role="tablist">
         {tabs.map(([t, label]) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => { onHand(null); onTab(t) }}>{label}</button>)}
       </div>
       <div className="o-scroll" role="tabpanel">
+        {!hand && <DecorateEntry state={state} onOpen={() => setPlanning(true)} />}
         {hand ? <HandCard state={state} hand={hand} onHand={onHand} /> : (
           <p className="o-dim">{tab === 'house' ? 'Wallpaper, floor and the building itself.' : 'Pick something here, or click something in the office to move or sell it.'}</p>
         )}
@@ -323,25 +331,76 @@ function Days({ days }: { days: Record<string, Day> }) {
 export const NEWS_ICON: Record<News['kind'], IconName> = { hire: 'hire', leave: 'home', job: 'check', shop: 'home', desk: 'build', pay: 'coin', praise: 'thumb', criticism: 'storm', money: 'coin', raise: 'coin', award: 'thumb', car: 'home' }
 
 export function BoardPanel({ state, onJob }: { state: OfficeState; onJob: (id: string) => void }) {
-  const [tab, setTab] = useState<'jobs' | 'news' | 'awards'>('jobs')
-  const busy = state.jobs.filter((j) => j.status === 'running').length
+  const { sim } = useOffice()
+  const [tab, setTab] = useState<Page>(sim?.board.page ?? 'jobs')
+  // A click on the board or its drawer turns to that page, also while this is open.
+  useEffect(() => {
+    if (!sim) return
+    sim.board.page = 'jobs'
+    sim.board.onPage = setTab
+    return () => { sim.board.onPage = null }
+  }, [sim])
+  const show = (t: Page) => { setTab(t); if (t === 'jobs' || t === 'awards') sim?.seeBoard(t) }
+  /** Back from a job, the page it was on is there again. */
+  const open = (id: string) => { if (sim) sim.board.page = tab; onJob(id) }
+  const going = state.jobs.filter((j) => j.status === 'running')
+  const older = state.jobs.filter((j) => j.status !== 'running')
   return (
     <>
-      <Tabs label="Job board" value={tab} all={[['jobs', `Jobs${busy ? ` (${busy} running)` : ''}`], ['news', 'News'], ['awards', 'Awards']]} onPick={setTab} />
-      <div className="o-scroll" role="tabpanel">
-        {tab === 'awards' ? <Awards state={state} /> : tab === 'news' ? (
+      <Tabs label="Job board" value={tab} all={[['jobs', `Jobs${going.length ? ` (${going.length})` : ''}`], ['drawer', 'Drawer'], ['news', 'News'], ['awards', 'Awards']]} onPick={show} />
+      <div className="o-scroll" role="tabpanel" key={tab}>
+        {tab === 'awards' ? <Awards state={state} /> : tab === 'drawer' ? <Drawer jobs={older} state={state} onJob={open} /> : tab === 'news' ? (
           <ul className="o-notes">
             {[...state.news].reverse().map((n) => <li key={n.id}><Ico name={NEWS_ICON[n.kind]} scale={0.75} /><div><div>{n.text}</div><div className="o-dim">{ago(n.at)}</div></div></li>)}
           </ul>
         ) : (
           <>
-            {!state.jobs.length && <p>Ask for something below. Claude, the manager, splits it into jobs and gives each one to whoever has the main skill for it.</p>}
-            <JobList jobs={state.jobs} state={state} onJob={onJob} />
+            {going.length ? <JobList jobs={going} state={state} onJob={open} /> : <p>{older.length ? 'Nobody is working on anything right now.' : 'Ask for something below. Claude, the manager, splits it into jobs and gives each one to whoever has the main skill for it.'}</p>}
+            {older.length > 0 && <Btn className="o-drawer" icon="papers" onClick={() => show('drawer')}>{`Open the drawer: ${older.length} older ${older.length === 1 ? 'job' : 'jobs'}`}</Btn>}
           </>
         )}
       </div>
     </>
   )
+}
+
+const endOf = (j: Job): number => j.endedAt ?? j.startedAt
+/** Jobs the drawer shows at a time. */
+const HANDFUL = 40
+/** What was looked for in the drawer, for when somebody comes back from a job. */
+let looked = { office: '', find: '', most: HANDFUL }
+
+/** The finished jobs, newest first and by day. */
+function Drawer({ jobs, state, onJob }: { jobs: Job[]; state: OfficeState; onJob: (id: string) => void }) {
+  const [{ find, most }, setLook] = useState(() => (looked.office === state.id ? looked : { find: '', most: HANDFUL }))
+  useEffect(() => { looked = { office: state.id, find, most } }, [state.id, find, most])
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean)
+  const found = jobs.filter((j) => { const text = `${j.title} ${j.who}`.toLowerCase(); return words.every((w) => text.includes(w)) }).sort((a, b) => endOf(b) - endOf(a))
+  const days: { day: string; list: Job[] }[] = []
+  for (const j of found.slice(0, most)) {
+    const day = dateOf(endOf(j))
+    if (days.at(-1)?.day === day) days.at(-1)!.list.push(j)
+    else days.push({ day, list: [j] })
+  }
+  if (!jobs.length) return <p className="o-dim">The drawer is empty. Finished jobs go in here.</p>
+  return (
+    <>
+      {(jobs.length > 8 || find) && <input className="o-field" type="search" value={find} placeholder="Find a job or a person" aria-label="Find a job or a person in the drawer" onChange={(e) => setLook({ find: e.target.value, most: HANDFUL })} />}
+      <p className="o-dim" role="status">{words.length ? `${found.length} of ${jobs.length} jobs` : `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}, the newest first`}</p>
+      {days.map(({ day, list }) => (
+        <section key={day}>
+          <h3 className="o-text">{day}</h3>
+          <JobList jobs={[...list].reverse()} state={state} onJob={onJob} most={list.length} />
+        </section>
+      ))}
+      {found.length > most && <Btn onClick={() => setLook({ find, most: most + HANDFUL })}>{`Show ${Math.min(HANDFUL, found.length - most)} more`}</Btn>}
+    </>
+  )
+}
+
+function dateOf(at: number): string {
+  const back = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+  return back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 }
 
 /** Employee of the hour: who has it, and who had it most. */
@@ -484,17 +543,20 @@ function Studios({ state }: { state: OfficeState }) {
   )
 }
 
-type StudioTab = 'studio' | 'hours' | 'you' | 'desk' | 'car'
+type StudioTab = 'studio' | 'hours' | 'you' | 'desk' | 'car' | 'presents'
 export function StudioPanel({ state }: { state: OfficeState }) {
   const [tab, setTab] = useState<StudioTab>('studio')
   const [name, setName] = useState(state.name)
   const [you, setYou] = useState(state.you)
+  const [seasons, setOn] = useState(seasonsOn)
+  const [outside, setOut] = useState(outsideOn)
+  const toOpen = waitingFor(YOU, state)
   const look = (l: LookSpec) => { setYou(l); api.office.change(state.id, { you: l }).catch(oops) }
   return (
     <>
-      <Tabs label="Your studio" value={tab} all={[['studio', 'Studio'], ['hours', 'Hours'], ['you', 'You'], ['desk', 'Desk'], ['car', 'Car']]} onPick={setTab} />
+      <Tabs label="Your studio" value={tab} all={[['studio', 'Studio'], ['hours', 'Hours'], ['you', 'You'], ['desk', 'Desk'], ['car', 'Car'], ...(tab === 'presents' || hasGifts(YOU, state) ? [['presents', toOpen ? `Presents (${toOpen})` : 'Presents'] as [StudioTab, string]] : [])]} onPick={setTab} />
       <div className="o-scroll" role="tabpanel" key={tab}>
-        {tab === 'hours' ? <Open state={state} /> : tab === 'desk' ? <GearShop state={state} who="you" /> : tab === 'car' ? <CarShop state={state} who="you" /> : tab === 'you' ? (
+        {tab === 'hours' ? <Open state={state} /> : tab === 'presents' ? <YourGiftsTab state={state} /> : tab === 'desk' ? <GearShop state={state} /> : tab === 'car' ? <CarShop state={state} /> : tab === 'you' ? (
           <section>
             <h3 className="o-text">How you look</h3>
             <div className="o-row">
@@ -514,6 +576,14 @@ export function StudioPanel({ state }: { state: OfficeState }) {
               <label className="o-check">
                 <input type="checkbox" checked={state.ownDesks} onChange={(e) => api.office.change(state.id, { ownDesks: e.target.checked }).catch(oops)} />
                 Workers design their own desk with Claude. Each design costs a few thousand tokens of your plan; without it they roll dice.
+              </label>
+              <label className="o-check">
+                <input type="checkbox" checked={seasons} onChange={(e) => { setSeasons(e.target.checked); setOn(e.target.checked) }} />
+                Decorate for Christmas, Halloween and Easter. It costs nothing, and the decorations make way for furniture.
+              </label>
+              <label className="o-check">
+                <input type="checkbox" checked={outside} onChange={(e) => { setOutside(e.target.checked); setOut(e.target.checked) }} />
+                Life outside: people walk by, and firms come to mow the lawn, trim the trees and clear the snow. It costs nothing. Without it, the work still gets done, but you don’t see anybody.
               </label>
             </section>
             <Studios state={state} />

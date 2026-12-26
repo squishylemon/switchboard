@@ -13,6 +13,7 @@ import { autoAllowCategory } from './permissions'
 import { mcpConfigFile, projectKey } from './mcp'
 import { imageUrl } from './media'
 import { LEFT, type Studio } from './officeTeam'
+import { homeOf, isOutside, LOCKED_ENV, LOCKED_HOOKS, lockDown, markOutside, outsideHook } from './outside'
 import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, tooDeep, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
@@ -132,6 +133,8 @@ export class SessionRunner {
   /** Called when the app goes from no session working to some session working, and back. */
   onWorkingChange: ((working: boolean) => void) | null = null
   private wasWorking = false
+  /** Something changed in a session that works on something from outside. */
+  onOutside: ((rt: SessionRuntime) => void) | null = null
   /** The studio follows along, and gives office sessions their team. */
   office: Studio | null = null
 
@@ -168,7 +171,7 @@ export class SessionRunner {
         sessionId,
         cwd,
         proc: null,
-        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null, agents: [], backgroundTasks: 0, continuing: null },
+        runtime: { sessionId, status: 'idle', accountId: store.data.sessionAccounts[sessionId] ?? null, model: null, procId: null, partial: '', pending: [], startedAt: null, agents: [], backgroundTasks: 0, continuing: null, ...(isOutside(sessionId, cwd) ? { outside: true, mode: 'default' as const } : {}) },
         sawOutput: false,
         apiError: null,
         failovers: 0,
@@ -199,6 +202,7 @@ export class SessionRunner {
     l.runtime.backgroundTasks = l.proc?.alive ? l.tasks.size : 0
     emit({ type: 'runtime', runtime: { ...l.runtime, pending: [...l.runtime.pending], agents: l.runtime.agents.map((a) => ({ ...a })) } })
     this.follow((o) => o.runtime(l.runtime))
+    if (l.runtime.outside) this.onOutside?.(l.runtime)
     const working = this.anyWorking()
     if (working !== this.wasWorking) {
       this.wasWorking = working
@@ -405,10 +409,16 @@ export class SessionRunner {
   async send(req: SendRequest, auto: Live['auto'] = null): Promise<string> {
     const claude = this.claudePath()
     if (!claude) throw new Error('Claude Code CLI not found. Set its path in Settings → General.')
+    const home = req.sessionId ? homeOf(req.sessionId) : null
+    if (home !== null) {
+      if (!existsSync(home)) throw new Error('This session’s copy of the project is gone, because what it changed was merged or dropped. Start a new session to go on.')
+      req = { ...req, cwd: home }
+    }
     if (!req.cwd || !existsSync(req.cwd)) throw new Error(`Working folder not found: ${req.cwd || '(none)'}`)
     if (!req.text.trim() && !(req.attachments ?? []).length) throw new Error('Nothing to send.')
     const isNew = !req.sessionId
     const sessionId = req.sessionId ?? randomUUID()
+    if (isOutside(sessionId, req.cwd)) markOutside(sessionId, req.cwd)
     const l = this.getLive(sessionId, req.cwd)
     if (l.proc?.alive && l.proc.busy) {
       if (!req.interject) throw new Error('Claude is still working on the last message. Wait for it or press Stop.')
@@ -493,6 +503,7 @@ export class SessionRunner {
   }
 
   private ensureProcess(l: Live, spec: SpawnSpec, claude: string): void {
+    if (l.runtime.outside) spec = lockDown(spec)
     const cur = l.proc
     // After an update, or a change to the connectors, start again, unless that would stop background work.
     const updated = !!cur && !l.tasks.size && l.cliVersion !== this.cliVersion()
@@ -513,6 +524,8 @@ export class SessionRunner {
   }
 
   private spawn(l: Live, spec: SpawnSpec, claude: string): ClaudeProcess {
+    const closed = !!l.runtime.outside
+    if (closed) spec = lockDown(spec)
     const acc = this.accounts.get(spec.accountId)!
     this.accounts.prepare(acc)
     const team = spec.office ? this.ask((o) => o.team(l.sessionId), null) : null
@@ -520,13 +533,13 @@ export class SessionRunner {
     // Ask the CLI to report when it starts and stops working (system/session_state_changed),
     // including turns it starts by itself after a background task, and to pass on what its
     // agents say as well as the tools they use.
-    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1' })
+    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1', ...(closed ? LOCKED_ENV : {}) })
     l.cliVersion = this.cliVersion()
     l.tasks.clear()
     l.asked = false
     l.limit = null
     l.mode = spec.permissionMode ?? null
-    l.runtime.mode = null
+    l.runtime.mode = closed ? 'default' : null
     l.runtime.accountId = acc.id
     l.runtime.procId = proc.id
     l.runtime.status = 'starting'
@@ -538,9 +551,18 @@ export class SessionRunner {
       this.emitRuntime(l)
     })
     proc.on('exit', (code, _sig, err) => this.onExit(l, proc, code, err))
+    if (closed) {
+      // Without its hook it could do things without asking, so then it doesn't start at all.
+      proc.hold(proc.request('initialize', { hooks: LOCKED_HOOKS }, 45000).catch((e) => new Promise((gone) => {
+        this.notice(l, `This session couldn’t be locked down, so Claude didn’t start (${(e as Error).message}).`, 'error')
+        l.runtime.status = 'error'
+        proc.once('exit', gone)
+        proc.kill()
+      })))
+    }
     if (team) {
       this.follow((o) => o.joined(l.sessionId))
-      proc.hold(proc.request('initialize', { agents: team.agents, hooks: team.hooks }, 45000).then((r) => {
+      proc.hold(proc.request('initialize', { agents: team.agents, hooks: team.hooks, ...(team.servers ? { sdkMcpServers: team.servers } : {}) }, 45000).then((r) => {
         this.follow((o) => o.knows(l.sessionId, Array.isArray(r?.agents) ? r.agents.map((a: any) => String(a?.name)) : []))
       }).catch((e) => {
         this.notice(l, `The studio’s team couldn’t join this session (${(e as Error).message}). Claude works alone.`, 'warn')
@@ -846,13 +868,14 @@ export class SessionRunner {
   setPrefs(sessionId: string, patch: Partial<SessionPrefs>): void {
     const l = this.live.get(sessionId)
     if (!l) return
-    Object.assign(l.picked, patch)
-    if (patch.permissionMode) l.runtime.mode = patch.permissionMode
+    Object.assign(l.picked, patch, l.runtime.outside ? { permissionMode: 'default' } : {})
+    if (patch.permissionMode) l.runtime.mode = l.picked.permissionMode
     this.usePicked(l)
     this.emitRuntime(l)
   }
 
   private modeOf(l: Live): PermissionMode {
+    if (l.runtime.outside) return 'default'
     return l.picked.permissionMode ?? ((l.mode ?? 'default') as PermissionMode)
   }
 
@@ -943,13 +966,21 @@ export class SessionRunner {
   private onControl(l: Live, proc: ClaudeProcess, m: any): void {
     const req = m.request ?? {}
     if (req.subtype === 'hook_callback') {
+      if (l.runtime.outside) return proc.respond(m.request_id, outsideHook(req.input), true)
       let answer: Record<string, unknown> = {}
       try {
         answer = this.office?.hook(l.sessionId, String(req.callback_id), req.input ?? {}) ?? {}
       } catch (e) {
         log({ kind: 'warn', procId: proc.id, sessionId: l.sessionId, summary: `Office: ${(e as Error).message}` })
+        answer = this.office?.broken?.(String(req.callback_id), req.input) ?? {}
       }
       proc.respond(m.request_id, answer, !Object.keys(answer).length)
+      return
+    }
+    if (req.subtype === 'mcp_message') {
+      const answer = this.ask((o) => o.tools?.(l.sessionId, String(req.server_name), req.message) ?? null, null)
+      if (!answer) return proc.respondError(m.request_id, 'Switchboard has no such server')
+      answer.then((mcp_response) => proc.respond(m.request_id, { mcp_response }, true), () => proc.respondError(m.request_id, 'Something in Switchboard went wrong'))
       return
     }
     if (req.subtype === 'can_use_tool') {
@@ -961,7 +992,8 @@ export class SessionRunner {
         toolName: req.tool_name,
         toolUseId: req.tool_use_id ?? null,
         input: req.input ?? {},
-        suggestions: req.permission_suggestions ?? [],
+        // Nothing is allowed for longer than this once where the task came from outside.
+        suggestions: l.runtime.outside ? [] : req.permission_suggestions ?? [],
         reason: str(req.decision_reason),
         blockedPath: req.blocked_path ?? null,
         title: str(req.title),
@@ -972,7 +1004,7 @@ export class SessionRunner {
         agent: str(req.agent_id),
         createdAt: Date.now()
       }
-      const category = autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, !!req.requires_user_interaction)
+      const category = l.runtime.outside ? null : autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, !!req.requires_user_interaction)
       if (category) {
         proc.respond(m.request_id, { behavior: 'allow', updatedInput: pr.input })
         log({
@@ -1059,7 +1091,7 @@ export class SessionRunner {
   /** After Settings → Permissions changes, approve waiting requests the new settings cover. */
   applyAutoAllowToPending(): void {
     for (const l of this.live.values()) {
-      if (!l.proc?.alive || !l.runtime.pending.length) continue
+      if (!l.proc?.alive || !l.runtime.pending.length || l.runtime.outside) continue
       for (const pr of [...l.runtime.pending]) {
         if (pr.elicit) continue
         const category = autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, false)
@@ -1085,6 +1117,7 @@ export class SessionRunner {
       response = { behavior: 'deny', message: decision.message || 'The user denied this action.' }
     }
     l.proc.respond(requestId, response)
+    if (pr.toolUseId && decision.behavior === 'allow') this.follow((o) => o.allowed?.(sessionId, pr.toolUseId!))
     l.runtime.pending = l.runtime.pending.filter((p) => p.requestId !== requestId)
     if (!l.runtime.pending.length && l.runtime.status === 'waiting') l.runtime.status = 'running'
     this.emitRuntime(l)
@@ -1124,6 +1157,22 @@ export class SessionRunner {
     l.runtime.pending = []
     this.emitRuntime(l)
     await l.proc.interrupt()
+  }
+
+  runtime(sessionId: string): SessionRuntime | null {
+    return this.live.get(sessionId)?.runtime ?? null
+  }
+
+  /** End a session's process and everything it started, and wait until they're gone. */
+  async end(sessionId: string): Promise<void> {
+    await this.cancelContinue(sessionId)
+    const proc = this.live.get(sessionId)?.proc
+    if (!proc?.alive) return
+    await new Promise<void>((done) => {
+      const timer = setTimeout(done, 8000)
+      proc.once('exit', () => (clearTimeout(timer), done()))
+      proc.kill()
+    })
   }
 
   private onExit(l: Live, proc: ClaudeProcess, code: number | null, err: string | null): void {

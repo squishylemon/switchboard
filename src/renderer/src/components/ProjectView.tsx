@@ -1,11 +1,11 @@
 // A project's page: what its sessions are told, which of them need you, and a message box that
 // starts a new one.
 import { useMemo, useState } from 'react'
-import { ExternalLink, Folder, Pencil } from 'lucide-react'
+import { ExternalLink, Folder, Megaphone, Pencil } from 'lucide-react'
 import { projectFinder } from '../../../shared/projects'
 import type { Project, SessionRuntime } from '../../../shared/types'
 import { api } from '../api'
-import { newInProject, projectFolder, useApp } from '../state'
+import { newInProject, projectFolder, useApp, waitsIn } from '../state'
 import { basename } from '../util'
 import { Composer } from './Composer'
 import { SessionRow } from './SessionRow'
@@ -29,6 +29,7 @@ export function ProjectView({ project }: { project: Project }) {
   const assigned = useApp((s) => s.sessionProjects)
   const runtimes = useApp((s) => s.runtimes)
   const cwd = useApp((s) => projectFolder(s, project.id))
+  const waits = useApp((s) => { const w = waitsIn(s.outreach[project.id]); return w.drafts + w.reports })
   const [all, setAll] = useState(false)
   const edit = () => useApp.setState({ projectDialog: { id: project.id } })
 
@@ -48,6 +49,12 @@ export function ProjectView({ project }: { project: Project }) {
               <a className="btn" href={project.url} target="_blank" rel="noreferrer">
                 Open on claude.ai <ExternalLink size={14} />
               </a>
+            )}
+            {!__LITE__ && (
+              <button className="btn" onClick={() => useApp.getState().openOutreach(project.id)} title="Channels, posts to approve and what people write">
+                <Megaphone size={14} /> Marketing & support
+                {waits > 0 && <span className="waits" aria-label={`, ${waits} waiting for you`}>{waits}</span>}
+              </button>
             )}
             <button className="btn" onClick={edit}>
               <Pencil size={14} /> Edit

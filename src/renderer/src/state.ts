@@ -4,7 +4,8 @@ import type {
 } from '../../shared/types'
 import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
 import { APP_NAME, LITE } from '../../shared/edition'
-import { officeOf, type Live, type OfficeList, type OfficeState } from '../../shared/office'
+import { officeOf, type Live, type OfficeList, type OfficeState, type RoleId } from '../../shared/office'
+import { OUTREACH_TASKS, type OutreachState, type OutreachTask } from '../../shared/outreach'
 import { projectFinder } from '../../shared/projects'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
@@ -44,7 +45,18 @@ export const newInProject = (projectId: string) => `${NEW_SESSION}:${projectId}`
 /** How sessions are shown: the conversation, one session as a room, or everything as the studio's office. Lite only has the first. */
 export type View = 'chat' | 'room' | 'office'
 
-export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 'themes' | 'general'
+export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 'channels' | 'themes' | 'general'
+
+/** The pages of the Marketing & support window. */
+export type OutreachTab = 'outbox' | 'videos' | 'inbox' | 'reports' | 'log' | 'modes' | 'channels'
+
+/** What can't go on without the user: drafts to approve, post or look after, and reports to let through or whose changes wait. */
+export function waitsIn(o: OutreachState | undefined): { drafts: number; reports: number } {
+  return {
+    drafts: o?.drafts.filter((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown' || (d.status === 'approved' && d.way === 'hand')).length ?? 0,
+    reports: o?.reports.filter((r) => r.status === 'waiting' || (r.work && (r.work.needsYou || r.work.state === 'ready' || r.work.state === 'none'))).length ?? 0
+  }
+}
 
 /** Whether the model (or the model an alias resolves to) offers fast mode. */
 export function supportsFast(models: ModelOption[], value: string): boolean {
@@ -83,6 +95,12 @@ interface State {
   draftProject: string | undefined
   /** Open to edit the project `id`, or to make one: for the message box `for`, starting with `folder`. */
   projectDialog: { id: string | null; for?: string; folder?: string } | null
+  /** Marketing and Support, by project. Empty in Lite. */
+  outreach: Record<string, OutreachState>
+  /** The Marketing & support window: whose, which page, and what's picked in the outbox. */
+  outreachPage: { project: string; tab: OutreachTab; draft?: string; /** The storyboard being changed, or 'new'. */ video?: string } | null
+  /** The office opens the page to hire somebody with this main skill. */
+  hiring: RoleId | null
   draftCwd: string
   transcripts: Record<string, TranscriptItem[]>
   loading: Record<string, boolean>
@@ -133,6 +151,8 @@ interface State {
   setDraft(key: string, patch: Partial<Draft>): void
   /** Send to the open session, or to `target.sessionId` (used for queued messages). */
   send(text: string, attachments: PendingAttachment[], target?: { sessionId: string; interject?: boolean; office?: boolean }): Promise<void>
+  /** Have Marketing or Support begin in a project, without a message from the user. Opens the new session. */
+  startOutreach(project: string, task: OutreachTask): Promise<void>
   /** Hold a message until the session's turn finishes. */
   enqueue(sessionId: string, text: string, attachments: PendingAttachment[]): void
   removeQueued(sessionId: string, id: string): void
@@ -140,6 +160,10 @@ interface State {
   sendQueued(sessionId: string, id: string, now: boolean): Promise<void>
   openSettings(tab?: SettingsTab): void
   closeSettings(): void
+  /** Without a page: where something waits, or where to begin. */
+  openOutreach(project: string, tab?: OutreachTab, draft?: string): void
+  /** To the studio a project's new conversations get, at the page where somebody for this is hired. */
+  hireFor(project: string, role: RoleId): void
   toggleLog(): void
   setView(view: View): void
   showToast(text: string, level?: 'error' | 'info'): void
@@ -163,6 +187,9 @@ export const useApp = create<State>((set, get) => ({
   projectFolders: {},
   draftProject: undefined,
   projectDialog: null,
+  outreach: {},
+  outreachPage: null,
+  hiring: null,
   draftCwd: '',
   transcripts: {},
   loading: {},
@@ -202,6 +229,7 @@ export const useApp = create<State>((set, get) => ({
     }
     set({ info, install, settings, accounts, sessions, projects: projects.projects, sessionProjects: projects.assigned, models, themes, update, offices, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     for (const r of runtimes) set((s) => ({ prefs: followMode({ ...s, runtimes: {} }, r) }))
+    loadOutreach()
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
     const from = await api.updatedFrom()
@@ -342,18 +370,21 @@ export const useApp = create<State>((set, get) => ({
         office: target?.office ?? s.view === 'office'
       })
       const title = (text.split('\n')[0] || attachments[0]?.name || 'New session').slice(0, 90)
-      if (!id) {
-        set((st) => ({
-          activeId: sessionId,
-          projectPage: null,
-          draftProject: undefined,
-          transcripts: { ...st.transcripts, [sessionId]: st.transcripts[sessionId] ?? [] },
-          prefs: { ...st.prefs, [sessionId]: prefs },
-          sessions: st.sessions.some((x) => x.id === sessionId)
-            ? st.sessions
-            : [{ id: sessionId, cwd, title, updatedAt: Date.now(), file: '', accountId: prefs.accountId }, ...st.sessions]
-        }))
-      }
+      if (!id) set(started(sessionId, cwd, title, prefs))
+    } catch (e) {
+      s.showToast((e as Error).message)
+      throw e
+    }
+  },
+
+  async startOutreach(project, task) {
+    const s = get()
+    const prefs = s.prefsFor(newInProject(project))
+    const cwd = projectFolder(s, project)
+    try {
+      const { model, effort, permissionMode, accountId } = prefs
+      const sessionId = await api.outreach.start(project, task, { cwd, model, effort, permissionMode, accountId, fast: prefs.fast && supportsFast(s.models, model) })
+      set(started(sessionId, cwd, OUTREACH_TASKS[task].text.slice(0, 90), prefs))
     } catch (e) {
       s.showToast((e as Error).message)
       throw e
@@ -365,6 +396,17 @@ export const useApp = create<State>((set, get) => ({
   },
   closeSettings() {
     set({ settingsOpen: false })
+  },
+  openOutreach(project, tab, draft) {
+    const o = get().outreach[project]
+    const waits = waitsIn(o)
+    set({ settingsOpen: false, outreachPage: { project, draft, tab: tab ?? (!waits.drafts && waits.reports ? 'reports' : o && !o.connections.length && !o.drafts.length ? 'channels' : 'outbox') } })
+  },
+  hireFor(project, role) {
+    const s = get()
+    // A project's page covers the office. A new session in the project shows it, and the right studio.
+    const stay = !s.projectPage && (!s.offices || s.officeId === officeOf(s.offices, null, project))
+    set({ ...(stay ? {} : { activeId: null, projectPage: null, draftProject: project, draftCwd: projectFolder(s, project) }), outreachPage: null, view: 'office', hiring: role })
   },
   toggleLog() {
     set((s) => ({ logOpen: !s.logOpen }))
@@ -380,12 +422,27 @@ export const useApp = create<State>((set, get) => ({
   }
 }))
 
+/** The project of what's open: the session, the project's page or the new session. */
+export function openProjectOf(s: Pick<State, 'activeId' | 'sessions' | 'draftCwd' | 'sessionProjects' | 'projectPage' | 'draftProject' | 'projects'>): string | undefined {
+  const cwd = s.activeId ? s.sessions.find((x) => x.id === s.activeId)?.cwd ?? s.draftCwd : s.draftCwd
+  const project = s.activeId ? s.sessionProjects[s.activeId] : s.projectPage ?? s.draftProject
+  return projectFinder(s.projects)(project, cwd)?.id
+}
+
+/** Marketing and Support of the projects that aren't here yet, so what waits in them can be counted. */
+function loadOutreach(): void {
+  if (LITE) return
+  const { projects, outreach } = useApp.getState()
+  for (const { id } of projects) {
+    if (outreach[id]) continue
+    api.outreach.state(id).then((o) => useApp.setState((s) => ({ outreach: { ...s.outreach, [id]: o } }))).catch(() => {}) // its window asks again, and says why
+  }
+}
+
 /** Show the office that belongs to what's open. */
 function followOffice(s: State): void {
   if (!s.offices) return
-  const cwd = s.activeId ? s.sessions.find((x) => x.id === s.activeId)?.cwd ?? s.draftCwd : s.draftCwd
-  const project = s.activeId ? s.sessionProjects[s.activeId] : s.projectPage ?? s.draftProject
-  const id = officeOf(s.offices, s.activeId, projectFinder(s.projects)(project, cwd)?.id)
+  const id = officeOf(s.offices, s.activeId, openProjectOf(s))
   if (id === s.officeId) return
   useApp.setState({ officeId: id, office: null, officeLive: {} })
   void Promise.all([api.office.state(id), api.office.live(id)])
@@ -400,6 +457,18 @@ if (!LITE) {
 }
 
 /** Where a project's new sessions start: the folder picked on its page, else its first one. */
+/** A new session was sent off: show it. */
+const started = (sessionId: string, cwd: string, title: string, prefs: ComposerPrefs) => (st: State): Partial<State> => ({
+  activeId: sessionId,
+  projectPage: null,
+  draftProject: undefined,
+  transcripts: { ...st.transcripts, [sessionId]: st.transcripts[sessionId] ?? [] },
+  prefs: { ...st.prefs, [sessionId]: prefs },
+  sessions: st.sessions.some((x) => x.id === sessionId)
+    ? st.sessions
+    : [{ id: sessionId, cwd, title, updatedAt: Date.now(), file: '', accountId: prefs.accountId }, ...st.sessions]
+})
+
 export function projectFolder(s: State, id: string): string {
   return s.projectFolders[id] ?? s.projects.find((p) => p.id === id)?.folders[0] ?? s.draftCwd
 }
@@ -443,8 +512,11 @@ function handleEvent(ev: MainEvent): void {
         projects: ev.projects,
         sessionProjects: ev.assigned,
         projectPage: exists(s.projectPage) ? s.projectPage : null,
-        draftProject: s.draftProject === '' || exists(s.draftProject) ? s.draftProject : undefined
+        draftProject: s.draftProject === '' || exists(s.draftProject) ? s.draftProject : undefined,
+        outreach: Object.fromEntries(Object.entries(s.outreach).filter(([id]) => exists(id))),
+        outreachPage: exists(s.outreachPage?.project) ? s.outreachPage : null
       }))
+      loadOutreach()
       break
     }
     case 'item':
@@ -530,11 +602,14 @@ function handleEvent(ev: MainEvent): void {
     case 'officeLive':
       if (ev.office === useApp.getState().officeId) set({ officeLive: ev.live })
       break
+    case 'outreach':
+      set((s) => ({ outreach: { ...s.outreach, [ev.state.project]: ev.state } }))
+      break
     case 'notice':
       useApp.getState().showToast(ev.text, 'info')
       break
     case 'focusSession':
-      set({ settingsOpen: false })
+      set({ settingsOpen: false, outreachPage: null })
       useApp.getState().openSession(ev.sessionId)
       break
     case 'install':

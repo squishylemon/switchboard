@@ -1,5 +1,6 @@
 /** Employee of the hour: whoever wins is proud, whoever never does is sad about it, and the others take part in both. */
 import type { Worker } from '../../../shared/office'
+import { turnTo } from './board'
 import { pick, rand } from './chance'
 import { AWARDS, fill } from './lines'
 import { pals } from './play'
@@ -32,7 +33,6 @@ export function celebrate(s: OfficeSim, a: Actor): void {
   s.say(a, text, readFor(text) + 0.6)
   s.puff(a, 'star', 6)
   if (!a.sitting) a.face = 'happy'
-  s.showAwards(20)
   const free = pals(s, a).filter((m) => m.kind === 'worker')
   // With nobody idle right now, somebody lets go of what they're doing.
   if (!free.length) free.push(...[...s.actors.values()].filter((m) => m !== a && m.kind === 'worker' && m.where === 'here' && !m.working && !m.mate && !m.carry && !m.gone).slice(0, 1))
@@ -55,9 +55,8 @@ function* congratulate(s: OfficeSim, a: Actor, m: Actor, wait: number): Script {
 export function* admire(s: OfficeSim, a: Actor): Script<boolean> {
   const board = s.items('board')[0]
   if (!board) return false
-  s.showAwards(30)
   if (!(yield* goTo(s, a, board))) return false
-  s.showAwards(8)
+  yield* turnTo(s, a, 'awards')
   a.up = 'Admiring their awards'
   a.open = true
   const text = fill(pick(AWARDS.proudBoard), { n: s.workerOf(a.id)?.won ?? 1 })
@@ -71,9 +70,8 @@ export function* mope(s: OfficeSim, a: Actor): Script<boolean> {
   const board = s.items('board')[0]
   if (!board) return false
   a.weptAt = s.t + rand(300, 600)
-  s.showAwards(30)
   if (!(yield* goTo(s, a, board))) return false
-  s.showAwards(26)
+  yield* turnTo(s, a, 'awards')
   a.up = 'Sad about the awards'
   const first = pick(AWARDS.sad)
   s.say(a, first, readFor(first))

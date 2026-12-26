@@ -1,6 +1,11 @@
+import type { Plan } from '../../shared/arrange'
+import type { Gift } from '../../shared/gifts'
 import type { Answer, Candidate, CarMods, CarSpec, Feedback, Hours, Item, Job, Live, LookSpec, NetEntry, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
+import type { Problem } from '../../shared/storyboard'
+import type { VideoBoard, VideoEntry, VideoPicture, VideoProgress, VideoResult } from '../../shared/video'
+import type { ChannelId, ConsentOffer, DraftInput, Mode, OutreachState, OutreachTask, ReportDiff, Role } from '../../shared/outreach'
 import type {
-  AccountView, AppInfo, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, SendRequest, SessionPrefs, SessionRuntime, SessionSummary, Settings, SlashCommand, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AppInfo, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionRuntime, SessionSummary, Settings, SlashCommand, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -36,6 +41,10 @@ export const api = {
   removeAccount: (id: string) => call<void>('accounts:remove', id),
   updateAccount: (id: string, patch: { label?: string; enabled?: boolean }) => call<void>('accounts:update', id, patch),
   moveAccount: (id: string, delta: number) => call<void>('accounts:move', id, delta),
+  /** Opens Claude Code's own /limit-reset in a terminal, as this account. Answers once that is closed. */
+  useReset: (id: string) => call<ResetOutcome>('accounts:useReset', id),
+  /** The user says that the terminal is closed, or, once it is, that another reset may be used. */
+  unlockReset: (id: string) => call('accounts:unlockReset', id),
   refreshAccounts: (id?: string) => call<void>('accounts:refresh', id),
 
   sessions: () => call<SessionSummary[]>('sessions:list'),
@@ -98,12 +107,22 @@ export const api = {
     sell: (office: string, id: string) => call<void>('office:sell', office, id),
     decorate: (office: string, what: 'wall' | 'floor', n: number) => call<void>('office:decorate', office, what, n),
     expand: (office: string) => call<void>('office:expand', office),
-    /** A piece for the player's desk or Claude's, the way `look` has it, for pieceCost(piece, look). New colours are free. */
-    gear: (office: string, who: 'you' | 'manager', piece: Piece, look: Partial<Workspace>) => call<void>('office:gear', office, who, piece, look),
+    /** Apply a plan from shared/arrange.ts, all of it or nothing. Gives back the new décor with its ids; state's `arranged` says whether it can be undone. */
+    arrange: (office: string, plan: Plan) => call<Placed[]>('office:arrange', office, plan),
+    /** Back to the layout from before. Gives back what the décor brought in. */
+    undoArrange: (office: string) => call<number>('office:undoArrange', office),
+    /** Buy a present (a key of PRESENT in shared/gifts.ts) for a worker or 'manager'. It's under the tree then; state's `gifts` has them all. */
+    buyGift: (office: string, present: string, to: string) => call<Gift>('office:buyGift', office, present, to),
+    /** Hand one over, or open one of the player's. Says what's in it, and whether it's `loved`. */
+    giveGift: (office: string, gift: string) => call<Gift>('office:giveGift', office, gift),
+    /** A piece for the player's desk, the way `look` has it, for pieceCost(piece, look). New colours are free. */
+    gear: (office: string, who: 'you', piece: Piece, look: Partial<Workspace>) => call<void>('office:gear', office, who, piece, look),
     /** Another car (its price in CARS), or the same one in another colour. */
-    car: (office: string, who: 'you' | 'manager', car: Pick<CarSpec, 'model' | 'color'>) => call<void>('office:car', office, who, car),
+    car: (office: string, who: 'you', car: Pick<CarSpec, 'model' | 'color'>) => call<void>('office:car', office, who, car),
     /** Extras for that car, at modPrice each. */
-    tune: (office: string, who: 'you' | 'manager', mods: Partial<CarMods>) => call<void>('office:tune', office, who, mods),
+    tune: (office: string, who: 'you', mods: Partial<CarMods>) => call<void>('office:tune', office, who, mods),
+    /** Claude's day rate; null: it grows with the work. */
+    claudesPay: (office: string, rate: number | null) => call<void>('office:claudesPay', office, rate),
     /** `pay`: the day rate that was agreed on (see applicantAnswer). Left out, it's what they ask. */
     hire: (office: string, c: Candidate, o: { model: string; effort: Effort; pay?: number }) => call<string>('office:hire', office, c, o),
     worker: (office: string, id: string, patch: Partial<Pick<Worker, 'name' | 'role' | 'model' | 'effort' | 'look'>>) => call<void>('office:worker', office, id, patch),
@@ -133,6 +152,114 @@ export const api = {
     /** One file of it: `${folder.path}/${file.path}`. */
     repoFile: (office: string, path: string) => call<RepoText>('office:repoFile', office, path),
     portfolio: (office: string, who: string) => call<Portfolio>('office:portfolio', office, who)
+  },
+
+  /**
+   * Marketing and Support: a project's channels, what came in and what goes out. The first argument is
+   * the project's id, except for `stop` and `page`. Changes come back as `outreach` events. Which
+   * channels there are is in shared/channels.
+   */
+  outreach: {
+    state: (project: string) => call<OutreachState>('outreach:state', project),
+    /** `fields` by the keys of ChannelInfo.fields. One that's left out stays as it was, so `{}` signs in again. `role`: for a channel with perRole. Takes as long as the sign-in does. */
+    connect: (project: string, channel: ChannelId, role: Role | null, fields: Record<string, string>) => call<void>('outreach:connect', project, channel, role, fields),
+    /** The code from the sign-in page, while the connection's status is 'code'. */
+    code: (project: string, connection: string, code: string) => call<void>('outreach:code', project, connection, code),
+    /** Call a sign-in off, or clear the error of one that failed. */
+    cancel: (project: string, connection: string) => call<void>('outreach:cancel', project, connection),
+    /** Ends the sign-in and deletes the keys and everything that was read there. */
+    disconnect: (project: string, connection: string) => call<void>('outreach:disconnect', project, connection),
+    /** When OutreachState.unreadable: put the file aside and begin with nothing. */
+    startOver: (project: string) => call<void>('outreach:startOver', project),
+    /** Look for new comments now. It's also done every ten minutes. */
+    read: (project: string, connection: string) => call<void>('outreach:read', project, connection),
+    handled: (project: string, item: string, on: boolean) => call<void>('outreach:handled', project, item, on),
+    /** What the user would agree to for "auto" on these connections. */
+    offer: (project: string, role: Role, connections: string[]) => call<ConsentOffer>('outreach:offer', project, role, connections),
+    /** 'auto' needs the connections and the stamp of the offer the user agreed to. */
+    setMode: (project: string, role: Role, mode: Mode, connections?: string[], stamp?: string) => call<void>('outreach:mode', project, role, mode, connections, stamp),
+    /**
+     * The project's own pages (OutreachState.pages), one address per line; all of them, each time. Null: saved.
+     * Otherwise nothing is saved yet, because something is automatic and a page is new: show `text`, all of it,
+     * and when the user agrees, call it again with the same lines and `stamp`.
+     */
+    setPages: (project: string, lines: string[], stamp?: string) => call<{ text: string; stamp: string } | null>('outreach:pages', project, lines, stamp),
+    /** Let "auto" go on after Connection.autoPaused. */
+    resume: (project: string, connection: string) => call<void>('outreach:resume', project, connection),
+    aiNote: (project: string, connection: string, on: boolean) => call<void>('outreach:aiNote', project, connection, on),
+    /** A draft by the user. Gives its id. */
+    add: (project: string, draft: DraftInput) => call<string>('outreach:add', project, draft),
+    /** All of the draft, changed. Takes back an approval. */
+    edit: (project: string, id: string, draft: DraftInput) => call<void>('outreach:edit', project, id, draft),
+    /** Addresses for <img> and <video>, one per file of the draft in their order. Null: it's gone or changed since. Ask again when the draft's version changes. */
+    files: (project: string, id: string) => call<(string | null)[]>('outreach:files', project, id),
+    /** Start Marketing or Support on one of OUTREACH_TASKS. Gives the new session's id. Use `startOutreach` in state.ts, which opens it too. */
+    start: (project: string, task: OutreachTask, how: Pick<SendRequest, 'cwd' | 'model' | 'effort' | 'permissionMode' | 'accountId' | 'fast'>) => call<string>('outreach:start', project, task, how),
+    /** `stamp`: Draft.stamp of what the user is looking at. */
+    approve: (project: string, id: string, stamp: string) => call<void>('outreach:approve', project, id, stamp),
+    reject: (project: string, id: string, reason: string) => call<void>('outreach:reject', project, id, reason),
+    remove: (project: string, id: string) => call<void>('outreach:remove', project, id),
+    /** An approved draft by hand: copy its title or text, or open the page to post it on. */
+    hand: (project: string, id: string, what: 'title' | 'text' | 'page') => call<void>('outreach:hand', project, id, what),
+    /** The user has posted it. */
+    posted: (project: string, id: string) => call<void>('outreach:posted', project, id),
+    /** A draft with status 'unknown': the user looked whether it went out. */
+    settle: (project: string, id: string, went: boolean) => call<void>('outreach:settle', project, id, went),
+    /** Let a report through, which starts work on it in a session of its own when it's its turn (ProblemReport.work), or not. Show the item it's from next to it. */
+    decide: (project: string, report: string, release: boolean) => call<void>('outreach:decide', project, report, release),
+    /** No report gets a session until it's turned off. The one that's being worked on goes on; the switch for everything stops that, too. */
+    pauseReports: (project: string, on: boolean) => call<void>('outreach:pauseReports', project, on),
+    /** ReportWork.state 'none': try again, now that there's a repository or a commit. */
+    tryReport: (project: string, report: string) => call<void>('outreach:tryReport', project, report),
+    /** Put a report on the clipboard. */
+    copyReport: (project: string, report: string) => call<void>('outreach:copyReport', project, report),
+    /** What changed, in state 'ready'. Takes a few seconds in a large project. */
+    reportDiff: (project: string, report: string) => call<ReportDiff>('outreach:reportDiff', project, report),
+    /** Put what changed on the clipboard, as a patch. */
+    copyDiff: (project: string, report: string) => call<void>('outreach:copyDiff', project, report),
+    /** `stamp`: ReportDiff.stamp of what the user has seen. Makes one commit in the branch they have checked out. */
+    mergeReport: (project: string, report: string, stamp: string) => call<void>('outreach:mergeReport', project, report, stamp),
+    /** End it, or take it out of the queue. The changes are kept as a commit for 30 days (ReportWork.commit). Ask first. */
+    dropReport: (project: string, report: string) => call<void>('outreach:dropReport', project, report),
+    /** The switch: nothing more goes out, in any project, until it's turned off again. */
+    stop: (on: boolean) => call<void>('outreach:stop', on),
+    /** Open the page of a channel that only has a checklist. */
+    page: (channel: ChannelId) => call<void>('outreach:page', channel)
+  },
+
+  /**
+   * Storyboards (shared/storyboard.ts) and the videos made of them. The first argument is the project's
+   * id, except for `progress` and `cancel`. A `videos` event says that the list changed, `video` events
+   * how far the one is that's being made.
+   */
+  videos: {
+    /** Newest first. */
+    list: (project: string) => call<VideoEntry[]>('videos:list', project),
+    /** It can be unfinished: fields can be missing or wrong. */
+    load: (project: string, id: string) => call<VideoBoard>('videos:load', project, id),
+    /** Takes an unfinished one too. Null: a new one, whatever `rev` is. Fails when somebody changed it since `rev`. */
+    save: (project: string, id: string | null, rev: number, storyboard: unknown) => call<{ id: string; rev: number }>('videos:save', project, id, rev, storyboard),
+    /** Its videos stay while a draft needs them. */
+    remove: (project: string, id: string) => call<void>('videos:remove', project, id),
+    /** Take a PNG, JPEG or WebP. The storyboard names it by the `ref` this gives. */
+    accept: (project: string, path: string) => call<VideoPicture>('videos:accept', project, path),
+    /** Addresses for <img>, in the same order. Null: it's gone, or another project's. */
+    pictures: (project: string, refs: string[]) => call<(string | null)[]>('videos:pictures', project, refs),
+    /** One picture itself, to draw with. Null like above. */
+    picture: (project: string, ref: string) => call<{ type: string; bytes: Uint8Array } | null>('videos:picture', project, ref),
+    /** The project's pictures, newest first. */
+    used: (project: string) => call<VideoPicture[]>('videos:used', project),
+    /** Like checkStoryboard, and whether its pictures are there. `problems` have to be put right first; `hints` are only worth a look. */
+    check: (project: string, storyboard: unknown) => call<{ problems: Problem[]; hints: string[] }>('videos:check', project, storyboard),
+    /** Make the video, one at a time, so it may wait for its turn. If a draft has the last one and can still be changed, the new one goes there. Fails with “Cancelled.” after `cancel`. */
+    make: (project: string, id: string, rev: number) => call<VideoResult>('videos:make', project, id, rev),
+    /** The address of the last video, for <video>. Null: there's none. */
+    watch: (project: string, id: string) => call<string | null>('videos:watch', project, id),
+    /** A new draft with the last video. Gives the draft's id. */
+    toDraft: (project: string, id: string, channel: ChannelId) => call<string>('videos:toDraft', project, id, channel),
+    progress: () => call<VideoProgress | null>('videos:progress'),
+    /** One storyboard's video, also when it's still waiting; or all of them. */
+    cancel: (id?: string) => call<void>('videos:cancel', id)
   },
 
   lineCounts: (paths: string[]) => call<(number | null)[]>('files:lineCounts', paths),

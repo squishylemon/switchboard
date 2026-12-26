@@ -1,9 +1,8 @@
 // What a permission card has to say about a request: nothing may be hidden, or look like something else.
+import { UNSEEN } from '../../../shared/unseen'
 import { fmtDuration } from '../turns'
 import { asText } from './Guard'
 
-/** Characters nobody can see, or that turn the text around them. A joiner between two emoji is fine. */
-const UNSEEN = /(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})|[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200C\u200E\u200F\u2028-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]|\r(?!\n)/gu
 /** The text with codes such as \u202e in place of those. */
 export const visible = (s: string): string => s.replace(UNSEEN, (c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`)
 

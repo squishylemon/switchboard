@@ -2,8 +2,8 @@
 // it, and hiring.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  applicantAnswer, askOf, BUILDINGS, CAR, fairRate, hireCost, isWorkTime, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, OVERTIME, RATE_MAX, RATE_MIN, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
-  type Award, type Candidate, type Feedback, type HairStyle, type Hat, type Job, type Live, type LookSpec, type OfficeState, type Outfit, type RoleId, type Thought, type Trait, type Want, type Worker
+  applicantAnswer, askOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, isWorkTime, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, OVERTIME, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
+  type Award, type Candidate, type Feedback, type HairStyle, type Hat, type Job, type Live, type LookSpec, type OfficeState, type Outfit, type Own, type RoleId, type Thought, type Trait, type Want, type Worker
 } from '../../../shared/office'
 import { LEGENDS, type Legend } from '../../../shared/legends'
 import { EFFORT_LABEL, type Effort } from '../../../shared/types'
@@ -17,11 +17,12 @@ import { useApp } from '../state'
 import { fmtDuration } from '../turns'
 import { fmtRel } from '../util'
 import { Markdown } from './Markdown'
+import { GiftsTab, hasGifts, waitingFor } from './OfficeGifts'
 import { useOffice } from './officePanels'
-import { CarShop, CarStage, Cup, extrasOf, GearShop, PieceGallery, Tabs } from './OfficeShops'
+import { CarStage, Cup, extrasOf, PieceGallery, Tabs } from './OfficeShops'
 import { Btn, CarPic, DeskCam, Face, Figure, Ico, levelColor, lookOf, Meter, Pic, Pick, Stepper, Sure, titleOf, useNow } from './OfficeUi'
 
-export type PersonTab = 'now' | 'thoughts' | 'jobs' | 'pay' | 'about' | 'desk' | 'car'
+export type PersonTab = 'now' | 'thoughts' | 'jobs' | 'pay' | 'about' | 'presents'
 
 /** The office on screen. */
 const here = (): string => useApp.getState().officeId ?? ''
@@ -58,7 +59,8 @@ export function PersonPanel(p: PersonProps) {
   const w = state.workers.find((x) => x.id === id)
   const boss = id === MANAGER
   const papers = boss ? state.manager.papers : w?.papers ?? 0
-  const tabs: [PersonTab, string][] = [['now', 'Now'], ['thoughts', 'Thoughts'], ['jobs', 'Jobs'], ...((boss ? [['desk', 'Desk'], ['car', 'Car']] : [['pay', w?.raise ? 'Pay (!)' : 'Pay'], ['about', 'About']]) as [PersonTab, string][])]
+  const toGive = waitingFor(id, state)
+  const tabs: [PersonTab, string][] = [['now', 'Now'], ['thoughts', 'Thoughts'], ['jobs', 'Jobs'], ['pay', w?.raise ? 'Pay (!)' : 'Pay'], ['about', boss ? 'Things' : 'About'], ...(tab === 'presents' || hasGifts(id, state) ? [['presents', toGive ? `Presents (${toGive})` : 'Presents'] as [PersonTab, string]] : [])]
   const legend = legendOf(w)
   const { open } = useOffice()
   return (
@@ -75,7 +77,7 @@ export function PersonPanel(p: PersonProps) {
       </div>
       <Tabs label={nameOf(id, state)} value={tab} all={tabs} onPick={onTab} />
       <div className="o-scroll" role="tabpanel">
-        {tab === 'now' ? <Now {...p} w={w} /> : tab === 'thoughts' ? <Thoughts id={id} name={nameOf(id, state)} at={p.live.thoughtAt} papers={papers} /> : tab === 'jobs' ? <PersonJobs {...p} /> : tab === 'desk' && boss ? <GearShop state={state} who={MANAGER} /> : tab === 'car' && boss ? <CarShop state={state} who={MANAGER} /> : tab === 'pay' && w ? <Pay w={w} state={state} /> : w ? <About w={w} state={state} working={p.live.working} /> : null}
+        {tab === 'now' ? <Now {...p} w={w} /> : tab === 'thoughts' ? <Thoughts id={id} name={nameOf(id, state)} at={p.live.thoughtAt} papers={papers} /> : tab === 'jobs' ? <PersonJobs {...p} /> : tab === 'presents' ? <GiftsTab key={id} state={state} id={id} name={nameOf(id, state)} /> : tab === 'pay' && boss ? <ClaudesPay state={state} /> : tab === 'about' && boss ? <ClaudesThings state={state} /> : tab === 'pay' && w ? <Pay w={w} state={state} /> : w ? <About w={w} state={state} working={p.live.working} /> : null}
       </div>
     </>
   )
@@ -205,9 +207,90 @@ function RaiseTalk({ w, office }: { w: Worker; office: string }) {
 }
 
 /** What they're saving for. */
-function WantPic({ w, want }: { w: Worker; want: Want }) {
-  if (want.kind === 'piece') return <Pic img={drawPiece(want.piece, workspaceOf({ wish: w.wish, bought: [...w.bought, want.piece] }))} box={[92, 56]} />
-  return <CarPic car={want.kind === 'car' ? { ...w.car, kind: CAR[want.model].kind, model: want.model, extra: 'none', mods: NO_MODS } : { ...w.car, mods: { ...(w.car.mods ?? NO_MODS), ...want.mods } }} box={[92, 60]} />
+function WantPic({ w, want }: { w: Own; want: Want }) {
+  if (want.kind === 'piece') return <Pic img={drawPiece(want.piece, workspaceOf({ wish: { ...w.wish, ...want.look, ...(want.look?.toys && { toys: want.look.toys.slice(-1) }) }, bought: [...w.bought, want.piece] }))} box={[92, 56]} />
+  return <CarPic car={want.kind === 'car' ? { ...w.car, kind: CAR[want.model].kind, model: want.model, color: want.color ?? w.car.color, extra: 'none', mods: NO_MODS } : { ...w.car, mods: { ...(w.car.mods ?? NO_MODS), ...want.mods } }} box={[92, 60]} />
+}
+
+/** What somebody saves for, and how far they are. `spare`: the savings without what they keep back. */
+function Saving({ w, want, spare, enough }: { w: Own; want: Want; spare: number; enough: string }) {
+  return (
+    <div className="o-want">
+      <WantPic w={w} want={want} />
+      <div>
+        <b>{want.name[0].toUpperCase() + want.name.slice(1)}</b>
+        <Meter label="Saved" value={(spare / want.price) * 100} color="#e0a83c">{amountText(Math.min(spare, want.price))} of {amountText(want.price)}</Meter>
+        <span className="o-dim">{spare >= want.price ? enough : `${amountText(want.price - spare)} to go.`}</span>
+      </div>
+    </div>
+  )
+}
+
+/** What Claude earns, and what Claude saves for. */
+function ClaudesPay({ state }: { state: OfficeState }) {
+  const m = state.manager
+  const { next, car, settled } = claudesWants(m)
+  const spare = claudesSpare(m)
+  const set = (rate: number | null) => api.office.claudesPay(state.id, rate).catch(oops)
+  return (
+    <>
+      <section>
+        <h3 className="o-text">Pay</h3>
+        <Stepper label="Day rate" value={amountText(m.rate)} onStep={(by) => { const to = Math.max(RATE_MIN, Math.min(RATE_MAX, m.rate + by * 20_000)); if (to !== m.rate) void set(to) }} />
+        {m.pay === null ? <p className="o-dim">It grows a little with every message to Claude, until you set it yourself.</p> : <p className="o-dim">You set this. <button className="o-link" onClick={() => void set(null)}>Let it grow with the work again</button></p>}
+        <dl className="o-facts">
+          <div><dt>Earned since payday</dt><dd>{amountText(m.owed)}</dd></div>
+          <div><dt>Paid so far</dt><dd>{amountText(m.paid)}</dd></div>
+        </dl>
+      </section>
+      <section>
+        <h3 className="o-text">Saving for</h3>
+        <p className="o-dim">Claude puts aside {CLAUDES_SHARE * 100}% of the pay and has {amountText(m.savings)} saved. {amountText(m.savings - spare)} of it always stays there.</p>
+        {next ? <Saving w={m} want={next} spare={spare} enough="Claude has enough, and takes a few days to think it over." /> : <p>Nothing small left to wish for.</p>}
+      </section>
+      {car && (
+        <section>
+          <h3 className="o-text">One day</h3>
+          <Saving w={m} want={car} spare={spare} enough={settled ? 'Claude has enough. A new car needs a lot of thought.' : 'First the desk has to be complete.'} />
+        </section>
+      )}
+    </>
+  )
+}
+
+/** Everything Claude has. */
+function ClaudesThings({ state }: { state: OfficeState }) {
+  const m = state.manager
+  const extras = extrasOf(m.car)
+  const shelf = CLAUDES_THINGS.filter((t) => m.shelf.includes(t.id))
+  return (
+    <>
+      <section>
+        <h3 className="o-text">The desk</h3>
+        <p>Claude chooses everything for it and pays for it, one piece at a time.{m.kept.some((k) => k !== 'car') ? ' What you bought before stays.' : ''}</p>
+        <PieceGallery own={m} />
+      </section>
+      {shelf.length > 0 && (
+        <section>
+          <h3 className="o-text">On the shelf</h3>
+          <p className="o-dim">What had to make room for something newer.</p>
+          <ul className="o-pieces">{shelf.map((t) => <li key={t.id}><Pic img={drawPiece(t.piece, { ...m.wish, ...t.look })} box={[92, 56]} /><span>{t.name.replace(/^an? /, '').replace(/^./, (c) => c.toUpperCase())}</span></li>)}</ul>
+        </section>
+      )}
+      <section>
+        <h3 className="o-text">The car</h3>
+        <CarStage car={m.car} night={false} />
+        <p><b>{modelOf(m.car).name}</b>{extras.length ? ` with ${extras.join(', ')}` : ''}</p>
+        {modelOf(m.car).note && <p className="o-dim">{modelOf(m.car).note}</p>}
+      </section>
+      {m.garage.length > 0 && (
+        <section>
+          <h3 className="o-text">In the garage</h3>
+          <ul className="o-pieces">{m.garage.map((c, i) => <li key={i}><CarPic car={c} box={[92, 60]} /><span>{modelOf(c).name}</span></li>)}</ul>
+        </section>
+      )}
+    </>
+  )
 }
 
 export const awardText = (a: Award): string => [`${a.changes.toLocaleString()} ${a.changes === 1 ? 'line' : 'lines'}`, a.applause ? `${a.applause} × applause` : '', `${amountText(a.tokens)} tokens`].filter(Boolean).join(', ')
@@ -242,16 +325,7 @@ function Pay({ w, state }: { w: Worker; state: OfficeState }) {
       </section>
       <section>
         <h3 className="o-text">Savings</h3>
-        {next ? (
-          <div className="o-want">
-            <WantPic w={w} want={next} />
-            <div>
-              <b>{next.name[0].toUpperCase() + next.name.slice(1)}</b>
-              <Meter label="Saved" value={(w.savings / next.price) * 100} color="#e0a83c">{amountText(w.savings)} of {amountText(next.price)}</Meter>
-              <span className="o-dim">{w.savings >= next.price ? `${w.name} can buy it on the next payday.` : `${amountText(next.price - w.savings)} to go.`}</span>
-            </div>
-          </div>
-        ) : <p>{amountText(w.savings)} saved, and nothing left to wish for.</p>}
+        {next ? <Saving w={w} want={next} spare={Math.max(0, w.savings - reserveOf(w))} enough={`${w.name} can buy it on the next payday.`} /> : <p>{amountText(w.savings)} saved, and nothing left to wish for.</p>}
       </section>
       <section>
         <h3 className="o-text">Employee of the hour{w.won ? `, ${w.won} ${w.won === 1 ? 'time' : 'times'}` : ''}</h3>
@@ -420,13 +494,18 @@ function PersonJobs({ id, state, onJob }: PersonProps) {
   return <JobList jobs={state.jobs.filter((j) => j.worker === id)} state={state} onJob={onJob} />
 }
 
-export function JobList({ jobs, state, onJob }: { jobs: Job[]; state: OfficeState; onJob: (id: string) => void }) {
+/** Newest first; `jobs` has them last. */
+/** The job opened last: back in its list, the keyboard goes on there (see useHome in modal.ts). */
+let opened = ''
+export function JobList({ jobs, state, onJob, most = 80 }: { jobs: Job[]; state: OfficeState; onJob: (id: string) => void; most?: number }) {
+  const [home] = useState(opened)
+  useEffect(() => { opened = '' }, [])
   if (!jobs.length) return <p className="o-dim">No jobs yet.</p>
   return (
     <ul className="o-jobs">
-      {[...jobs].reverse().slice(0, 80).map((j) => (
+      {[...jobs].reverse().slice(0, most).map((j) => (
         <li key={j.id}>
-          <button onClick={() => onJob(j.id)}>
+          <button data-home={j.id === home ? '' : undefined} onClick={() => { opened = j.id; onJob(j.id) }}>
             <Face look={lookOf(j.worker, state)} />
             <span className="o-job">
               <b>{j.title}</b>
@@ -646,9 +725,9 @@ function LegendCard({ legend, hello }: { legend: Legend; hello?: boolean }) {
 /** Where the talk with an applicant is. */
 interface Talk { wants: number; offer: number; said: string; note: string; gone: boolean }
 
-export function HirePanel({ state, onHired, onShop }: { state: OfficeState; onHired: (id: string) => void; onShop: () => void }) {
+export function HirePanel({ state, first, onHired, onShop }: { state: OfficeState; first?: RoleId; onHired: (id: string) => void; onShop: () => void }) {
   const missing = ROLES.find((r) => !state.workers.some((w) => w.role === r.id))?.id ?? 'programmer'
-  const [role, setRole] = useState<RoleId>(missing)
+  const [role, setRole] = useState<RoleId>(first ?? missing)
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9))
   const [which, setWhich] = useState(0)
   const [name, setName] = useState<string | null>(null)

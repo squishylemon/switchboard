@@ -1,8 +1,10 @@
 // What an office keeps on disk, and how files from older versions become today's.
+import type { Arranged } from '../shared/arrange'
+import type { Gift } from '../shared/gifts'
 import { LEGENDS } from '../shared/legends'
 import {
-  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, NINE_TO_FIVE, NO_MODS, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
-  type CarSpec, type Job, type Manager, type OfficeState, type Own, type RepoEdit, type Worker
+  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, NINE_TO_FIVE, NO_MODS, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
+  type CarSpec, type Job, type Manager, type OfficeState, type Own, type Placed, type RepoEdit, type Worker
 } from '../shared/office'
 
 /** `path` is the whole one. `title`: the job's. */
@@ -11,7 +13,12 @@ export interface SavedEdit extends RepoEdit {
   title: string
 }
 
-export interface Saved extends Omit<OfficeState, 'id'> {
+/** The way back from the last plan that was applied: where everything stood before. */
+export interface Undo extends Arranged {
+  before: Pick<Placed, 'id' | 'x' | 'y' | 'turn'>[]
+}
+
+export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'gifts'> {
   version: 2
   /** Pay, rent and people's needs are worked out up to here. */
   countedTo: number
@@ -23,10 +30,14 @@ export interface Saved extends Omit<OfficeState, 'id'> {
   hour: { at: number; by: Record<string, { changes: number; applause: number; tokens: number }> }
   /** What everybody changed, oldest first (see officeRepo.ts). */
   edits: SavedEdit[]
+  undo: Undo | null
+  /** Presents under the tree and the ones people got, oldest first. `years`: when the team gave the player theirs. */
+  gifts: { years: number[]; list: Gift[] }
 }
 
 export const KEEP_NOTES = 40
 export const KEEP_CHAT = 100
+export const KEEP_GIFTS = 200
 
 const HOUR = 3_600_000
 /** Money was worth this much less before version 2. */
@@ -34,14 +45,14 @@ const OLD_SCALE = 50
 export const hourOf = (t: number): number => Math.floor(t / HOUR) * HOUR
 
 const pebble = (color: number): CarSpec => ({ kind: 'hatch', color, extra: 'none', model: 'pebble', mods: NO_MODS })
-const newManager = (): Manager => ({ feedback: [], papers: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, paid: 0, wish: CLAUDES_DESK, bought: ['mug'], car: pebble(5) })
+const newManager = (): Manager => ({ feedback: [], papers: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, paid: 0, wish: { ...CLAUDES_DESK, toys: [] }, bought: ['mug'], car: pebble(5), pay: null, kept: [], shelf: [], garage: [], boughtAt: 0, carAt: 0 })
 
 export function fresh(now: number): Saved {
   return {
     version: 2, founded: 0, name: '', funds: 0, delivery: 0, level: 0, earned: 0, incomeAt: now + PAYDAY, rent: 0, loan: 0, payday: { every: PAYDAY, next: now + PAYDAY }, hours: NINE_TO_FIVE, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
     items: [], workers: [], hired: 0, you: { ...rollLook(dice(1)), hair: 0, style: 'short', skin: 0, outfit: 'overalls', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }, mine: { wish: PLAIN, bought: [], car: pebble(1) },
     manager: newManager(), jobs: [], news: [], days: {}, ownDesks: true, sessions: [], countedTo: now, seen: [], left: [], hour: { at: hourOf(now), by: {} },
-    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: []
+    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], undo: null, gifts: { years: [], list: [] }
   }
 }
 
@@ -69,8 +80,21 @@ function wholeWorker(w: Worker, old: boolean): Worker {
 
 const whole = (o: Partial<Own> | undefined, or: Own): Own => ({ wish: { ...or.wish, ...o?.wish }, bought: o?.bought ?? or.bought, car: wholeCar(o?.car ?? or.car) })
 
+/**
+ * Until 0.4.0 the player chose Claude's things. What isn't as Claude would have it must be the player's
+ * choice, and stays. Before version 2, Claude had all of it from the start.
+ */
+function wholeManager(raw: any, or: Manager, old: boolean): Manager {
+  const m: Manager = { ...or, ...raw, ...whole(raw, { ...or, wish: CLAUDES_DESK }) }
+  if (old) Object.assign(m, { rate: managerRate(m), bought: [...PIECES] })
+  if (Array.isArray(raw?.kept)) return m
+  // They're bought one by one now.
+  if (!m.bought.includes('toys')) m.wish = { ...m.wish, toys: [] }
+  return { ...m, kept: [...m.bought.filter((p) => !claudesTaste(m, p)), ...(m.car.model !== or.car.model || JSON.stringify(m.car.mods) !== JSON.stringify(NO_MODS) ? ['car' as const] : [])] }
+}
+
 /** What came with round two: the network, and what people tell each other. Whatever doesn't fit any more goes. */
-function together(raw: any): Pick<Saved, 'items' | 'notes' | 'bonds' | 'chat' | 'network' | 'legends' | 'edits'> {
+function together(raw: any): Pick<Saved, 'items' | 'notes' | 'bonds' | 'chat' | 'network' | 'legends' | 'edits' | 'gifts'> {
   const items = withBasics(raw.items ?? [], raw.tier ?? 0)
   const people = new Set((raw.workers ?? []).map((w: Worker) => w.id))
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : [])
@@ -82,6 +106,7 @@ function together(raw: any): Pick<Saved, 'items' | 'notes' | 'bonds' | 'chat' | 
     chat: list(raw.chat).filter((m) => CHAT_KINDS.includes(m?.kind)).slice(-KEEP_CHAT),
     network: { router: raw.network?.router === true, switch: raw.network?.switch === true, wired },
     legends: [...new Set([...list(raw.legends), ...(raw.workers ?? []).map((w: Worker) => w.legend)])].filter((id) => LEGENDS.some((l) => l.id === id)),
+    gifts: { years: list(raw.gifts?.years), list: list(raw.gifts?.list) },
     edits: list(raw.edits).length ? raw.edits : list(raw.jobs).flatMap(editsBefore)
   }
 }
@@ -120,7 +145,7 @@ export function asSaved(raw: any, now: number, sessions: string[]): Saved {
     jobs: (raw.jobs ?? []).map((j: Job) => ({ ...j, models: j.models ?? [], images: j.images ?? [] })),
     ...together(raw),
     mine: whole(raw.mine, base.mine),
-    manager: { ...base.manager, ...raw.manager, ...whole(raw.manager, base.manager) }
+    manager: wholeManager(raw.manager, base.manager, old)
   }
   if (!old) return d
   const every = !raw.payday || raw.payday.every === HOUR ? PAYDAY : raw.payday.every
@@ -128,8 +153,6 @@ export function asSaved(raw: any, now: number, sessions: string[]): Saved {
     ...d,
     funds: (raw.funds ?? 0) + (raw.delivery ?? 0), delivery: 0, rent: 0, loan: 0, hired: d.workers.length || (raw.jobs?.length ? 1 : 0),
     payday: { every, next: now + every }, incomeAt: now + every,
-    // Claude had all of it from the start back then.
-    manager: { ...d.manager, rate: managerRate(d.manager), bought: [...PIECES] },
     seen: [...new Set([...sessions, ...(raw.sessions ?? [])])]
   }
 }

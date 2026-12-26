@@ -6,7 +6,9 @@
 import type { Live, Screen, Trait, Workspace } from '../../../shared/office'
 import { drawText, fontText, textWidth, wrap } from '../room/font'
 import { drawOfficeApp, officeAppFor, type Backstage } from './backstage'
-import { APP_NAME, appOf, drawWindow, endOf, humanLines, shownOf, type AppId, type Around, type Win } from './screens'
+import { drawLock } from './lockscreens'
+import { disguise, drawRoleWindow, isRoleScreen, ROLE_APPS, ROLE_ICON, roleApp, type OutreachRole, type RoleApp } from './roleScreens'
+import { APP_NAME, appOf as plainApp, drawWindow, endOf, humanLines, shownOf, type AppId, type Around, type Win } from './screens'
 import { drawWallpaper, sceneFor, type SceneId } from './wallpapers'
 
 type G = CanvasRenderingContext2D
@@ -15,6 +17,8 @@ const r = (g: G, x: number, y: number, w: number, h: number, c: string): void =>
   g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h))
 }
 
+/** Their own programs, for the Marketer and Support. */
+const isRole = (a: AppId): a is RoleApp => a in ROLE_ICON
 const APPS: AppId[] = ['editor', 'terminal', 'browser', 'viewer', 'notes', 'chat']
 /** What only the manager has. */
 const OFFICE: ('payroll' | 'team')[] = ['payroll', 'team']
@@ -27,7 +31,8 @@ const ICON: Record<AppId, [string[], Record<string, string>]> = {
   notes: [['yyyyyyy', 'ooooooo', 'yyyyyyy', 'ykkkkky', 'yyyyyyy', 'ykkkyyy', 'yyyyyyy'], { y: '#ffe48a', o: '#e0b23c', k: '#9a7a30' }],
   chat: [['.ppppp.', 'ppppppp', 'pwpwpwp', 'ppppppp', '.ppppp.', '..pp...', '.pp....'], { p: '#9a6ad8', w: '#ffffff' }],
   payroll: [['ggggggg', 'gwwwwwg', 'ggggggg', 'gwwgwwg', 'gwwgwwg', 'gwwgwwg', 'ggggggg'], { g: '#2a8a7c', w: '#e6fff6' }],
-  team: [['ooooo..', 'owwwo..', 'ooooo..', 'oopppPp', '..pwwwp', '..ppppp', '.....p.'], { o: '#e0863c', p: '#7a5aa8', P: '#7a5aa8', w: '#ffffff' }]
+  team: [['ooooo..', 'owwwo..', 'ooooo..', 'oopppPp', '..pwwwp', '..ppppp', '.....p.'], { o: '#e0863c', p: '#7a5aa8', P: '#7a5aa8', w: '#ffffff' }],
+  ...ROLE_ICON
 }
 function icon(g: G, app: AppId, x: number, y: number, k = 1): void {
   const [rows, key] = ICON[app]
@@ -58,14 +63,17 @@ export type Hands =
   | { do: 'write'; ms: number }
   | { do: 'sip' | 'rest' | 'away' }
 
-export interface Moment { live: Live; seated: boolean; on: boolean; /** Idle, but playing about with the mouse. */ playing: boolean; still: boolean; /** The manager's: the wages and the team's chat, for when there's no work. */ office?: Backstage }
+export interface Moment { live: Live; seated: boolean; on: boolean; /** Idle, but playing about with the mouse. */ playing: boolean; still: boolean; /** The manager's: the wages and the team's chat, for when there's no work. */ office?: Backstage; /** The Marketer or Support: their own programs, and nothing real in them. */ role?: OutreachRole | null }
 
 /** Text on the page in front of them, wrapped once. */
-interface Page { at: number; lines: string[]; /** Written for this long. */ ms: number; total: number; rate: number }
+interface Page { at: number; lines: string[]; /** Written for this long. */ ms: number; total: number; rate: number; /** Without letters. */ scribble: boolean }
 export const PAGE_ROWS = 5
 const TURN = 520
 
 const smooth = (k: number) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k))
+/** Their computer locks itself when nobody has touched it for this long, or at once when they get up. */
+const IDLE = 5000
+const UNLOCK = 260
 /** They look at something for this long after it has finished. */
 const LINGER = 4500
 
@@ -81,6 +89,8 @@ export class Desktop {
   /** The screenshot that has been taken already. */
   private snapped = ''
   page: Page | null = null
+  /** Since when it has been locked, or free; and when somebody last used it. */
+  private lock = { on: false, at: 0, used: 0 }
   private m: Moment | null = null
   hands: Hands = { do: 'rest' }
 
@@ -94,13 +104,23 @@ export class Desktop {
     return this.wins.find((w) => w.app === app)
   }
 
+  /** The program something is open in. */
+  private appOf(s: Screen): AppId {
+    return isRoleScreen(s) ? roleApp(s, this.m?.role ?? null) : plainApp(s)
+  }
+  /** What's on the taskbar. */
+  private get apps(): AppId[] {
+    const role = this.m?.role
+    return role ? [...ROLE_APPS[role], 'browser', 'notes', 'chat'] : this.m?.office ? [...APPS, ...OFFICE] : APPS
+  }
+
   /** Put what they have open into its windows. */
   private sync(l: Live, now: number, jump: boolean): void {
     if (l.screens[0] === this.seen && !jump) return
     this.seen = l.screens[0] ?? null
     for (let i = l.screens.length - 1; i >= 0; i--) {
       const s = l.screens[i]
-      const app = appOf(s)
+      const app = this.appOf(s)
       let w = this.win(app)
       if (!w) this.wins.push((w = { app, screen: null, human: 0, start: Infinity, answered: 0, open: jump }))
       const old = w.screen
@@ -122,20 +142,25 @@ export class Desktop {
     if (!on) return this.m!.office ? officeAppFor(this.m!.office, now) : null
     const s = l.screens[0]
     if (!s) return 'notes'
-    const w = this.win(appOf(s))!
+    const w = this.win(this.appOf(s))!
     // The job stays up until they have a first thought about it.
-    if (l.waiting || l.doing !== 'think' || l.label === 'Reading the job' || w.start === Infinity || now < endOf(w) + LINGER) return w.app
+    if (this.m!.role || l.waiting || l.doing !== 'think' || l.label === 'Reading the job' || w.start === Infinity || now < endOf(w) + LINGER) return w.app
     return null
   }
 
   /** Once a frame, before drawing. */
   step(m: Moment, now: number): void {
+    if (m.role) m = { ...m, live: disguise(m.role, m.live) }
     const { live: l, still } = m
     const jump = !this.last || now - this.last > 4000 || still
     const dt = Math.min(200, now - this.last)
     this.m = m
     this.sync(l, now, jump)
     this.last = now
+    const used = m.on || (m.seated && (m.playing || !!m.office))
+    if (used) this.lock.used = now
+    const locked = !used && (jump || !m.seated || now - this.lock.used > IDLE)
+    if (locked !== this.lock.on) this.lock = { ...this.lock, on: locked, at: jump ? 0 : now }
     const to = this.wanted(now)
     if (to && !this.win(to)) this.wins.push({ app: to, screen: null, human: 0, start: now, answered: 0, open: jump })
     if (jump) {
@@ -207,7 +232,7 @@ export class Desktop {
   }
 
   /** Where a program's button is, as a part of the screen's width (the main screens are all about 130 wide). */
-  private slotX = (app: AppId): number => 15 + [...APPS, ...OFFICE].indexOf(app) * 11
+  private slotX = (app: AppId): number => 15 + this.apps.indexOf(app) * 11
   private width = 130
   private slot(app: AppId): number {
     return (this.slotX(app) + 4) / this.width
@@ -251,7 +276,7 @@ export class Desktop {
     const total = (chars / rate) * 1000 + Math.floor((lines.length - 1) / PAGE_ROWS) * TURN
     // One from before we looked has been written already.
     const old = still || !this.page && this.last - l.thoughtAt > 20_000
-    this.page = { at: l.thoughtAt, lines, ms: old ? total : 0, total, rate }
+    this.page = { at: l.thoughtAt, lines, ms: old ? total : 0, total, rate, scribble: !!this.m!.role }
   }
 
   /** How far the page is: its first line, the line and letter being written, and the turning of the page (0 to 1). */
@@ -304,6 +329,14 @@ export class Desktop {
     drawWallpaper(g, this.scene, x, y, w, h, ws, t)
   }
 
+  /** The lock screen over everything else; it slides up when they're back. */
+  private locked(g: G, x: number, y: number, w: number, h: number, n: number, ws: Workspace, t: number, now: number, under: () => void): void {
+    const up = this.lock.on ? 0 : smooth((now - this.lock.at) / UNLOCK)
+    if (up > 0) under()
+    if (up < 1) drawLock(g, x, y - Math.round(up * h), w, h, ws, n, t, now, !this.m!.seated)
+    r(g, x, y, w, 1, 'rgba(255,255,255,0.12)')
+  }
+
   /** A second or third monitor: something else they have open, or their wallpaper. */
   drawSide(g: G, x: number, y: number, w: number, h: number, n: number, ws: Workspace, t: number, now: number): void {
     // Not what's on the main monitor, and not what they are only just opening there.
@@ -313,12 +346,11 @@ export class Desktop {
     const s = more[n]
     // With none of the work to show here, the manager has the team in sight.
     const app = office && (['team', 'payroll'] as const).filter((a) => a !== this.front && a !== this.act?.to)[n - more.length]
-    this.clip(g, x, y, w, h, () => {
+    this.clip(g, x, y, w, h, () => this.locked(g, x, y, w, h, n + 1, ws, t, now, () => {
       if (office && app) drawOfficeApp(g, x, y, w, h, app, office, t, now, still)
-      else if (s) drawWindow(g, x, y, w, h, { app: appOf(s), screen: s, human: 0, start: 0, answered: s.at, open: true }, { ...this.around(ws, t, now), waiting: null })
+      else if (s) this.content(g, x, y, w, h, { app: this.appOf(s), screen: s, human: 0, start: 0, answered: s.at, open: true }, { ...this.around(ws, t, now), waiting: null })
       else this.back(g, x, y, w, h, ws, t)
-      r(g, x, y, w, 1, 'rgba(255,255,255,0.12)')
-    })
+    }))
   }
 
   private clip(g: G, x: number, y: number, w: number, h: number, fn: () => void): void {
@@ -341,7 +373,7 @@ export class Desktop {
     // Wide monitors have room for a look at the wallpaper.
     const wide = w > 180
     const place = (n: number): [number, number, number, number] => (wide ? [x + 12 + n * 34, y + 5 + n * 3, 158, inner - 9 - n * 2] : [x, y, w, inner])
-    this.clip(g, x, y, w, h, () => {
+    this.clip(g, x, y, w, h, () => this.locked(g, x, y, w, h, 0, ws, t, now, () => {
       this.back(g, x, y, w, h, ws, t)
       if (!this.front || a || wide) this.icons(g, x, y, inner)
       const shot = a?.kind === 'snip'
@@ -358,8 +390,7 @@ export class Desktop {
       if (shot) this.snipping(g, x, y, w, h, now)
       const p = this.pointer(now)
       if (!still && (this.hands.do === 'mouse' || !front || front === 'browser' || front === 'viewer' || isOffice(front))) this.arrow(g, x + p.x * w, y + p.y * h, p.down && !shot, shot)
-      r(g, x, y, w, 1, 'rgba(255,255,255,0.12)')
-    })
+    }))
   }
 
   private window(g: G, [x, y, w, h]: [number, number, number, number], win: Win, o: Around, up: number, inner = h): void {
@@ -369,7 +400,13 @@ export class Desktop {
     if (isOffice(win.app)) { if (this.m!.office) drawOfficeApp(g, x, y + dy, w, h, win.app, this.m!.office, o.t, o.now, o.still); return }
     const s = win.screen
     const mine = !!s && s === this.m!.live.screens[0]
-    drawWindow(g, x, y + dy, w, h, win, { ...o, waiting: mine ? o.waiting : null })
+    this.content(g, x, y + dy, w, h, win, { ...o, waiting: mine ? o.waiting : null })
+  }
+
+  private content(g: G, x: number, y: number, w: number, h: number, win: Win, o: Around): void {
+    if (!isRole(win.app)) return drawWindow(g, x, y, w, h, win, o)
+    const s = isRoleScreen(win.screen) ? win.screen : null
+    drawRoleWindow(g, x, y, w, h, { app: win.app, screen: s, shown: shownOf(o.still ? { ...win, start: -1e9 } : win, o.now), age: o.now - (Number.isFinite(win.start) ? win.start : o.now), waiting: !!o.waiting, t: o.t, still: o.still })
   }
 
   private icons(g: G, x: number, y: number, h: number): void {
@@ -389,7 +426,7 @@ export class Desktop {
     r(g, x, y, w, 1, '#363c4e')
     for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) r(g, x + 4 + i * 3, y + 3 + j * 3, 2, 2, '#7ac0ff')
     const to = this.act?.to
-    const apps = this.m!.office ? [...APPS, ...OFFICE] : APPS
+    const { apps } = this
     for (const app of apps) {
       const ax = x + this.slotX(app)
       const front = this.front === app && !this.act

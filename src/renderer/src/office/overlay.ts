@@ -1,9 +1,14 @@
 /** The parts of the furniture that move or shine: screens, fish, clock hands, water, lights. Drawn over the sprites each frame. */
 import type { Job, LookSpec, Placed, Worker } from '../../../shared/office'
-import { C } from '../room/art'
+import type { Season } from '../../../shared/season'
+import { C, outline, paint } from '../room/art'
 import { drawText, fontText, textWidth, wrap } from '../room/font'
+import { BOARD_AT, boardFrame, boardPanel, drawerFront } from './furniture'
 import { portrait, TOPS } from './people'
+import { LAMPS, LIVE } from './furniture-more'
 import { drawModel } from './props'
+import { drawRack, type Net } from './rack'
+import { drawSeasonSky } from './seasons'
 import type { Lamp } from './world'
 
 type G = CanvasRenderingContext2D
@@ -17,9 +22,12 @@ export interface Scene {
   now: Date
   /** 0 by day to 1 at night. */
   dark: number
+  season: Season | null
   name: string
-  jobs: Job[]
-  workers: Worker[]
+  /** The job board: what hangs in each place, the award on its other side, and how far its drawer is open. */
+  cards: (Job | null)[]
+  award: { look: LookSpec; won: number } | null
+  drawer: number
   /** Things somebody is using right now, by id. */
   used: Set<string>
   /** Jobs whose card somebody took from the board. */
@@ -29,12 +37,11 @@ export interface Scene {
   applause: number
   /** Hide what flickers. */
   still: boolean
-  /** The job board: 0 with the jobs, 1 with the awards, and in between while it turns over. */
+  /** How often the job board has turned over: jobs in front when it's even, awards when it's odd, and in between it's turning. */
   flip: number
   /** What the 3D printer makes, and how far it is. */
   print: { k: number; seed: number } | null
-  /** `ports`: one for each cable, 2 with something going through. */
-  net: { router: boolean; switch: boolean; ports: number[] }
+  net: Net
 }
 
 /** The studio's name on its neon sign. */
@@ -73,7 +80,8 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
   const k = s.still ? 0 : t
   switch (p.item) {
     case 'window': {
-      sky(g, x + 5, y + 6, 34, 26, s, p.x)
+      if (s.season) drawSeasonSky(g, x + 5, y + 6, 34, 26, s.season, s, p.x)
+      else sky(g, x + 5, y + 6, 34, 26, s, p.x)
       r(g, x + 21, y + 6, 2, 26, C.woodL); r(g, x + 5, y + 18, 34, 2, C.woodL); r(g, x + 5, y + 18, 34, 1, C.woodH)
       break
     }
@@ -217,46 +225,14 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
       r(g, x + 2, y + 4, 12, 1, '#6b737d'); r(g, x + hx + 1, y + 4, 2, 9 - n, '#c4c9d4'); r(g, x + hx + 1, y + 13 - n, 1, 1, '#ffd166')
       break
     }
-    case 'network': {
-      const { router, switch: hub, ports } = s.net
-      if (router) {
-        for (const [dx, dy] of [[2, 0], [11, 0]]) { r(g, x + dx, y - 6 + dy, 2, 7, C.line); r(g, x + dx, y - 6 + dy, 1, 6, '#5a5e6a') }
-        r(g, x + 1, y, 13, 5, C.line); r(g, x + 2, y + 1, 11, 3, '#e8ecf0'); r(g, x + 2, y + 3, 11, 1, '#b7c0ca')
-        const busy = ports.includes(2)
-        r(g, x + 3, y + 2, 1, 1, '#4cb782')
-        for (let i = 0; i < 3; i++) r(g, x + 5 + i * 2, y + 2, 1, 1, busy && !s.still && Math.floor(k * 9 + i * 1.7) % 3 === 0 ? '#ffc94a' : '#5fe39a')
-      }
-      if (hub) {
-        r(g, x + 2, y + 9, 11, 8, '#2f5f8a'); r(g, x + 2, y + 9, 11, 1, '#5b8fbf')
-        // A light over each socket
-        for (let i = 0; i < 12; i++) {
-          const px = x + 3 + (i % 6) * 2 - (i % 6 > 4 ? 1 : 0)
-          const py = y + 11 + Math.floor(i / 6) * 3
-          r(g, px, py + 1, 1, 1, '#10141c')
-          if (ports[i]) r(g, px, py, 1, 1, ports[i] === 2 ? (s.still || Math.floor(k * 11 + i * 2.3) % 3 ? '#8dffc4' : '#ffc94a') : '#3f8f6a')
-        }
-      }
+    case 'network':
+      drawRack(g, x, y, s.net, k, s.still)
       break
-    }
     case 'printer':
       if (on) { const q = Math.min(9, Math.floor((k * 6) % 12)); r(g, x + 3, y + 11, 9, q, '#fff6dc'); if (q > 3) r(g, x + 5, y + 13, 5, 1, '#9c8a68') }
       break
     case 'lamp':
       break
-    case 'board': {
-      // A card for each job: the colour is its worker's, the pin tells how it stands
-      const cards = s.jobs.slice(-12)
-      cards.forEach((j, i) => {
-        const cx = x + 4 + (i % 6) * 6 + (i % 2)
-        const cy = y + 5 + Math.floor(i / 6) * 11
-        const w = s.workers.find((q) => q.id === j.worker)
-        if (s.held.has(j.id)) { r(g, cx, cy, 5, 8, '#a98148'); r(g, cx + 2, cy - 1, 1, 2, '#ffc94a'); return }
-        r(g, cx, cy, 5, 8, j.status === 'running' ? '#ffffff' : '#fff0c8'); r(g, cx, cy, 5, 2, ink(w))
-        r(g, cx + 1, cy + 4, 3, 1, '#9c8a68'); r(g, cx + 1, cy + 6, 2, 1, '#9c8a68')
-        r(g, cx + 2, cy - 1, 1, 2, j.status === 'running' ? (Math.floor(t * 2) % 2 ? '#ffc94a' : '#e5a02c') : j.status === 'done' ? '#3f8f3a' : '#c0392b')
-      })
-      break
-    }
     case 'trophies': {
       const n = Math.min(12, Math.floor(s.applause / 10))
       for (let i = 0; i < n; i++) {
@@ -266,6 +242,7 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
       }
       break
     }
+    default: LIVE[p.item]?.(g, p, x, y, s)
   }
 }
 
@@ -274,27 +251,86 @@ const ink = (w: Worker | undefined): string => (w ? TOPS[w.look.top % TOPS.lengt
 
 const faces = new WeakMap<LookSpec, HTMLCanvasElement>()
 
-/** The job board. It turns over: jobs on one side, the employee of the hour on the other. (x, y) is its sprite's corner. */
-export function drawBoard(g: G, img: HTMLCanvasElement, p: Placed, x: number, y: number, s: Scene, w: Worker | null): void {
-  const PANEL = 34
-  const f = w ? s.flip : 0
-  const k = Math.abs(Math.cos(f * Math.PI))
-  if (k < 1) {
-    for (const dx of [5, 40]) { r(g, x + dx - 1, y + 16, 5, PANEL - 16, C.line); r(g, x + dx, y + 16, 3, PANEL - 16, C.woodD) }
-    g.drawImage(img, 0, PANEL, img.width, img.height - PANEL, x, y + PANEL, img.width, img.height - PANEL)
-    const h = Math.max(3, Math.round(PANEL * k))
-    g.drawImage(img, 0, 0, img.width, PANEL, x, y + ((PANEL - h) >> 1), img.width, h)
-    if (k < 0.97) return
-  } else g.drawImage(img, x, y)
-  if (f < 0.5 || !w) { drawLive(g, p, x + 1, y + 1, s); return }
-  r(g, x + 4, y + 4, 40, 26, '#6e2b3a'); r(g, x + 4, y + 4, 40, 1, '#8f4152'); r(g, x + 4, y + 29, 40, 1, '#4e1c28')
-  let face = faces.get(w.look)
-  if (!face) faces.set(w.look, (face = portrait(w.look, 'happy')))
-  r(g, x + 5, y + 4, 26, 26, '#c79a3e')
-  g.drawImage(face, 1, 1, 24, 24, x + 6, y + 5, 24, 24)
-  drawIcon(g, 'star', x + 34, y + 7)
-  const n = String(w.won)
-  drawText(g, n, x + 38 - textWidth(n) / 2, y + 17, '#ffe08a')
+/** The panel with its outline, and the picture it's put together on while it turns. */
+const PW = BOARD_AT.w + 2
+const PH = BOARD_AT.h + 2
+let parts: { frame: HTMLCanvasElement; jobs: HTMLCanvasElement; awards: HTMLCanvasElement; leaf: HTMLCanvasElement } | null = null
+
+/** One side of the board, with its outline's corner at (x, y). */
+function boardSide(g: G, x: number, y: number, side: 'jobs' | 'awards', s: Scene, who: (id: string) => Worker | undefined): void {
+  g.drawImage(parts![side], x, y)
+  if (side === 'jobs') {
+    // A card for each job: the colour is its worker's, the pin tells how it stands
+    s.cards.forEach((j, i) => {
+      if (!j) return
+      const cx = x + 4 + Math.round((i % 5) * 6.5)
+      const cy = y + 4 + Math.round(Math.floor(i / 5) * 9.5)
+      if (s.held.has(j.id)) { r(g, cx, cy, 5, 8, '#a98148'); r(g, cx + 2, cy - 1, 1, 2, '#ffc94a'); return }
+      r(g, cx, cy, 5, 8, j.status === 'running' ? '#ffffff' : '#fff0c8'); r(g, cx, cy, 5, 2, ink(who(j.worker)))
+      r(g, cx + 1, cy + 4, 3, 1, '#9c8a68'); r(g, cx + 1, cy + 6, 2, 1, '#9c8a68')
+      r(g, cx + 2, cy - 1, 1, 2, j.status === 'running' ? (Math.floor(s.t * 2) % 2 ? '#ffc94a' : '#e5a02c') : j.status === 'done' ? '#3f8f3a' : '#c0392b')
+    })
+    return
+  }
+  const a = s.award
+  if (!a) { drawIcon(g, 'star', x + 16, y + 14); return }
+  let face = faces.get(a.look)
+  if (!face) faces.set(a.look, (face = portrait(a.look, 'happy')))
+  r(g, x + 3, y + 4, 24, 26, '#c79a3e'); r(g, x + 3, y + 4, 24, 1, '#ffe08a')
+  g.drawImage(face, 2, 1, 22, 24, x + 4, y + 5, 22, 24)
+  drawIcon(g, 'star', x + 28, y + 8)
+  const n = String(a.won)
+  drawText(g, n, x + 32 - textWidth(n) / 2, y + 18, '#ffe08a')
+}
+
+/**
+ * The job board: jobs on one side, the employee of the hour on the other. (x, y) is its sprite's corner. Its lower edge
+ * swings out and up over the top, so the other side comes round the right way up. `spare`: another one, which stays as it is.
+ */
+export function drawBoard(g: G, x: number, y: number, s: Scene, who: (id: string) => Worker | undefined, spare = false): void {
+  parts ??= {
+    frame: outline(paint(46, 46, boardFrame)), jobs: outline(paint(BOARD_AT.w, BOARD_AT.h, (px) => boardPanel(px, 0, 0, 'jobs'))),
+    awards: outline(paint(BOARD_AT.w, BOARD_AT.h, (px) => boardPanel(px, 0, 0, 'awards'))), leaf: paint(PW, PH, () => {})
+  }
+  g.drawImage(parts.frame, x, y)
+  if (s.drawer > 0 && !spare) { const out = Math.round(s.drawer * 5); r(g, x + 5, y + 36, 38, out + 9, C.line); drawerFront((a, b, w, h, c) => r(g, a, b, w, h, c), x + 1, y + 1, out) }
+  const left = x + BOARD_AT.x
+  const top = y + BOARD_AT.y
+  const flip = spare ? 0 : s.flip
+  const part = flip % 1
+  const odd = Math.floor(flip) % 2 === 1
+  if (!part) { boardSide(g, left, top, odd ? 'awards' : 'jobs', s, who); return }
+  // Slowly out of its place, and slowly into the other
+  const a = part * part * (3 - 2 * part) * Math.PI
+  const near = Math.sin(a)
+  const before = a < Math.PI / 2
+  const l = parts.leaf.getContext('2d')!
+  l.clearRect(0, 0, PW, PH)
+  boardSide(l, 0, 0, before !== odd ? 'jobs' : 'awards', s, who)
+  const h = Math.round(PH * Math.abs(Math.cos(a)))
+  // Its edge can be seen on the way: the lower one first, which is the upper one by the time it's over.
+  const edge = Math.round(4 * near)
+  const mid = left + PW / 2
+  const from = top + Math.round((PH - h - edge) / 2)
+  const face = before ? from : from + edge
+  for (let i = 0; i < h; i++) {
+    const v = (i + 0.5) / h
+    // Closer is wider
+    const w = PW + Math.round((v - 0.5) * (before ? 5 : -5) * near) * 2
+    g.drawImage(parts.leaf, 0, Math.floor(v * PH), PW, 1, mid - w / 2, face + i, w, 1)
+    // It catches the light on the way up, and its other side comes out of the shade.
+    r(g, mid - w / 2, face + i, w, 1, before ? `rgba(255,244,214,${0.3 * near})` : `rgba(24,8,4,${0.42 * near})`)
+  }
+  if (edge) { const w = PW + Math.round(2.5 * near) * 2; const at = before ? from + h : from; r(g, mid - w / 2, at, w, edge, C.line); if (edge > 2) { r(g, mid - w / 2 + 1, at + 1, w - 2, edge - 2, C.woodL); r(g, mid - w / 2 + 1, at + 1, w - 2, 1, C.woodH) } }
+}
+
+/** Where its drawer is, by the corner of its sprite. */
+export const drawerArea = (x: number, y: number): { x: number; y: number; w: number; h: number } => ({ x: x + 3, y: y + 35, w: 42, h: 11 })
+
+/** The award, on its way to the board. */
+export function drawAward(g: G, x: number, y: number): void {
+  r(g, x - 1, y - 1, 11, 11, C.line); r(g, x, y, 9, 9, '#c79a3e'); r(g, x, y, 9, 1, '#ffe08a'); r(g, x + 1, y + 1, 7, 7, '#6e2b3a')
+  drawIcon(g, 'star', x + 1, y + 1)
 }
 
 /** A job's card, in somebody's hand or on their desk. */
@@ -314,12 +350,13 @@ export function lampOf(p: Placed, x: number, y: number, s: Scene): Lamp | null {
     case 'aquarium': return { x: x + 16, y: y + 10, r: 38, a: 0.75 }
     case 'vending': return { x: x + 8, y: y + 16, r: 32, a: 0.7 }
     case 'server': return { x: x + 8, y: y + 20, r: 22, a: 0.5 }
+    case 'network': return s.net.switch ? { x: x + 8, y: y + 14, r: 18 + s.net.step * 3, a: 0.45 } : null
     case 'fireplace': return { x: x + 17, y: y + 36, r: s.still ? 66 : 66 + 2 * Math.sin(s.t * 6), a: 0.9 }
     case 'popcorn': return { x: x + 8, y: y + 16, r: 30, a: 0.65 }
     case 'pinball': return { x: x + 8, y: y + 20, r: 36, a: 0.7 }
     case 'phonebooth': return { x: x + 8, y: y + 18, r: 30, a: 0.65 }
   }
-  return null
+  return LAMPS[p.item]?.(p, x, y, s) ?? null
 }
 
 /* ---------- Small signs above people's heads ---------- */

@@ -1,6 +1,7 @@
 /** At work: from the job board to the desk, what hands do there, and the short breaks in between. */
 import { isWorkTime, type Placed } from '../../../shared/office'
 import type { Doing } from '../../../shared/tools'
+import { turnTo } from './board'
 import { pick, rand } from './chance'
 import { nextErrand } from './errands'
 import { BOARD, BREAK, fill, OVERTIME } from './lines'
@@ -35,6 +36,8 @@ function* takeCard(s: OfficeSim, a: Actor): Script {
   if (!board || !l.jobId || Date.now() - l.since > FRESH) return
   a.up = 'Taking a job from the board'
   if (!(yield* s.walkUp(a, placeAt(s, a, board), true)) || !a.working) return
+  yield* turnTo(s, a, 'jobs')
+  if (!a.working) return
   const job = s.liveOf(a.id)
   s.say(a, fill(pick(BOARD.take), { job: job.job || 'this one' }), 2)
   yield* s.hold(a, 0.6, 'one')
@@ -143,7 +146,7 @@ export function* atDesk(s: OfficeSim, a: Actor, secs: number): Script<boolean> {
 
 /* ---------- Hungry or thirsty ---------- */
 
-export const FOOD = ['fridge', 'vending', 'counter', 'fruit', 'popcorn']
+export const FOOD = ['fridge', 'vending', 'counter', 'fruit', 'popcorn', 'snackbar', 'pizzaoven', 'icecream']
 export const DRINKS = ['coffee', 'cooler', 'vending', 'teatrolley']
 
 /** What somebody can't put off much longer. */

@@ -177,7 +177,7 @@ function FolderChip({ sessionKey, projectId, cwd }: { sessionKey: string; projec
         ) : (
           <>
             <MenuHeading>{cwd}</MenuHeading>
-            <MenuItem icon={<FolderOpen size={15} />} onSelect={() => { api.openPath(cwd); close() }}>
+            <MenuItem icon={<FolderOpen size={15} />} onSelect={() => { void api.openPath(cwd).then((e) => e && useApp.getState().showToast(e)); close() }}>
               {reveal}
             </MenuItem>
             <MenuItem icon={<Copy size={15} />} onSelect={() => { navigator.clipboard.writeText(cwd); close() }}>
@@ -510,6 +510,7 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
   const draft = useApp((s) => s.drafts[sessionKey]) ?? EMPTY
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
   const voice = useApp((s) => s.settings?.voice)
+  const locked = useApp((s) => !!(s.runtimes[sessionKey]?.outside || s.sessions.find((x) => x.id === sessionKey)?.outside))
   const [sending, setSending] = useState(false)
   const [reading, setReading] = useState(0)
   const [dragging, setDragging] = useState(false)
@@ -553,15 +554,17 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
   useEffect(() => {
     let depth = 0
     const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files')
+    // A window over the chat takes files itself, or doesn't want any.
+    const covered = () => !!document.querySelector('[aria-modal="true"]')
     const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return
+      if (!hasFiles(e) || covered()) return
       depth++
       setDragging(true)
     }
     const over = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
-      e.dataTransfer!.dropEffect = 'copy'
+      e.dataTransfer!.dropEffect = covered() ? 'none' : 'copy'
     }
     const leave = (e: DragEvent) => {
       if (!hasFiles(e)) return
@@ -573,7 +576,7 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
       e.preventDefault()
       depth = 0
       setDragging(false)
-      if (useApp.getState().settingsOpen) return
+      if (covered()) return
       addFiles([...e.dataTransfer!.files])
       ta.current?.focus()
     }
@@ -732,7 +735,7 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
         {!projectId && <ProjectChip sessionKey={sessionKey} cwd={cwd} />}
         {!LITE && <StudioChip sessionKey={sessionKey} projectId={projectId} />}
         <AccountChip prefs={prefs} set={set} current={currentAccount} />
-        <ModeChip prefs={prefs} set={set} />
+        {locked ? <span className="chip-locked" title="This conversation works on a stranger’s report, so Claude asks before everything"><ShieldCheck size={15} /> Always asks</span> : <ModeChip prefs={prefs} set={set} />}
         <ConnectorsChip prefs={prefs} current={currentAccount} sessionKey={sessionKey} cwd={cwd} />
         <div className="spacer" />
         <ModelMenu prefs={prefs} set={set} />

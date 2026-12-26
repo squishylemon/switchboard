@@ -2,8 +2,9 @@
 // What was said there tells Claude to leave the work to a team, so it hears once that the team is gone.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { GOODBYE, LEFT, type Studio, type Team } from './officeTeam'
+import { GOODBYE, GUARDED, LEFT, type Studio, type Team } from './officeTeam'
 import { dataDir } from './paths'
+import { guardStrangers, strangersIn } from './strangers'
 
 const nothing = () => {}
 
@@ -25,10 +26,12 @@ export class NoOffice implements Studio {
   }
 
   team(sessionId: string): Team | null {
-    return this.sessions.has(sessionId) ? LEFT : null
+    return strangersIn(sessionId).length ? GUARDED : this.sessions.has(sessionId) ? LEFT : null
   }
 
-  hook(sessionId: string, id: string): Record<string, unknown> {
+  hook(sessionId: string, id: string, input: any): Record<string, unknown> {
+    const no = guardStrangers(sessionId, id, input)
+    if (no) return no
     if (id !== 'prompt' || !this.sessions.delete(sessionId)) return {}
     return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: GOODBYE } }
   }

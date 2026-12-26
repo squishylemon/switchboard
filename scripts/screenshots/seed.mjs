@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { readChangelog } from '../../src/shared/changelog.ts'
 import { cantPlace, dayOf } from '../../src/shared/office.ts'
 
 const demo = resolve(process.argv[2] ?? '.demo')
@@ -469,7 +470,7 @@ writeFileSync(
         }
       ],
       sessionProjects: {},
-      lastVersion: '0.3.0', // so that the list of what's new opens
+      lastVersion: readChangelog(readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8'), false)[1].version, // the one before, so that the list of what's new opens
       usage: {},
       stats,
       rr: 0

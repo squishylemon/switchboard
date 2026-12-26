@@ -35,12 +35,14 @@ export interface SpawnSpec {
   connectors?: boolean
   /** Built-in tools it gets (--tools). '' for none, for a single small question. */
   tools?: string
+  /** Without anybody's settings, and with no connectors but the ones in `mcpConfig` (see outside.ts). */
+  restricted?: boolean
   /** The studio's team it runs with (see officeTeam.ts). A different one takes a new process. */
   office?: string | null
 }
 
 /** A settings file to pass with --settings. A file keeps JSON quoting out of cmd.exe. */
-function settingsFile(name: string, settings: Record<string, unknown>): string {
+export function settingsFile(name: string, settings: Record<string, unknown>): string {
   const file = join(dataDir(), name)
   if (!existsSync(file)) writeFileSync(file, JSON.stringify(settings) + '\n')
   return file
@@ -68,6 +70,7 @@ export function buildArgs(spec: SpawnSpec): string[] {
     a.push('--permission-mode', spec.permissionMode)
     if (spec.permissionMode === 'bypassPermissions') a.push('--allow-dangerously-skip-permissions')
   }
+  if (spec.restricted) a.push('--restricted', '--strict-mcp-config', '--disable-slash-commands', '--tools', spec.tools ?? '')
   if (spec.instructionsFile) a.push('--append-system-prompt-file', spec.instructionsFile)
   if (spec.mcpConfig) a.push('--mcp-config', spec.mcpConfig)
   // In the office, thoughts end up on paper: ask for summaries that say something.

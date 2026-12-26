@@ -1,11 +1,15 @@
 /** Everything that can stand, hang or lie in the office, drawn in code. Tiles are 16 pixels. */
 import { ITEM, sideways, sizeOf, type Placed } from '../../../shared/office'
 import { C, outline, paint, type Px } from '../room/art'
+import { MORE_ART, MORE_FLOORS, MORE_WALLS } from './furniture-more'
+import { RACK_ART } from './rack'
 
 /** Normal, light, dark. */
 type Shade = [string, string, string]
 const s3 = (s: string) => s.split(' ') as Shade
-const CLOTH = ['#a8434a #cf6a68 #7a2f3a', '#3f8f8a #62b5ac #2b6765', '#d8a13c #f0c75e #a87820', '#3f5a8c #5b79ae #2c4070', '#7d4f94 #a072b6 #5b3670', '#6f9a5c #93bd7c #4d7040'].map(s3)
+const CLOTH = ['#a8434a #cf6a68 #7a2f3a', '#3f8f8a #62b5ac #2b6765', '#d8a13c #f0c75e #a87820', '#3f5a8c #5b79ae #2c4070', '#7d4f94 #a072b6 #5b3670', '#6f9a5c #93bd7c #4d7040',
+  // More of them only for the main colour of something; the second colours count to six, so old things look as they did.
+  '#d98aa0 #f2b4c2 #a85f76', '#4a4d58 #6c7080 #30323c', '#e4dac6 #faf4e6 #bcae92', '#c9703c #e6965e #964e26'].map(s3)
 const WOOD: Shade[] = ['#ad6a3c #cf8f54 #8f5330', '#6b3a22 #8f5330 #4b2517', '#e8e2d4 #ffffff #b9b19c', '#3a3d4a #5c6172 #262833', '#a34f3a #c96f52 #7a3628'].map(s3)
 const POTS: Shade[] = ['#b9603c #eea874 #8d4329', '#e8e2d4 #ffffff #b9b19c', '#3f6ea8 #6f9cd6 #2a4a78', '#d8a13c #f3d27a #a87820'].map(s3)
 const LEAF: Shade = ['#4f8f4a', '#86c06a', '#336b38']
@@ -45,7 +49,7 @@ const books = (px: Px, x: number, y: number, w: number, h: number, seed: number)
   }
 }
 
-interface Art {
+export interface Art {
   /** Size of the drawing; its bottom middle goes on the bottom middle of the tiles. */
   w: number
   h: number
@@ -58,15 +62,34 @@ interface Art {
   side?: Art
 }
 
+/** The job board hangs between two posts and turns over in the middle. Its panel's corner in the picture, and its size. */
+export const BOARD_AT = { x: 5, y: 0, w: 36, h: 32 }
+/** What stays where it is: the posts, what the panel turns on, and the drawer below. */
+export function boardFrame(px: Px): void {
+  for (const x of [0, 43]) { box(px, x, 0, 3, 46, [C.woodM, C.woodH, C.woodD]); px(x, 1, 1, 44, C.woodL); px(x - (x ? 2 : 0), 44, 5, 2, C.woodD) }
+  for (const x of [2, 41]) { px(x, 14, 3, 4, METAL[2]); px(x, 14, 3, 1, METAL[1]); px(x, 15, 3, 1, METAL[0]) }
+  box(px, 3, 35, 40, 9, [C.wood, C.woodL, C.woodD])
+  drawerFront(px, 0, 0, 0)
+}
+/** The front of the drawer, pulled out by `out` pixels. */
+export function drawerFront(px: Px, x: number, y: number, out: number): void {
+  if (out) { px(x + 5, y + 36, 36, out + 1, '#2b1410'); for (let i = 0; i < 6; i++) px(x + 8 + i * 5, y + 36 + (i % 2), 4, out, i % 2 ? C.paperL : '#e2d3ac') }
+  box(px, x + 5, y + 36 + out, 36, 7, [C.woodL, C.woodH, C.wood])
+  px(x + 19, y + 38 + out, 8, 3, C.paperL); px(x + 20, y + 39 + out, 5, 1, '#9c8a68')
+  for (const k of [11, 33]) { px(x + k, y + 39 + out, 3, 1, METAL[1]); px(x + k, y + 40 + out, 3, 1, METAL[2]) }
+}
+/** One side of the panel: cork for the jobs, cloth for the awards. */
+export function boardPanel(px: Px, x: number, y: number, side: 'jobs' | 'awards'): void {
+  box(px, x, y, 36, 32, [C.woodL, C.woodH, C.wood])
+  if (side === 'awards') { px(x + 1, y + 1, 34, 30, '#6e2b3a'); px(x + 1, y + 1, 34, 1, '#4e1c28'); px(x + 1, y + 30, 34, 1, '#8f4152'); return }
+  px(x + 1, y + 1, 34, 30, '#c49a62')
+  px(x + 1, y + 1, 34, 1, '#9c7640')
+  for (let i = 0; i < 26; i++) px(x + 2 + ((i * 13) % 32), y + 3 + ((i * 7) % 27), 1, 1, '#b08650')
+}
+
 /** Hanging on the wall: `up` is then the distance from the floor. */
 export const ART: Record<string, Art> = {
-  board: { w: 46, h: 42, up: 2, draw: (px) => {
-    for (const x of [4, 39]) px(x, 28, 3, 14, C.woodD)
-    box(px, 0, 0, 46, 32, [C.woodL, C.woodH, C.wood])
-    px(3, 3, 40, 26, '#c49a62')
-    px(3, 3, 40, 1, '#9c7640')
-    for (let i = 0; i < 26; i++) px(4 + ((i * 13) % 37), 5 + ((i * 7) % 22), 1, 1, '#b08650')
-  } },
+  board: { w: 46, h: 46, up: 2, draw: (px) => { boardFrame(px); boardPanel(px, BOARD_AT.x, BOARD_AT.y, 'jobs') } },
   books: { w: 30, h: 46, up: 1, draw: (px, t) => {
     const w = WOOD[[0, 1, 2][t] ?? 0]
     box(px, 0, 0, 30, 46, w)
@@ -92,13 +115,7 @@ export const ART: Record<string, Art> = {
     box(px, 0, 0, 15, 42, ['#30333f', '#565b6d', '#1c1e27'])
     for (let y = 3; y < 38; y += 5) { px(2, y, 11, 4, '#191b23'); px(2, y, 11, 1, '#454a5a'); for (let x = 8; x < 12; x += 2) px(x, y + 2, 1, 1, '#2f3340') }
   } },
-  network: { w: 15, h: 34, up: 1, draw: (px) => {
-    box(px, 0, 5, 15, 29, ['#3a3e4a', '#686e80', '#22252e'])
-    px(1, 8, 13, 11, '#15171f'); px(1, 20, 13, 6, '#15171f')
-    // Loose ends, neatly tied
-    for (const [i, c] of ['#3f6ea8', '#c9a23a', '#5a9a52', '#b0504a'].entries()) { px(3 + i * 3, 20, 1, 4 + (i % 2), c); px(3, 22 + (i % 2), 10, 1, i % 2 ? c : '#565b6d') }
-    px(1, 28, 13, 4, '#2b2e38'); px(2, 29, 5, 1, '#565b6d'); px(2, 31, 5, 1, '#565b6d'); px(11, 29, 2, 2, '#5fe39a')
-  } },
+  network: RACK_ART[0],
   meeting: { w: 62, h: 34, up: 3, draw: (px, t) => {
     const w = WOOD[[0, 1, 2][t] ?? 0]
     for (const x of [7, 51]) px(x, 22, 4, 12, w[2])
@@ -266,7 +283,7 @@ export const ART: Record<string, Art> = {
     px(0, 34, 18, 4, c[0]); px(0, 34, 18, 1, c[1]); px(0, 37, 18, 1, c[2]); px(15, 22, 1, 5, '#8c7b5b'); px(14, 27, 3, 3, '#e58a8a')
   } },
   sofa: { w: 48, h: 27, up: 0, draw: (px, t, turn) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(3, 24, 4, 3, C.woodD); px(41, 24, 4, 3, C.woodD)
     if (turn) {
       px(1, 2, 46, 22, c[0]); px(3, 0, 42, 3, c[0]); px(3, 0, 42, 1, c[1]); px(1, 22, 46, 2, c[2]); px(0, 8, 4, 16, c[0]); px(44, 8, 4, 16, c[0]); px(0, 8, 4, 1, c[1]); px(44, 8, 4, 1, c[1]); px(47, 9, 1, 15, c[2])
@@ -279,7 +296,7 @@ export const ART: Record<string, Art> = {
     const p = CLOTH[(t + 2) % 6]
     px(7, 6, 7, 7, p[0]); px(7, 6, 7, 1, p[1]); px(13, 7, 1, 6, p[2])
   }, side: { w: 22, h: 60, up: 0, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     const p = CLOTH[(t + 2) % 6]
     px(2, 57, 3, 3, C.woodD); px(17, 57, 3, 3, C.woodD)
     px(12, 0, 10, 50, c[0]); px(12, 0, 10, 1, c[1]); px(12, 1, 2, 48, c[1]); px(21, 1, 1, 50, c[2])
@@ -289,14 +306,14 @@ export const ART: Record<string, Art> = {
     px(0, 42, 17, 6, c[1]); px(0, 45, 22, 12, c[0]); px(0, 45, 17, 1, c[1]); px(0, 56, 22, 1, c[2]); px(21, 45, 1, 12, c[2]); px(16, 47, 1, 9, c[2])
   } } },
   armchair: { w: 20, h: 26, up: 0, draw: (px, t, turn) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(2, 23, 3, 3, C.woodD); px(15, 23, 3, 3, C.woodD)
     if (turn) { px(1, 2, 18, 21, c[0]); px(3, 0, 14, 3, c[0]); px(3, 0, 14, 1, c[1]); px(1, 21, 18, 2, c[2]); px(0, 8, 3, 15, c[0]); px(17, 8, 3, 15, c[0]); px(19, 9, 1, 14, c[2]); return }
     px(2, 1, 16, 12, c[0]); px(4, 0, 12, 1, c[1]); px(5, 3, 10, 1, c[1])
     px(4, 12, 12, 7, c[1]); px(4, 12, 12, 1, c[2]); px(4, 18, 12, 5, c[0]); px(4, 22, 12, 1, c[2])
     for (const x of [0, 16]) { px(x, 8, 4, 15, c[0]); px(x, 8, 4, 2, c[1]); px(x + 3, 10, 1, 13, c[2]) }
   }, side: { w: 20, h: 32, up: 0, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(2, 29, 3, 3, C.woodD); px(15, 29, 3, 3, C.woodD)
     px(11, 0, 9, 24, c[0]); px(11, 0, 9, 1, c[1]); px(11, 1, 2, 20, c[1]); px(19, 1, 1, 24, c[2])
     px(2, 9, 10, 10, c[1]); px(1, 9, 2, 10, c[0]); px(11, 9, 1, 10, c[2])
@@ -304,7 +321,7 @@ export const ART: Record<string, Art> = {
     px(0, 17, 15, 4, c[1]); px(0, 20, 20, 9, c[0]); px(0, 20, 15, 1, c[1]); px(0, 28, 20, 1, c[2]); px(19, 20, 1, 9, c[2]); px(14, 22, 1, 6, c[2])
   } } },
   beanbag: { w: 18, h: 16, up: 1, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(2, 5, 14, 11, c[0]); px(0, 8, 18, 7, c[0]); px(5, 1, 8, 5, c[0]); px(7, 0, 4, 2, c[1]); px(3, 6, 6, 1, c[1]); px(2, 7, 2, 3, c[1]); px(1, 14, 16, 2, c[2]); px(16, 9, 2, 5, c[2]); px(9, 2, 1, 9, c[2])
   } },
   coffeetable: { w: 30, h: 17, up: 1, draw: (px, t) => {
@@ -319,7 +336,7 @@ export const ART: Record<string, Art> = {
     px(4, 4, 6, 8, '#3f6ea8'); px(4, 4, 6, 1, '#6f9cd6'); px(5, 7, 3, 1, '#fff6dc'); px(5, 16, 5, 5, '#f7f3ea'); px(6, 16, 3, 1, '#6b3a22'); px(10, 17, 1, 2, '#d5cdbb')
   } } },
   lamp: { w: 14, h: 42, up: 1, draw: (px, t) => {
-    const c = ([s3('#f4d58a #fff2c4 #d6a951'), s3('#e58a8a #ffc2b8 #b85f5a'), s3('#a8d8c4 #d8f4e6 #6fa890'), s3('#c9b8f0 #ece2ff #9480c8')] as Shade[])[t]
+    const c = ([s3('#f4d58a #fff2c4 #d6a951'), s3('#e58a8a #ffc2b8 #b85f5a'), s3('#a8d8c4 #d8f4e6 #6fa890'), s3('#c9b8f0 #ece2ff #9480c8'), s3('#8fb8e4 #c4dcf6 #5f88b8'), s3('#f4f0e6 #ffffff #c8c0ae'), s3('#4a4d58 #7a8092 #30323c')] as Shade[])[t]
     px(6, 12, 2, 28, '#8d6420'); px(6, 12, 1, 28, '#c79a3e'); px(3, 39, 8, 3, '#8d6420'); px(3, 39, 8, 1, '#c79a3e')
     px(3, 0, 8, 4, c[0]); px(2, 4, 10, 4, c[0]); px(1, 8, 12, 4, c[0]); px(3, 0, 8, 1, c[1]); px(1, 11, 12, 1, c[2]); px(4, 2, 2, 9, c[1])
   } },
@@ -449,29 +466,29 @@ export const ART: Record<string, Art> = {
 
   // On the floor
   rug: { w: 64, h: 46, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     const o = CLOTH[(t + 2) % 6]
     oval(px, 32, 23, 32, 22, 'rgba(60,25,10,0.22)'); oval(px, 32, 22, 32, 21, c[2]); oval(px, 32, 22, 29, 19, '#e8cf96'); oval(px, 32, 22, 27, 17, c[0]); oval(px, 32, 22, 19, 12, '#e8cf96'); oval(px, 32, 22, 17, 11, c[2]); oval(px, 32, 22, 9, 6, o[0])
     for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; px(31 + Math.cos(a) * 23, 21 + Math.sin(a) * 14.5, 2, 2, o[0]) }
   } },
   carpet: { w: 80, h: 46, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     const o = CLOTH[(t + 3) % 6]
     px(2, 2, 78, 44, 'rgba(60,25,10,0.22)'); px(1, 0, 78, 44, c[0]); for (let y = 1; y < 44; y += 2) { px(0, y, 1, 1, '#e8cf96'); px(79, y, 1, 1, '#e8cf96') }
     px(4, 3, 72, 1, '#e8cf96'); px(4, 40, 72, 1, '#e8cf96'); px(4, 3, 1, 38, '#e8cf96'); px(75, 3, 1, 38, '#e8cf96'); px(7, 6, 66, 32, c[2])
     for (let y = 9; y < 36; y += 9) for (let x = 11 + ((y / 9) % 2 | 0) * 6; x < 70; x += 12) { px(x, y + 2, 5, 1, o[1]); px(x + 1, y + 1, 3, 3, o[1]); px(x + 2, y, 1, 5, o[1]); px(x + 2, y + 2, 1, 1, c[2]) }
   }, side: { w: 48, h: 78, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     const o = CLOTH[(t + 3) % 6]
     px(2, 2, 46, 76, 'rgba(60,25,10,0.22)'); px(0, 1, 46, 76, c[0]); for (let x = 1; x < 46; x += 2) { px(x, 0, 1, 1, '#e8cf96'); px(x, 77, 1, 1, '#e8cf96') }
     px(3, 4, 40, 1, '#e8cf96'); px(3, 73, 40, 1, '#e8cf96'); px(3, 4, 1, 70, '#e8cf96'); px(42, 4, 1, 70, '#e8cf96'); px(6, 7, 34, 64, c[2])
     for (let y = 10; y < 68; y += 9) for (let x = 9 + (((y - 1) / 9) % 2 | 0) * 6; x < 36; x += 12) { px(x, y + 2, 5, 1, o[1]); px(x + 1, y + 1, 3, 3, o[1]); px(x + 2, y, 1, 5, o[1]); px(x + 2, y + 2, 1, 1, c[2]) }
   } } },
   mat: { w: 46, h: 14, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(1, 1, 46, 13, 'rgba(60,25,10,0.22)'); px(0, 0, 46, 13, c[0]); px(0, 0, 46, 1, c[1]); px(2, 2, 42, 9, c[2]); px(4, 3, 38, 7, c[0]); for (let x = 7; x < 40; x += 6) { px(x, 5, 3, 3, '#e8cf96'); px(x + 1, 6, 1, 1, c[2]) }
   }, side: { w: 14, h: 46, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     px(1, 1, 13, 45, 'rgba(60,25,10,0.22)'); px(0, 0, 13, 45, c[0]); px(0, 0, 13, 1, c[1]); px(2, 2, 9, 41, c[2]); px(3, 4, 7, 37, c[0]); for (let y = 7; y < 40; y += 6) { px(5, y, 3, 3, '#e8cf96'); px(6, y + 1, 1, 1, c[2]) }
   } } },
   // More of everything
@@ -547,7 +564,7 @@ export const ART: Record<string, Art> = {
     px(0, 40, 17, 1, '#d5dce3'); px(0, 41, 17, 3, c[2]); px(7, 41, 3, 2, '#f0c75e'); px(16, 32, 1, 3, '#e5534b')
   } },
   hammock: { w: 50, h: 34, up: 1, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     // A wooden stand, bent like a boat
     for (const [x, d] of [[2, -1], [45, 1]]) { px(x, 4, 3, 26, C.woodL); px(x, 4, 1, 26, C.woodH); px(x + 2, 4, 1, 26, C.wood); px(x + d, 1, 3, 4, C.woodL); px(x + d, 1, 3, 1, C.woodH) }
     px(1, 29, 48, 3, C.woodL); px(1, 29, 48, 1, C.woodH); px(1, 31, 48, 1, C.wood); for (const x of [3, 41]) px(x, 32, 6, 2, C.woodD)
@@ -634,7 +651,7 @@ export const ART: Record<string, Art> = {
     for (let x = 0; x < 46; x++) px(x, at(x), 1, 1, '#4a3a2a')
   } },
   starrug: { w: 48, h: 46, up: 1, bare: true, draw: (px, t) => {
-    const c = CLOTH[t % 6]
+    const c = CLOTH[t % CLOTH.length]
     const o = CLOTH[(t + 2) % 6]
     // A star with five round points, row by row
     const star = (cx: number, cy: number, r: number, color: string): void => {
@@ -647,7 +664,8 @@ export const ART: Record<string, Art> = {
       }
     }
     star(24.5, 26, 23.5, 'rgba(60,25,10,0.22)'); star(24, 24.5, 23.5, c[2]); star(24, 24.5, 21, '#e8cf96'); star(24, 24.5, 19, c[0]); star(24, 24.5, 12, '#e8cf96'); star(24, 24.5, 10, o[0]); star(24, 24.5, 4, o[1])
-  } }
+  } },
+  ...MORE_ART
 }
 
 export interface Sprite { img: HTMLCanvasElement; /** From the top-left corner of its tiles. */ dx: number; dy: number }
@@ -655,12 +673,12 @@ export interface Sprite { img: HTMLCanvasElement; /** From the top-left corner o
 const cache = new Map<string, Sprite>()
 const mirrored = (img: HTMLCanvasElement): HTMLCanvasElement => paint(img.width, img.height, (_, g) => { g.translate(img.width, 0); g.scale(-1, 1); g.drawImage(img, 0, 0) })
 
-/** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. */
-export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>): Sprite | null {
-  const front = ART[p.item]
+/** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. `step`: how far the network rack has grown. */
+export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>, step = 0): Sprite | null {
+  const front: Art | undefined = p.item === 'network' ? RACK_ART[step] : ART[p.item]
   if (!front) return null
   const a = (sideways(p) && front.side) || front
-  const key = `${p.item} ${p.turn} ${p.tint}`
+  const key = `${p.item} ${p.turn} ${p.tint} ${p.item === 'network' ? step : ''}`
   let s = cache.get(key)
   if (!s) {
     const { w, h } = sizeOf(p)
@@ -826,7 +844,8 @@ export const FLOOR_ART: Tile[] = [
       else if (k === 3) for (let i = 0; i < 4; i++) { px(a + i * 3, b + (i % 2) * 4, 3, 1, c); px(a + 2 + i * 3, b, 1, 5, c) }
       else { px(a + 3, b, 2, 8, c); px(a, b + 3, 8, 2, c) }
     }
-  }
+  },
+  ...MORE_FLOORS
 ]
 
 /** Wallpaper above, panelling below: `h` is the height of the wall. */
@@ -915,7 +934,8 @@ export const WALL_ART: Tile[] = [
     const motif = ['....a....', '...aba...', '..abbba..', '.a.aba.a.', 'aba.a.aba', 'abbaaabba', '.aabbbaa.', '...aba...', '..a.a.a..', '.aa.a.aa.', '....a....']
     for (let j = 0, row = 0; j < h - 12; j += 12, row++) for (let i = -(row % 2) * 9; i < w; i += 18) motif.forEach((line, b) => [...line].forEach((q, a) => { if (q !== '.' && i + 4 + a >= 0) px(x + i + 4 + a, y + j + b, 1, 1, q === 'a' ? '#f0cf7a' : '#e0b552') }))
     wainscot(px, x, y + h - 14, w, WOOD[1])
-  }
+  },
+  ...MORE_WALLS
 ]
 
 function wainscot(px: Px, x: number, y: number, w: number, [c, l, d]: Shade): void {
@@ -926,4 +946,4 @@ function wainscot(px: Px, x: number, y: number, w: number, [c, l, d]: Shade): vo
   px(x, y + 12, w, 2, d)
 }
 
-export { box, BOOKS, CLOTH, oval, WOOD, type Shade }
+export { box, BOOKS, CLOTH, oval, WOOD, type Shade, type Tile }

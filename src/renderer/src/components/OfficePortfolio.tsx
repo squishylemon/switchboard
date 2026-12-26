@@ -18,7 +18,7 @@ type Lead = 'code' | 'gallery' | 'texts'
 /** What comes first. The rest follows, as far as there's any. */
 const LEAD: Record<RoleId, Lead> = {
   programmer: 'code', devops: 'code', data: 'code', security: 'code', tester: 'code', sound: 'code',
-  ui: 'gallery', artist2d: 'gallery', artist3d: 'gallery', writer: 'texts', gamedesigner: 'texts', researcher: 'texts'
+  ui: 'gallery', artist2d: 'gallery', artist3d: 'gallery', writer: 'texts', gamedesigner: 'texts', researcher: 'texts', marketing: 'texts', support: 'texts'
 }
 const TEXTS = new Set(['Markdown', 'Text', 'TEX', 'RST', 'ADOC', 'DOCX', 'CSV'])
 

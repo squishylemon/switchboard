@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { Bot, Building2, Gamepad2, LoaderCircle, MessageSquareText, PanelRight, TriangleAlert, X } from 'lucide-react'
 import { useApp, type View } from './state'
 import { api } from './api'
@@ -13,6 +13,9 @@ import { PermissionAlerts } from './components/PermissionCard'
 import { AnimatedNumber } from './components/AnimatedNumber'
 import { LITE } from '../../shared/edition'
 import { addUsage, emptyUsage, fmtTokensFine, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
+
+// Switchboard Lite is built without it. (The constant itself, or the bundler puts it in after all.)
+const Outreach = __LITE__ ? null : lazy(() => import('./components/Outreach'))
 
 function usePrefersDark(): boolean {
   const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -159,6 +162,7 @@ export default function App() {
   const settingsOpen = useApp((s) => s.settingsOpen)
   const projectDialog = useApp((s) => !!s.projectDialog)
   const whatsNew = useApp((s) => !!s.whatsNew)
+  const outreach = useApp((s) => s.outreachPage?.project)
   const toast = useApp((s) => s.toast)
   useTheme()
 
@@ -166,7 +170,7 @@ export default function App() {
     document.documentElement.classList.add(`platform-${navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Mac') ? 'darwin' : 'linux'}`)
     useApp.getState().init().catch((e) => useApp.getState().showToast(String(e?.message ?? e)))
     const onKey = (e: KeyboardEvent) => {
-      if (useApp.getState().projectDialog) return
+      if (useApp.getState().projectDialog || useApp.getState().outreachPage) return
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         useApp.getState().closeSettings()
@@ -194,6 +198,7 @@ export default function App() {
         </div>
       </div>
       {settingsOpen ? <SettingsModal /> : <PermissionAlerts />}
+      {Outreach && outreach && <Suspense><Outreach key={outreach} /></Suspense>}
       {projectDialog && <ProjectDialog />}
       {whatsNew && <WhatsNew />}
       {toast && (
