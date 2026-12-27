@@ -9,6 +9,7 @@ import CommandLog from './components/CommandLog'
 import SettingsModal from './components/Settings'
 import ProjectDialog from './components/ProjectDialog'
 import WhatsNew from './components/WhatsNew'
+import { BypassAsk } from './components/BypassAsk'
 import { PermissionAlerts } from './components/PermissionCard'
 import { AnimatedNumber } from './components/AnimatedNumber'
 import { LITE } from '../../shared/edition'
@@ -201,6 +202,7 @@ export default function App() {
       {Outreach && outreach && <Suspense><Outreach key={outreach} /></Suspense>}
       {projectDialog && <ProjectDialog />}
       {whatsNew && <WhatsNew />}
+      <BypassAsk />
       {toast && (
         <div className={`toast ${toast.level}`} role="alert">
           <TriangleAlert size={16} />

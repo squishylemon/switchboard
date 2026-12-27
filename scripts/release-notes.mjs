@@ -17,6 +17,8 @@ if (!['new', 'add'].includes(what) || !['full', 'lite'].includes(edition) || !ve
 
 const repo = `https://github.com/${process.env.GITHUB_REPOSITORY || 'squishylemon/switchboard'}`
 const lite = edition === 'lite'
+// A nightly's changes are under the version it leads up to.
+const heading = version.split('-nightly')[0]
 const tag = (l) => `${l ? 'lite-v' : 'v'}${version}`
 const file = (end) => `${lite ? 'Switchboard-Lite' : 'Switchboard'}-${version}-${end}`
 const link = (end) => `[${file(end)}](${repo}/releases/download/${tag(lite)}/${file(end)})`
@@ -59,8 +61,8 @@ if (what === 'add') {
   const later = 'Not ready yet. It’s added here when its build finishes.'
   const other = `[${lite ? 'Switchboard' : 'Switchboard Lite'} ${version}](${repo}/releases/tag/${tag(!lite)})`
   const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
-  const changes = readChangelog(changelog, lite).find((v) => v.version === version)
-  const draft = leftovers(changelog, version)
+  const changes = readChangelog(changelog, lite).find((v) => v.version === heading)
+  const draft = leftovers(changelog, heading)
   if (draft.length) {
     // On one line, as that's all GitHub shows on the run's page.
     const some = draft.slice(0, 5).join('; ') + (draft.length > 5 ? `; and ${draft.length - 5} more` : '')

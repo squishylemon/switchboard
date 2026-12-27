@@ -6,6 +6,7 @@ import { api } from '../api'
 import { useApp } from '../state'
 import { forgetDraft, useAnswering, useDraft } from './answering'
 import { basename, own, toolSummary } from '../util'
+import { pickMode } from './BypassAsk'
 import { CodeBlock } from './Code'
 import { Guard, Plain, UNSHOWABLE } from './Guard'
 import { fieldText, fitsPopup, jsonOf, leftOut, visible, visibleIn } from './requests'
@@ -401,10 +402,12 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
   const always = alwaysLabel(req)
   const outside = useOutside(req)
   const allowAlways = () => {
-    respond(req, { behavior: 'allow', always: true })
-    // Keep the composer's mode menu truthful when the suggestion switches the session's mode.
     const mode = (req.suggestions as any[]).find((x) => x?.type === 'setMode')?.mode
-    if (mode) useApp.getState().setPrefs(req.sessionId, { permissionMode: mode })
+    pickMode(mode, useApp.getState().prefsFor(req.sessionId).permissionMode, () => {
+      respond(req, { behavior: 'allow', always: true })
+      // Keep the composer's mode menu truthful when the suggestion switches the session's mode.
+      if (mode) useApp.getState().setPrefs(req.sessionId, { permissionMode: mode })
+    })
   }
   // The CLI often repeats the file name as the description; skip it then.
   const said = seen.description ?? (fields && typeof about === 'string' ? about : null)

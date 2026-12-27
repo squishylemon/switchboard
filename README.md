@@ -296,7 +296,7 @@ Switchboard starts each session's CLI with `--permission-prompt-tool=stdio`, so 
 
 - **Popups:** a request for the session on screen appears above the message box with Allow once, an "always" option where Claude Code offers one, Deny, and a box to tell Claude what to do instead. Requests from other sessions pop up in the top-right corner, and the sidebar marks those sessions "Needs you". You can approve a short command right in that popup. For anything else, open the session first, so you see all of it before you approve. When an agent asks, the popup says which one. If Switchboard isn't in front, you also get a desktop notification.
 - **Settings → Permissions:**
-  - **Default mode:** sets the permission mode for new sessions.
+  - **Default mode:** sets the permission mode for new sessions. **Bypass permissions** shows a warning before you turn it on. After that, commands, file changes, plans and connector tools go ahead without asking. Claude's own questions, and forms and sign-ins from connectors, still come to you. **Always deny** rules still count, and work on a [problem report](#when-somebody-reports-a-problem) still asks about everything.
   - **Allow without asking:** toggles by kind of action. Edits are allowed only inside the session's folder, and never in `.git`, `.claude` and similar folders. Questions, plans, Claude Code's safety checks, and anything a hook or an "ask" rule sends to you still come to you. Each automatic approval is listed in the Command log.
   - **Always allow / Always deny:** Claude Code rules, passed to every account as `--allowedTools` / `--disallowedTools`.
 
@@ -306,7 +306,7 @@ The building button at the top of a session opens its studio. The first time, yo
 
 Each project has its own studio, and so does each session without a project. To use one for everything, choose **One for everything** under **Settings → General → Offices**. Switching keeps every studio.
 
-**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data, security, marketing or support. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it splits what you send from this view into jobs of about 20 minutes, gives them to people with a fitting skill, and checks the reports. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
+**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data, security, marketing or support. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it gives what you send from this view to as few people with a fitting skill as it needs, and checks the reports. It only splits work into parts that are really independent, or when you ask for it. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
 
 A session you wrote to from the office stays with the studio when you look at it as a conversation or a room. The **Studio** button under the message box takes it away again.
 

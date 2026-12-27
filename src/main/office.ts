@@ -126,8 +126,8 @@ export class Office {
   private waiting = new Map<string, Feedback[]>()
   /** Tokens counted so far for each API message. */
   private counted = new Map<string, number>()
-  /** The team each session was last told about in full. */
-  private briefed = new Map<string, string>()
+  /** The sessions that were told about the team in full, and whether anybody worked here then. */
+  private briefed = new Map<string, boolean>()
   /** Which agents of a session's process are whom. */
   private places = new Map<string, Places>()
   private busy = new Set<string>()
@@ -1404,13 +1404,13 @@ export class Office {
       if (!d.left.includes(sessionId)) return {}
       d.left = d.left.filter((s) => s !== sessionId)
       this.save()
+      this.briefed.delete(sessionId)
       return add('UserPromptSubmit', GOODBYE)
     }
     if (id === 'prompt') {
-      const key = teamOf(d.workers, toolsOf, SERVER).key
-      const full = this.briefed.get(sessionId) !== key
-      this.briefed.set(sessionId, key)
-      places.heard(d.workers)
+      const anybody = d.workers.length > 0
+      const full = this.briefed.get(sessionId) !== anybody
+      this.briefed.set(sessionId, anybody)
       return add('UserPromptSubmit', brief({ studio: d.name, workers: d.workers, live: (x) => this.live.get(x), jobs: d.jobs, sessionId, full, notes: d.manager.feedback.slice(-6), places }))
     }
     const no = id === 'before' && this.guard(sessionId, input, w)

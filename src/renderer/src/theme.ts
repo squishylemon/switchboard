@@ -139,8 +139,8 @@ export const BUILTINS: Builtin[] = [
     colors: {
       background: '#181818', sidebar: '#131313', surface: '#1f1f1f', raised: '#2a2a2a', menu: '#2f2f2f',
       hover: 'rgba(255, 255, 255, 0.06)', border: '#2a2a2a', borderStrong: '#3d3d3d',
-      text: '#ececec', textMuted: '#a6a6a6', textFaint: '#767676',
-      accent: '#c96442', accentText: '#ffffff', control: '#257de0',
+      text: '#ececec', textMuted: '#b8b8b8', textFaint: '#979797',
+      accent: '#b85736', accentText: '#ffffff', control: '#257de0',
       success: '#4cb782', warning: '#e0a030', danger: '#e5534b',
       userBubble: '#2a2a2a', userBubbleText: '#ececec', composer: '#303030', composerBorder: '#3f3f3f',
       codeBackground: '#141414', codeText: '#d6d6d6',
@@ -156,8 +156,8 @@ export const BUILTINS: Builtin[] = [
     colors: {
       background: '#ffffff', sidebar: '#f6f6f5', surface: '#f8f8f7', raised: '#ffffff', menu: '#ffffff',
       hover: 'rgba(0, 0, 0, 0.05)', border: '#e7e7e4', borderStrong: '#d3d3cf',
-      text: '#1d1d1b', textMuted: '#5c5c58', textFaint: '#8b8b86',
-      accent: '#c96442', accentText: '#ffffff', control: '#1f6fd1',
+      text: '#1d1d1b', textMuted: '#5c5c58', textFaint: '#6c6c67',
+      accent: '#b85736', accentText: '#ffffff', control: '#1f6fd1',
       success: '#2f8f5b', warning: '#b7791f', danger: '#c93c37',
       userBubble: '#f0f0ee', userBubbleText: '#1d1d1b', composer: '#ffffff', composerBorder: '#d3d3cf',
       codeBackground: '#f6f6f5', codeText: '#2b2b29',
@@ -173,7 +173,7 @@ export const BUILTINS: Builtin[] = [
     colors: {
       background: '#faf8f3', sidebar: '#f2efe6', surface: '#f5f2ea', raised: '#fffdf8', menu: '#fffdf8',
       hover: 'rgba(70, 50, 20, 0.06)', border: '#e6e0d2', borderStrong: '#d3cbb8',
-      text: '#2b2620', textMuted: '#6b6254', textFaint: '#988e7e',
+      text: '#2b2620', textMuted: '#5c5346', textFaint: '#756b5c',
       accent: '#b5532f', accentText: '#ffffff', control: '#2f6f9f',
       success: '#4d7c3a', warning: '#a86b12', danger: '#b23a2e',
       userBubble: '#eee8da', userBubbleText: '#2b2620', composer: '#fffdf8', composerBorder: '#d3cbb8',
@@ -190,7 +190,7 @@ export const BUILTINS: Builtin[] = [
     colors: {
       background: '#1b1f27', sidebar: '#161a21', surface: '#20252e', raised: '#272d38', menu: '#272d38',
       hover: 'rgba(255, 255, 255, 0.06)', border: '#2a303b', borderStrong: '#3a4250',
-      text: '#e4e8ef', textMuted: '#9aa3b2', textFaint: '#6b7485',
+      text: '#e4e8ef', textMuted: '#acb5c4', textFaint: '#8b94a5',
       accent: '#5b9cf5', accentText: '#0d1117', control: '#5b9cf5',
       success: '#5ec48c', warning: '#e2b54a', danger: '#ef6b6b',
       userBubble: '#272d38', userBubbleText: '#e4e8ef', composer: '#262c37', composerBorder: '#3a4250',

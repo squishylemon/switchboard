@@ -87,7 +87,7 @@ If a value can't be used, Switchboard ignores just that value and keeps the rest
 
 ## Colours
 
-A colour can be anything CSS accepts: `#c96442`, `#c9644280` (with transparency), `rgb(201 100 66)`, `hsl(15 55% 52%)`, a name like `tomato`, or `color-mix(in srgb, #c96442 60%, white)`. See-through colours work well for `hover` and `selection`, because they look right on every surface.
+A colour can be anything CSS accepts: `#b85736`, `#b8573680` (with transparency), `rgb(184 87 54)`, `hsl(15 55% 47%)`, a name like `tomato`, or `color-mix(in srgb, #b85736 60%, white)`. See-through colours work well for `hover` and `selection`, because they look right on every surface.
 
 Each colour also becomes a CSS variable. You can use the variables in your own CSS (see below).
 

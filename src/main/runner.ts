@@ -17,6 +17,7 @@ import { homeOf, isOutside, LOCKED_ENV, LOCKED_HOOKS, lockDown, markOutside, out
 import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, tooDeep, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
+import { strangersIn } from './strangers'
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000
 
@@ -67,6 +68,8 @@ interface Live {
   mode: string | null
   /** What the user changed in the message box since the last message. */
   picked: Partial<SessionPrefs>
+  /** Tool calls the studio's hook wants the user asked about. */
+  guarded: Set<string>
 }
 
 // $ per million tokens (input, output, and cache reads where they aren't a tenth of input). An estimate of the API-equivalent cost only.
@@ -191,7 +194,8 @@ export class SessionRunner {
         auto: null,
         stopped: false,
         mode: null,
-        picked: {}
+        picked: {},
+        guarded: new Set()
       }
       this.live.set(sessionId, l)
     }
@@ -457,7 +461,8 @@ export class SessionRunner {
     this.stopWaiting(l)
     l.auto = auto
     l.stopped = false
-    l.picked = {}
+    // Bypass stays on until the user leaves it, also when Claude goes through plan mode.
+    l.picked = req.permissionMode === 'bypassPermissions' ? { permissionMode: req.permissionMode } : {}
     if (isNew && req.projectId !== undefined) assignProject(sessionId, req.projectId)
 
     l.cwd = req.cwd
@@ -603,10 +608,14 @@ export class SessionRunner {
     switch (m.type) {
       case 'system':
         if ((m.subtype === 'init' || m.subtype === 'status') && typeof m.permissionMode === 'string' && m.permissionMode !== l.mode) {
+          const refused = m.subtype === 'init' && l.mode === 'bypassPermissions'
+          const bypass = !refused && this.modeOf(l) === 'bypassPermissions'
           l.mode = m.permissionMode
-          if (m.subtype === 'status') {
-            // A stricter one that the user has just picked stays.
-            if (!laxer(l.mode, l.picked.permissionMode)) delete l.picked.permissionMode
+          if (refused) this.noBypass(l)
+          else if (m.subtype === 'status') {
+            // A stricter one that the user has just picked stays, and so does bypass: approving a plan would end it.
+            if (bypass) l.picked.permissionMode = 'bypassPermissions'
+            else if (!laxer(l.mode, l.picked.permissionMode)) delete l.picked.permissionMode
             l.runtime.mode = this.modeOf(l)
             this.emitRuntime(l)
           }
@@ -872,6 +881,42 @@ export class SessionRunner {
     if (patch.permissionMode) l.runtime.mode = l.picked.permissionMode
     this.usePicked(l)
     this.emitRuntime(l)
+    if (!patch.permissionMode || !l.proc?.alive) return
+    const proc = l.proc, mode = this.modeOf(l)
+    // A CLI that started in bypass doesn't ask any more, so it has to hear that this changed. One that didn't
+    // can't change to it, but says whether its settings forbid it.
+    if (mode === 'bypassPermissions' || proc.spec.permissionMode === 'bypassPermissions') {
+      proc.request('set_permission_mode', { mode }).catch((e) => {
+        if (/disabled by settings/i.test((e as Error).message) && proc === l.proc && this.modeOf(l) === 'bypassPermissions') this.noBypass(l)
+      })
+    }
+    for (const pr of [...l.runtime.pending]) {
+      if (!this.bypasses(l, pr)) continue
+      this.logBypass(l, proc, pr)
+      this.respondPermission(sessionId, pr.requestId, { behavior: 'allow' })
+    }
+  }
+
+  /** Claude Code's settings forbid bypass, so it's off again. */
+  private noBypass(l: Live): void {
+    delete l.picked.permissionMode
+    l.runtime.mode = this.modeOf(l)
+    this.notice(l, 'Claude Code’s settings turn “Bypass permissions” off here, so Claude asks before it acts.', 'warn')
+    this.emitRuntime(l)
+  }
+
+  /**
+   * In bypass everything is a yes, except what needs an answer. Where an agent read what strangers wrote,
+   * commands on Switchboard's own data still ask, because its records are in there.
+   */
+  private bypasses(l: Live, pr: PermissionRequest): boolean {
+    if (l.runtime.outside) return false
+    return this.modeOf(l) === 'bypassPermissions' && !pr.elicit && pr.toolName !== 'AskUserQuestion' && !(l.guarded.has(pr.toolUseId ?? '') && strangersIn(l.sessionId).length)
+  }
+
+  private logBypass(l: Live, proc: ClaudeProcess, pr: PermissionRequest): void {
+    const about: unknown = toolSummary(pr.toolName, pr.input)
+    log({ kind: 'info', procId: proc.id, accountId: l.runtime.accountId, sessionId: l.sessionId, summary: `Auto-allowed ${pr.toolName}${about && typeof about === 'string' ? ': ' + about.slice(0, 160) : ''} (Bypass permissions)` })
   }
 
   private modeOf(l: Live): PermissionMode {
@@ -974,6 +1019,7 @@ export class SessionRunner {
         log({ kind: 'warn', procId: proc.id, sessionId: l.sessionId, summary: `Office: ${(e as Error).message}` })
         answer = this.office?.broken?.(String(req.callback_id), req.input) ?? {}
       }
+      if ((answer.hookSpecificOutput as any)?.permissionDecision === 'ask' && req.input?.tool_use_id) l.guarded.add(String(req.input.tool_use_id))
       proc.respond(m.request_id, answer, !Object.keys(answer).length)
       return
     }
@@ -1003,6 +1049,10 @@ export class SessionRunner {
         mcpServer: str(req.mcp_server),
         agent: str(req.agent_id),
         createdAt: Date.now()
+      }
+      if (this.bypasses(l, pr)) {
+        proc.respond(m.request_id, { behavior: 'allow', updatedInput: pr.input })
+        return this.logBypass(l, proc, pr)
       }
       const category = l.runtime.outside ? null : autoAllowCategory(pr, l.cwd, store.data.settings.autoAllow, !!req.requires_user_interaction)
       if (category) {

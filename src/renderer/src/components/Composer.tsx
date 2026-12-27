@@ -12,6 +12,7 @@ import { MAX_ATTACHMENTS, fmtBytes, toAttachment, type PendingAttachment } from 
 import { NEW_SESSION, supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
 import { accountColor, basename, fmtPct, isLimited, usageScore } from '../util'
 import { stopSpeaking } from '../voice'
+import { pickMode } from './BypassAsk'
 import { ContinueCard } from './Continuing'
 import { CONNECTOR_STATUS } from './ExtensionsTab'
 import { Dropdown, MenuHeading, MenuItem, MenuSeparator, SubMenu } from './Menu'
@@ -22,7 +23,7 @@ export const MODES: { value: PermissionMode; label: string; desc: string }[] = [
   { value: 'acceptEdits', label: 'Accept edits', desc: 'Edits go ahead; commands still ask' },
   { value: 'plan', label: 'Plan mode', desc: 'Reads and plans, then asks to start' },
   { value: 'auto', label: 'Auto mode', desc: 'Routine actions go ahead; risky ones ask' },
-  { value: 'bypassPermissions', label: 'Bypass permissions', desc: 'Nothing asks. Sandboxes only' }
+  { value: 'bypassPermissions', label: 'Bypass permissions', desc: 'Nothing asks, not even risky actions' }
 ]
 
 const EFFORT_DESC: Record<Effort, string> = {
@@ -414,7 +415,7 @@ function ModeChip({ prefs, set }: { prefs: ComposerPrefs; set: (p: Partial<Compo
       {(close) => (
         <>
           {MODES.map((m) => (
-            <MenuItem key={m.value} checked={prefs.permissionMode === m.value} description={m.desc} onSelect={() => { set({ permissionMode: m.value }); close() }}>
+            <MenuItem key={m.value} checked={prefs.permissionMode === m.value} description={m.desc} onSelect={() => { close(); pickMode(m.value, prefs.permissionMode, () => set({ permissionMode: m.value })) }}>
               {m.label}
             </MenuItem>
           ))}

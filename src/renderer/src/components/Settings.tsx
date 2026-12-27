@@ -9,6 +9,7 @@ import {
 } from '../util'
 import { UsageBar } from './UsageBar'
 import { UsageEvents } from './UsageEvents'
+import { pickMode } from './BypassAsk'
 import { MODES } from './Composer'
 import { SetupCard } from './SetupCard'
 import { useModal } from './modal'
@@ -359,7 +360,7 @@ const MODE_DESC: Record<PermissionMode, string> = {
   auto: 'Claude Code decides: routine actions go ahead, and anything risky is checked or sent to you.',
   acceptEdits: 'File edits in the session’s folder go ahead without asking. Commands and web access still ask.',
   plan: 'Claude only reads and plans, then asks you to approve the plan before it changes anything.',
-  bypassPermissions: 'Nothing asks, not even risky commands. Only for a throwaway folder or a sandbox.'
+  bypassPermissions: 'Nothing asks: Claude runs commands and changes or deletes files anywhere on this computer. Only its own questions still come to you. Use it where nothing important can get lost.'
 }
 
 const AUTO_ALLOW: { key: keyof AutoAllow; label: string; desc: string; risky?: boolean }[] = [
@@ -425,7 +426,7 @@ function PermissionsTab() {
       <div className="radio-list" role="radiogroup" aria-label="Default permission mode">
         {MODES.map((m) => (
           <label key={m.value} className={`radio-card ${settings.defaultPermissionMode === m.value ? 'on' : ''}`}>
-            <input type="radio" name="perm-mode" checked={settings.defaultPermissionMode === m.value} onChange={() => save({ defaultPermissionMode: m.value })} />
+            <input type="radio" name="perm-mode" checked={settings.defaultPermissionMode === m.value} onChange={() => pickMode(m.value, settings.defaultPermissionMode, () => save({ defaultPermissionMode: m.value }))} />
             <div>
               <div className="radio-label">{m.label}</div>
               <div className="hint">{MODE_DESC[m.value]}</div>

@@ -2,6 +2,27 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.4.2
+
+### Bypass permissions
+
+- With **Bypass permissions**, Claude no longer asks before commands, file changes, plans and connector tools.
+- Turning it on shows a warning first. After that it counts at once, also for requests that are already waiting.
+- Claude’s own questions still come to you, and so do forms and sign-ins from connectors. What you set to **Always deny** stays denied.
+
+### Easier to read
+
+- Faint text is easier to read in the Dark, Light, Paper and Slate themes, and so is muted text in Dark, Paper and Slate. The orange in Dark and Light is a little darker, so white text stands out better on it.
+- Your own themes keep the colours they set. Colours they leave out come from the built-in theme, so those can change.
+
+### The studio (not in Lite)
+
+- The studio is set up to use fewer tokens. Claude gives work to as few people as it needs, with short briefs, and has it checked once.
+- For a job that has nothing to do with somebody’s last one, they start fresh. That way they don’t read all of the old one again.
+- Claude gets the full team list once, and after that only what changed.
+- Somebody with a long job is now asked after 45 minutes whether a colleague could take over a part, not after 20.
+- **Bypass permissions** counts for everybody in the studio too. Work on a problem report still asks about everything, and commands that touch Switchboard’s own data can still ask once the Support specialist has worked in that conversation.
+
 ## 0.4.1 (26 December 2026)
 
 ### Marketing and support (not in Lite)

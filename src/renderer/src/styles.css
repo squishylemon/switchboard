@@ -13,9 +13,9 @@
   --border: #2a2a2a;
   --border-strong: #3d3d3d;
   --text: #ececec;
-  --muted: #a6a6a6;
-  --faint: #767676;
-  --accent: #c96442;
+  --muted: #b8b8b8;
+  --faint: #979797;
+  --accent: #b85736;
   --accent-text: #ffffff;
   --control: #257de0;
   --ok: #4cb782;
@@ -152,7 +152,7 @@ code, pre, kbd { font-family: var(--font-mono); }
   height: var(--control-h); padding: 0 10px; border-radius: var(--radius);
   border: 1px solid var(--border-strong); background: var(--raised); color: var(--text); font: inherit; min-width: 0;
 }
-.input::placeholder, textarea::placeholder { color: var(--faint); }
+.input::placeholder, .search input::placeholder, textarea::placeholder { color: var(--faint); }
 .input:focus, .select:focus { outline: none; border-color: var(--control); }
 .input.small { height: 26px; font-size: 12.5px; }
 .select { padding-right: 6px; cursor: pointer; }
