@@ -47,6 +47,7 @@
     "appId": "io.github.squishylemon.switchboard",
     "productName": "Switchboard",
     "copyright": "Copyright © 2026 squishylemon",
+    "detectUpdateChannel": false,
     "directories": {
       "output": "dist",
       "buildResources": "build"
