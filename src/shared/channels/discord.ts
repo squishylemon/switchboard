@@ -1,3 +1,5 @@
+// Files: 20 MiB each without boosts, which a webhook can't see (https://docs.discord.com/developers/reference,
+// read on 28 December 2026). Ten in a message is what Discord's own apps allow.
 import { abilities, direct, no, type ChannelInfo } from '../outreach'
 
 export default {
@@ -13,7 +15,7 @@ export default {
   can: abilities('Discord', {
     comments: no('A webhook can only write. What people say on your server can’t be read here.'),
     reply: no('A webhook can only write new messages, not answer one.'),
-    post: direct(['webhook'], 'Text in one channel of your server. It never notifies people, whatever it mentions. Forum channels don’t work.')
+    post: direct(['webhook'], 'Text in one channel of your server, with up to ten pictures, or nine and a video of up to 20 MB. It never notifies people, whatever it mentions. Forum channels don’t work.')
   }),
   level: 'automatic',
   why: 'It’s your own server, and webhooks are made for automated messages.',
@@ -21,5 +23,10 @@ export default {
   ai: { how: 'text' },
   max: { post: { body: 2_000 } },
   format: 'markdown',
+  files: [
+    { kind: 'post', role: 'image', min: 0, max: 10, bytes: 20 * 1024 ** 2, types: ['png', 'jpg', 'jpeg', 'gif', 'webp'] },
+    { kind: 'post', role: 'video', min: 0, max: 1, bytes: 20 * 1024 ** 2, types: ['mp4'] }
+  ],
+  rules: 'A video can have 20 MB, which is about 25 seconds. For a longer one, make a short cut, or link to it where it is public.',
   leaves: 'The webhook still works until you delete it on your server.'
 } satisfies ChannelInfo as ChannelInfo

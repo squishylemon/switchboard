@@ -152,6 +152,8 @@ The Command log lists each `claude` command Switchboard starts, and every messag
 
 Switchboard comes with five themes and can follow your system's light or dark mode. In your own theme you can change any colour, the fonts, rounding, spacing and widths, or add your own CSS, and you see every change as you make it. The [theme guide](docs/THEMES.md) explains it all.
 
+Misspelled words are underlined as you type. Right-click one for suggestions. Checking happens on your computer. Turn it off under **Settings → General → Spelling**.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/themes.webp" alt="Settings, Themes tab, with cards for the themes Dark, Light, Paper, Slate and High contrast, and for a custom one called Harbour"></td>
@@ -233,6 +235,8 @@ Each of them is a real Claude Code agent. Their monitors show the files, command
   </tr>
 </table>
 
+Make the place your own, with 1,842 things in 25 styles on top of the classics. Put up a sign, choose a house front, furnish the garden and the car park, and adopt a pet or two.
+
 There's life outside, too. People walk their dogs, it rains now and then, and the grass grows until somebody comes to mow it.
 
 <img src="docs/screenshots/office-outside.webp" alt="The lawn next to the office, half of it mown in stripes. One person in a straw hat rides on a mower, another pushes a red one past the trees, and their green van waits in the car park.">
@@ -247,7 +251,7 @@ When a new version is ready, a button says **Restart and update**. Switchboard i
 
 ## Download
 
-Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.4.1) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning.
+Get [**Switchboard**](https://github.com/squishylemon/switchboard/releases/latest) or [**Switchboard Lite**](https://github.com/squishylemon/switchboard/releases/tag/lite-v0.4.1) for Windows, macOS or Linux. The installers aren't signed with a paid certificate yet, so Windows SmartScreen and macOS Gatekeeper warn you the first time you open the app. Each release explains how to get past the warning. Version 0.4.4 was only tested on Windows, not on macOS or Linux.
 
 Switchboard needs Claude Code. If it isn't on your computer, the app offers to install it. Then open **Settings → Accounts**, give an account a name and choose **Add and sign in**.
 
@@ -335,12 +339,19 @@ A session you wrote to from the office stays with the studio when you look at it
 **The money** is a game played with real numbers. It never holds up a prompt.
 
 - **Income** is the tokens the studio's sessions use, Claude and the team together. A van brings them on payday, which is every 5 minutes unless you choose another time.
-- **Wages** are a day rate that you agree on when you hire somebody. People ask for a raise when they earn too little for their work. Claude's own pay and the rent are bills. To set Claude's day rate, click Claude, then **Pay**. Claude saves part of it and buys things for the desk alone, and once in a while a car.
-- **Working hours** are up to you. Work outside them is never held up, but it's paid at one and a half times the rate.
+- **Wages** are a salary that you agree on when you hire somebody. It's for 24 hours, and each payday pays for the time since the last one: with a payday every 5 minutes, that's 5 minutes' worth. It's the same day and night, with work or without. Pay and rent run while Switchboard does, also when it's minimized or in the background. While it's closed or the computer sleeps, nothing is added. People ask for a raise when they earn too little for their work. Claude's own pay and the rent are bills, and count by the same rule. To set Claude's salary, click Claude, then **Pay**. Claude saves part of it and buys things for the desk alone, and once in a while a car.
+- **Working hours** are up to you. They decide when people come in and go home. Work outside them is never held up, and they don't change anybody's pay.
 - **Debt** is what you owe your people, for bills and to the bank. When the safe can't cover a payday, the bank lends the rest.
-- **Spend it** on furniture, from a coffee machine to a dinosaur skeleton, on walls and floors, a desk and a car for yourself, more people, or a bigger building: from a garage for 4 people to headquarters for 18.
+- **Spend it** on furniture, on walls and floors, a desk and a car for yourself, pets, more people, or a bigger building: from a garage for 4 people to headquarters for 18.
 
-**Auto decorate** finds a new layout for the whole office. Click **Auto decorate…** under **Build** and choose how much new décor may cost. You see the layout in the office first, and nothing moves until you agree. Then the movers, Heave & Niece, come with their van. **Undo auto decorate…** brings back the old layout and the price of the new décor, until you auto decorate again or move to a bigger building.
+**The shop** is under **Build**. Besides the classics, from a coffee machine to a dinosaur skeleton, it has 1,842 things in 25 styles. Search it for something like "gothic chair", choose one style for everything, or show only what you can afford, what fits, what you own or your favourites.
+
+- **Restyle** new furniture where it stands. A dearer style costs the difference, and a cheaper one brings back 70% of it. Eight different things in one style earn a plaque for the wall.
+- **Outside**, benches, hot tubs and fire pits go in the garden, and carports and charging points in the car park. A bay sign keeps a parking space for somebody.
+- **Building** has the wallpaper and floors, the sign, eight house fronts and three upgrades for the car park. **Photo** takes a picture of the studio.
+- **Pets** has cats, dogs, rabbits, tortoises, ducks and robot pups. You can also name the cat that already lives there. Pat them, and they grow fond of you. They need nothing.
+
+**Auto decorate** finds a new layout for the whole office. Click **Auto decorate…** under **Build** and choose how much new décor may cost, and its style if you like. You see the layout in the office first, and nothing moves until you agree. Then the movers, Heave & Niece, come with their van. **Undo auto decorate…** brings back the old layout and the price of the new décor, until you auto decorate again or move to a bigger building.
 
 **The seasons** follow your computer's date and cost nothing.
 
@@ -365,7 +376,11 @@ The connections to the platforms were only tested against local test servers, no
 
 Each project has its own accounts. Click **Marketing & support** on the project's page, then **Channels**, to connect one. Every channel says what it needs and where to get it. Connecting one doesn't publish anything.
 
-To start one of them, choose **Write a devlog about the latest work**, **Make a devlog video** or **Write about the latest release** in the **Outbox**, or **Draft replies to new comments** in the **Inbox**. That opens a new conversation in the project. If nobody has the skill yet, there's a button to hire somebody.
+Both start by themselves while Switchboard is running. That's on by default once you've hired them and connected a channel, and their work uses tokens of your plan. It was only tried with stand-ins so far, not with real accounts on the platforms.
+
+Support starts when somebody writes something new, and the Marketer when there was work on the project or a new version. A new version is a version tag in the project or at its remote, such as GitHub, where Switchboard looks once an hour. Without either, nothing starts and no tokens are used. On the page **By themselves** you see what ran last and what's next, turn each of them off, and choose how often there's a devlog.
+
+To start one yourself, choose **Write a devlog about the latest work**, **Make a devlog video** or **Write about the latest release** in the **Outbox**, or **Draft replies to new comments** in the **Inbox**. That opens a new conversation in the project. If nobody has the skill yet, there's a button to hire somebody.
 
 A post about a new version goes to all your connected platforms at once, and a devlog to all that suit devlogs. It’s one card in the **Outbox** with one button. Every platform gets the same text, or a shorter version where the limit is short. You can leave a platform out or change the text for only one, and if one fails, the others still go out. Where you post yourself, the text is ready to copy once you approve it. GitHub gets a new version as a release, which needs its tag. To write one yourself, click **Post to all platforms**.
 
@@ -376,7 +391,7 @@ In automatic mode, the whole post waits for you if one of its platforms needs yo
 You choose for the Marketer and for the Support specialist separately, on the page **Approval**.
 
 - **Hand picked** is how it starts. Every draft waits in the **Outbox**. Change it, reject it or approve it. What goes out is exactly what you approved, and if you change it afterwards, it needs a new approval. An approval that isn't used ends after 24 hours.
-- **Automatic** publishes without asking you, on the channels you tick. First you read what you agree to: which accounts, what kind of posts and how many. For the Support specialist, you also agree that problem reports start by themselves. Everywhere else, drafts still wait for you.
+- **Automatic** publishes without asking you, on the channels you tick. First you read what you agree to: which accounts, what kind of posts and how many. For the Support specialist, you also agree that problem reports start by themselves. Everywhere else, drafts still wait for you. Your agreement also covers work that starts by itself. If you agreed before version 0.4.4, agree once more. For automatic videos on YouTube and Mastodon you also choose who can see them, and until then they wait.
 
 #### What stays protected in automatic mode
 
@@ -396,6 +411,7 @@ You choose for the Marketer and for the Support specialist separately, on the pa
   - Nearly the same words as a recent one.
 
   Titles, descriptions of pictures, and the texts and captions of a video are checked in the same way.
+- **Pictures that can show something private wait for you.** That's every picture of a program's window, and of a page from a server on your computer (localhost), also when it's in a video.
 - **Nothing old goes out.** What couldn't go out within 24 hours waits for you.
 - **No second time.** Exactly the same post never goes out twice on a channel, and a comment gets one automatic answer.
 - **No secrets.** A draft with something that looks like a key or a password is thrown away. One with a path or an address that only your computer knows waits for you.
@@ -472,7 +488,7 @@ Bluesky is in the list of channels too, but Switchboard can't connect it yet.
 
 After you connect, Switchboard looks back 14 days for comments, then checks about every 10 minutes while it's open.
 
-Pictures and videos can have hidden data in them, such as the place a phone wrote into them. Switchboard takes that out of pictures, and out of videos for Mastodon and Telegram. A route that an action camera recorded can still stay in a video. GIFs, and videos for YouTube and Vimeo, go out exactly as they are.
+Pictures and videos can have hidden data in them, such as the place a phone wrote into them. Switchboard takes that out of pictures, and out of videos for Mastodon, Telegram and Discord. A route that an action camera recorded can still stay in a video. GIFs, and videos for YouTube and Vimeo, go out exactly as they are.
 
 **Discord**
 
@@ -480,7 +496,7 @@ Pictures and videos can have hidden data in them, such as the place a phone wrot
 2. Choose **Integrations → Webhooks → New Webhook → Copy Webhook URL**.
 3. Paste the address in Switchboard and click **Connect**. The Marketer and the Support specialist each need one, so they can write in different channels.
 
-Forum channels don't work. Whoever has the address can post in that channel, so keep it like a password.
+A post can have up to ten pictures, or nine and a video of up to 20 MB. Forum channels don't work. Whoever has the address can post in that channel, so keep it like a password.
 
 **GitHub**
 

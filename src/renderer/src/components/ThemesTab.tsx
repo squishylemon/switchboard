@@ -507,7 +507,7 @@ function ThemeEditor({ id, onDone, onGuide }: { id: string; onDone: () => void; 
       <div className="editor-meta">
         <div className="field">
           <label htmlFor="theme-name">Name</label>
-          <input id="theme-name" className="input" value={draft.name ?? ''} onChange={(e) => update({ ...draft, name: e.target.value })} />
+          <input id="theme-name" className="input" spellCheck={false} value={draft.name ?? ''} onChange={(e) => update({ ...draft, name: e.target.value })} />
         </div>
         <div className="field">
           <label htmlFor="theme-base">Based on</label>

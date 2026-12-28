@@ -248,6 +248,8 @@ textarea.out-body { min-height: 120px; line-height: 1.55; font-family: var(--fon
 .out .link-btn { min-height: 24px; }
 
 /* The user's own pages */
+.out-every { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.out-every .input { width: auto; }
 .out-mode textarea.input { font-size: 13px; }
 .out-mode .field > label { line-height: 1.5; }
 .out-agree:focus { outline: none; }

@@ -1,6 +1,7 @@
 // Small popup menus for the composer: a trigger button, a list of items, optional flyout
 // submenus. Arrow keys move between items, Escape closes, and clicking outside dismisses.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronRight } from 'lucide-react'
 
 const ITEM = '[role^="menuitem"]:not(:disabled)'
@@ -127,6 +128,68 @@ export function Dropdown({ button, buttonClass = 'chip-btn', buttonTitle, label,
   )
 }
 
+/**
+ * A menu at a point in the window, for a right click. The focus goes into it; whoever opens it gives
+ * the focus back in `onClose`.
+ */
+export function ContextMenu({ x, y, label, onClose, children }: { x: number; y: number; label: string; onClose: () => void; children: ReactNode }) {
+  const menu = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+
+  useLayoutEffect(() => {
+    const el = menu.current!
+    const { offsetWidth: w, offsetHeight: h } = el
+    const edge = 6
+    /** Leaves the line that was clicked on in sight. */
+    const gap = 12
+    el.style.left = `${Math.max(edge, Math.min(x, window.innerWidth - w - edge))}px`
+    // Above the point when there's no room below it.
+    el.style.top = `${Math.max(edge, y + gap + h + edge > window.innerHeight ? y - gap - h : y + gap)}px`
+    focusInitial(el)
+  }, [x, y])
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => { if (!menu.current?.contains(e.target as Node)) close.current() }
+    const away = () => close.current()
+    document.addEventListener('mousedown', onDown, true)
+    window.addEventListener('blur', away)
+    window.addEventListener('resize', away)
+    window.addEventListener('wheel', away, { passive: true })
+    return () => {
+      document.removeEventListener('mousedown', onDown, true)
+      window.removeEventListener('blur', away)
+      window.removeEventListener('resize', away)
+      window.removeEventListener('wheel', away)
+    }
+  }, [])
+
+  return createPortal(
+    <div
+      ref={menu}
+      role="menu"
+      aria-label={label}
+      className="menu context"
+      // Panels underneath close on a click outside them, and this menu isn't one.
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (moveFocus(e)) return e.stopPropagation()
+        // Enter and the space bar press the button. No other key may reach what's behind the menu.
+        e.stopPropagation()
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          e.preventDefault()
+          onClose()
+        }
+      }}
+    >
+      {children}
+    </div>,
+    document.body
+  )
+}
+
 interface ItemProps {
   children: ReactNode
   onSelect: () => void
@@ -138,14 +201,16 @@ interface ItemProps {
   icon?: ReactNode
   disabled?: boolean
   title?: string
+  /** Stands out from the items around it. */
+  strong?: boolean
 }
 
-export function MenuItem({ children, onSelect, checked, description, hint, icon, disabled, title }: ItemProps) {
+export function MenuItem({ children, onSelect, checked, description, hint, icon, disabled, title, strong }: ItemProps) {
   return (
     <button
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={checked}
-      className="menu-item"
+      className={`menu-item ${strong ? 'strong' : ''}`}
       onClick={onSelect}
       disabled={disabled}
       title={title}

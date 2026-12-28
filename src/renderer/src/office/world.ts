@@ -1,11 +1,11 @@
 /** The ground everything stands on: building, garden, car park and road, where people can walk, and the light. */
-import { DOOR_X, floorOf, FRONT, ITEM, sideways, sizeOf, TILE, WORLD, YOU, type Placed } from '../../../shared/office'
+import { DOOR_X, floorOf, FRONT, sideways, sizeOf, TILE, WORLD, YOU, type Placed } from '../../../shared/office'
+import { actOf, blockedMap, familyOf, PICNIC, placeOf, POND, SPACES, treesOf, type Signs } from '../../../shared/plot'
 import { C, outline, paint } from '../room/art'
-import { drawText, fit, fontText, textWidth } from '../room/font'
 import { FLOOR_ART, oval, WALL_ART } from './furniture'
 
 export const T = TILE
-export { YOU }
+export { blockedMap, SPACES, YOU }
 export const WW = WORLD.w * T
 export const WH = WORLD.h * T
 /** How high the back wall is. */
@@ -19,10 +19,6 @@ export const RAMP_IN = 7 * T
 export const RAMP_OUT = 53 * T
 const RAMP_W = 3 * T
 
-/** Parking spaces, nearest to the door first; the way to the door stays free. */
-export const SPACES: number[] = []
-for (let i = 0; i < 11; i++) for (const side of [-1, 1]) SPACES.push(DOOR.x + side * (3 + i * 2) * T)
-
 const rng = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647
 
 /* ---------- Walking ---------- */
@@ -34,50 +30,8 @@ export const spot = (x: number, y: number): Point => ({ x: x * T + T / 2, y: y *
 
 /** More ground around the walkable part, so there's something to see when zoomed out. */
 export const PAD = { x: 336, y: 208 }
-/** The car park, and the pond in the garden. */
-const LOT = { x: 72, w: WW - 144 }
-const POND = { x: 88, y: 330, rx: 46, ry: 24 }
-const PICNIC = { x: 54, y: 24 }
-
-const TREES: [number, number, number][] = []
-{
-  const rnd = rng(77)
-  const free = (x: number, y: number) => !TREES.some(([a, b]) => Math.abs(a - x) < 3 && Math.abs(b - y) < 3) && Math.hypot((x * T - POND.x) / 70, (y * T - POND.y) / 50) > 1 && !(Math.abs(x - PICNIC.x - 1) < 4 && Math.abs(y - PICNIC.y - 1) < 4)
-  for (let i = 0; i < 90; i++) {
-    const x = Math.floor(rnd() * 100) - 20
-    const y = Math.floor(rnd() * 40) - 12
-    if (free(x, y)) TREES.push([x, y, i % 3])
-  }
-  for (let i = 0; i < 22; i++) { const x = i * 5 - 21 + (i % 2); if (free(x, 45)) TREES.push([x, 45, i % 3]) }
-  for (let i = 0; i < 26; i++) { const x = Math.floor(rnd() * 100) - 20; const y = 49 + Math.floor(rnd() * 9); if (free(x, y)) TREES.push([x, y, (i + 1) % 3]) }
-  for (const x of [-18, -13, -8, -3, 1, 58, 62, 67, 72, 77]) TREES.push([x, 32 + (Math.abs(x) % 3), Math.abs(x) % 3])
-}
-
-/** Tiles nobody can stand on. */
-export function blockedMap(items: Placed[], tier: number): Uint8Array<ArrayBuffer> {
-  const m = new Uint8Array(WORLD.w * WORLD.h)
-  const put = (x: number, y: number, w: number, h: number, v = 1) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (i >= 0 && j >= 0 && i < WORLD.w && j < WORLD.h) m[j * WORLD.w + i] = v }
-  const f = floorOf(tier)
-  for (const [x, y] of TREES) if (!nearBuilding(x, y, tier)) put(x, y, 1, 1)
-  for (let y = 0; y < WORLD.h; y++) for (let x = 0; x < WORLD.w; x++) if (Math.hypot((x * T + 8 - POND.x) / (POND.rx + 6), (y * T + 8 - POND.y) / (POND.ry + 4)) < 1) put(x, y, 1, 1)
-  put(PICNIC.x, PICNIC.y, 3, 2)
-  put(f.x - 1, f.y - 3, f.w + 2, f.h + 4)
-  put(f.x, f.y, f.w, f.h, 0)
-  put(DOOR_X - 1, FRONT, 2, 1, 0)
-  put(0, 36, WORLD.w, 1)
-  put(0, 38, WORLD.w, 4)
-  put(0, 43, WORLD.w, 3)
-  for (const p of items) {
-    const it = ITEM[p.item]
-    if (!it || it.kind === 'wall' || it.kind === 'floor') continue
-    const { w, h } = sizeOf(p)
-    // At a desk only the desk itself is in the way, not the row with the chair.
-    if (p.item === 'desk') put(p.x, p.y + (p.turn ? 1 : 0), w, 1)
-    else if (p.item === 'manager') put(p.x, p.y, w, 1)
-    else put(p.x, p.y, w, h)
-  }
-  return m
-}
+/** The car park. */
+export const LOT = { x: 72, w: WW - 144 }
 
 /** The way from one tile to another in straight lines, or null. The goal itself may be blocked (a chair, a sofa). */
 export function route(blocked: Uint8Array, from: Point, to: Point): Point[] | null {
@@ -115,22 +69,27 @@ export function route(blocked: Uint8Array, from: Point, to: Point): Point[] | nu
   return path.filter((p, i) => i === path.length - 1 || !((path[i + 1].x === p.x && (i ? path[i - 1].x : spot(from.x, from.y).x) === p.x) || (path[i + 1].y === p.y && (i ? path[i - 1].y : spot(from.x, from.y).y) === p.y)))
 }
 
-/** Where people sit on soft things: [x, y] from the top-left corner of the tiles, for their feet. */
-export const SEATS: Record<string, [number, number][]> = { sofa: [[12, 10], [35, 10]], armchair: [[8, 10]], beanbag: [[8, 13]], massage: [[8, 9]], hammock: [[24, 9]], pouf: [[8, 12]], nappod: [[16, 9]] }
+/** [x, y] from the top-left corner of the tiles, for their feet. 'up': with their back to us. 'behind': what they sit at is in front of them. */
+type Seat = [x: number, y: number, how?: 'up' | 'behind']
+/** Where people sit on soft things. */
+export const SEATS: Record<string, Seat[]> = { sofa: [[12, 10], [35, 10]], armchair: [[8, 10]], beanbag: [[8, 13]], massage: [[8, 9]], hammock: [[24, 9]], pouf: [[8, 12]], nappod: [[16, 9]],
+  // From the catalogue: those that aren't as wide as what they're used like
+  loveseat: [[9, 10], [23, 10]], bench: [[9, 11], [23, 11]], barstool: [[8, 9]], swing: [[16, 9]], nook: [[16, 24]], canopybed: [[24, 20]], gardenbench: [[9, 11], [23, 11]], gardenswing: [[15, 10], [33, 10]], hottub: [[10, 19], [22, 19]],
+  bistro: [[5, 9], [27, 9]], gardentable: [[12, -1], [36, 27, 'up'], [36, -1], [12, 27, 'up']], drums: [[16, 8, 'behind']] }
 /** The same when it faces left. */
-const SEATS_LEFT: Record<string, [number, number][]> = { sofa: [[5, 21], [5, 39]], armchair: [[5, 12]] }
-/** A place on something, the way it stands, and where whoever sits there looks. */
-export function seatOn(p: Placed, slot: number): { x: number; y: number; dir: 'down' | 'up' | 'left' | 'right' } {
-  const [x, y] = (sideways(p) ? SEATS_LEFT : SEATS)[p.item][slot]
-  return { x: p.x * T + (p.turn === 3 ? T - x : x), y: p.y * T + y, dir: (['down', 'up', 'left', 'right'] as const)[p.turn] ?? 'down' }
+const SEATS_LEFT: Record<string, Seat[]> = { sofa: [[5, 21], [5, 39]], armchair: [[5, 12]], loveseat: [[5, 15], [5, 28]], bench: [[5, 13], [5, 26]], gardenbench: [[5, 13], [5, 26]] }
+/** And turned away: so high that the head shows above the back. */
+const SEATS_AWAY: Record<string, Seat[]> = { couch: [[12, 1], [35, 1]], loveseat: [[9, 1], [23, 1]], easychair: [[8, -3]], throne: [[8, -17]], gardenbench: [[9, 1], [23, 1]] }
+const seatsIn = (of: Record<string, Seat[]>, item: string): Seat[] | undefined => of[familyOf(item)] ?? of[actOf(item)]
+/** The seats of something, or none. */
+export const seatsOf = (item: string): Seat[] | undefined => seatsIn(SEATS, item)
+/** A place on something, the way it stands, where whoever sits there looks, and whether it's in front of them. */
+export function seatOn(p: Placed, slot: number): { x: number; y: number; dir: 'down' | 'up' | 'left' | 'right'; behind: boolean } {
+  const [x, y, how] = ((p.turn === 1 && SEATS_AWAY[familyOf(p.item)]) || seatsIn(sideways(p) ? SEATS_LEFT : SEATS, p.item)!)[slot]
+  return { x: p.x * T + (p.turn === 3 ? T - x : x), y: p.y * T + y, dir: how === 'up' ? how : (['down', 'up', 'left', 'right'] as const)[p.turn] ?? 'down', behind: p.turn === 1 || how === 'behind' }
 }
 
 /* ---------- Painting it ---------- */
-
-const nearBuilding = (x: number, y: number, tier: number): boolean => {
-  const f = floorOf(tier)
-  return x > f.x - 3 && x < f.x + f.w + 2 && y > f.y - 5 && y < FRONT + 3
-}
 
 let treeArt: HTMLCanvasElement[] | null = null
 function trees(): HTMLCanvasElement[] {
@@ -149,8 +108,11 @@ function trees(): HTMLCanvasElement[] {
 
 const lampPosts = [100, 260, 420, 560, 700, 860]
 
-/** Everything flat, painted once for a building with its wallpaper and floor. It reaches PAD further than the world on every side. */
-export function makeGround(tier: number, wall: number, floor: number): HTMLCanvasElement {
+/**
+ * Everything flat, painted once for a building with its wallpaper and floor. It reaches PAD further than the world on every
+ * side. Trees and the hedge make room for `items` and for a sign by the road.
+ */
+export function makeGround(tier: number, wall: number, floor: number, items: Placed[] = [], signs?: Signs): HTMLCanvasElement {
   const rnd = rng(1234)
   const f = floorOf(tier)
   const X = f.x * T
@@ -204,14 +166,15 @@ export function makeGround(tier: number, wall: number, floor: number): HTMLCanva
     for (let x = L; x < R; x += 34) px(x, OUT.road + 31, 18, 2, '#f0e6c8')
     for (const x of [RAMP_IN, RAMP_OUT]) { px(x - RAMP_W / 2, OUT.hedge, RAMP_W, OUT.road - OUT.hedge + 2, '#63656f'); px(x - RAMP_W / 2, OUT.hedge + 2, 2, OUT.road - OUT.hedge - 2, '#8f8778'); px(x + RAMP_W / 2 - 2, OUT.hedge + 2, 2, OUT.road - OUT.hedge - 2, '#8f8778') }
     for (const [x, up] of [[RAMP_IN, 1], [RAMP_OUT, 0]]) { px(x - 1, OUT.hedge + 4, 2, 16, '#f0e6c8'); for (let i = 0; i < 4; i++) px(x - 1 - i, up ? OUT.hedge + 4 + i : OUT.hedge + 19 - i, 2 + i * 2, 1, '#f0e6c8') }
-    // A hedge with gaps for the ramps
+    // A hedge with gaps for the ramps, and for what stands in it
+    const hedge = items.filter((p) => p.y === OUT.hedge / T && placeOf(p.item) === 'parking')
     for (let x = L; x < R; x += 12) {
+      if (hedge.some((p) => x < (p.x + sizeOf(p).w) * T && x + 12 > p.x * T)) continue
       if (Math.abs(x + 6 - RAMP_IN) < RAMP_W / 2 + 6 || Math.abs(x + 6 - RAMP_OUT) < RAMP_W / 2 + 6) continue
       px(x, OUT.hedge + 1, 12, 14, '#3f7a42'); px(x, OUT.hedge + 1, 12, 2, '#79b45e'); px(x, OUT.hedge + 13, 12, 2, '#2c5a34'); px(x + 3, OUT.hedge + 5, 3, 1, '#5f9a4e'); px(x + 8, OUT.hedge + 8, 2, 1, '#5f9a4e'); px(x + 11, OUT.hedge + 3, 1, 10, '#356b38')
     }
     // Trees and bushes
-    for (const [x, y, k] of [...TREES].sort((a, b) => a[1] - b[1])) {
-      if (nearBuilding(x, y, tier) || nearBuilding(x + 1, y, tier)) continue
+    for (const [x, y, k] of treesOf(items, tier, signs).sort((a, b) => a[1] - b[1])) {
       const t = trees()[k]
       px(x * T + 8 - 11, y * T + 12, 22, 4, 'rgba(30,50,20,0.3)'); px(x * T + 8 - 8, y * T + 11, 16, 6, 'rgba(30,50,20,0.2)')
       g.drawImage(t, x * T + 8 - t.width / 2, y * T + 15 - t.height)
@@ -230,31 +193,6 @@ export function makeGround(tier: number, wall: number, floor: number): HTMLCanva
   })
 }
 
-/** The front wall, cut low so we can look in, with bushes along it; drawn in front of the people inside. */
-export function makeFront(tier: number): { img: HTMLCanvasElement; x: number; y: number } {
-  const f = floorOf(tier)
-  const X = f.x * T - 7
-  const W = f.w * T + 14
-  const img = paint(W, 21, (px) => {
-    const part = (a: number, b: number) => {
-      px(a, 0, b - a, 14, '#2b1410'); px(a + 1, 1, b - a - 2, 4, '#5a3626'); px(a + 1, 1, b - a - 2, 1, '#7a4a34')
-      px(a + 1, 6, b - a - 2, 7, '#b0604a')
-      for (let j = 0; j < 7; j += 3) { px(a + 1, 6 + j, b - a - 2, 1, '#8f4a38'); for (let i = a + 1 + (j % 2 ? 4 : 0); i < b - 2; i += 8) px(i, 6 + j, 1, 3, '#8f4a38') }
-      px(a + 1, 6, b - a - 2, 1, 'rgba(255,210,180,0.3)')
-      // Bushes with flowers
-      for (let x = a + 3, i = 0; x < b - 13; x += 13, i++) {
-        const h = 9 + (i % 3)
-        px(x, 20 - h, 12, h, C.line); px(x + 1, 21 - h, 10, h - 2, '#4f8f4a'); px(x + 2, 21 - h, 7, 1, '#93cc7c'); px(x + 2, 22 - h, 3, 1, '#86c06a'); px(x + 1, 18, 10, 1, '#336b38'); px(x + 10, 22 - h, 1, h - 4, '#336b38')
-        const c = ['#e58a8a', '#f7d94a', '#fff6dc', '#b79cff', '#f7a9c6'][(i * 3) % 5]
-        for (const [fx, fy] of [[3, 3], [7, 2], [5, 5]]) { px(x + fx, 20 - h + fy, 2, 2, c); px(x + fx, 20 - h + fy, 1, 1, '#ffffff') }
-      }
-    }
-    part(0, DOOR.x - X - 16)
-    part(DOOR.x - X + 16, W)
-  })
-  return { img, x: X, y: DOOR.y - 4 }
-}
-
 /** Two panes of glass that slide apart, `open` from 0 to 1. */
 export function drawDoor(g: CanvasRenderingContext2D, open: number): void {
   const r = (x: number, y: number, w: number, h: number, c: string) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h) }
@@ -269,18 +207,6 @@ export function drawDoor(g: CanvasRenderingContext2D, open: number): void {
   for (const x of [DOOR.x - 18, DOOR.x + 15]) { r(x, top, 3, 42, C.line); r(x + 1, top + 1, 1, 40, '#8f5330') }
   r(DOOR.x - 18, top, 36, 4, C.line)
   r(DOOR.x - 17, top + 1, 34, 2, '#8f5330')
-}
-
-/** The studio's name on a board by the path. */
-export function drawSign(g: CanvasRenderingContext2D, name: string): void {
-  const r = (x: number, y: number, w: number, h: number, c: string) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h) }
-  const s = fit(fontText(name), 110)
-  const w = Math.max(40, textWidth(s) + 14)
-  const x = DOOR.x - 34 - w
-  const y = OUT.path - 16
-  for (const a of [x + 6, x + w - 9]) { r(a, y + 14, 3, 14, C.line); r(a + 1, y + 14, 1, 13, C.woodL) }
-  r(x - 1, y - 1, w + 2, 18, C.line); r(x, y, w, 16, C.woodM); r(x, y, w, 1, C.woodH); r(x, y + 15, w, 1, C.woodD); r(x + 2, y + 2, w - 4, 12, C.paper)
-  drawText(g, s, x + (w - textWidth(s)) / 2, y + 5, C.ink)
 }
 
 export function drawLampPost(g: CanvasRenderingContext2D, x: number, y: number, on: boolean): void {

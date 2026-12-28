@@ -25,6 +25,7 @@
  */
 import type { Plan } from '../../../shared/arrange'
 import { floorOf, ITEM, PLAIN, sizeOf, type Placed, type Workspace } from '../../../shared/office'
+import { placeOf as groundOf } from '../../../shared/plot'
 import { C, outline, paint, type Dir, type Px } from '../room/art'
 import { drawSafe, SAFE_H } from '../room/safe'
 import { drawChair, drawDesk } from './desk'
@@ -392,7 +393,7 @@ export function changesOf(items: readonly Placed[], plan: Pick<Plan, 'items' | '
   const out: Changes = { moved: [], fresh: plan.add.filter((p) => ITEM[p.item]), same: [] }
   for (const to of plan.items) {
     const from = old.get(to.id)
-    if (!from || !ITEM[to.item]) continue
+    if (!from || !ITEM[to.item] || groundOf(to.item)) continue
     const spot = from.x === to.x && from.y === to.y
     if (spot && from.turn === to.turn) out.same.push(to)
     else out.moved.push({ from, to, turned: spot })

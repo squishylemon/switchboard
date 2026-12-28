@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Megaphone, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
 import { APP_NAME, LITE } from '../../../shared/edition'
-import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
+import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Spelling, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
@@ -64,6 +64,7 @@ function AccountCard({ a, index, count }: { a: AccountView; index: number; count
             <input
               className="input"
               autoFocus
+              spellCheck={false}
               value={label}
               aria-label="Account name"
               onChange={(e) => setLabel(e.target.value)}
@@ -182,6 +183,7 @@ function AccountsTab() {
           className="input"
           placeholder={`Name, e.g. "Personal" or "Work"`}
           value={label}
+          spellCheck={false}
           aria-label="New account name"
           onChange={(e) => setLabel(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && add()}
@@ -607,6 +609,50 @@ function VoiceSection() {
   )
 }
 
+/** Each language once: these are the same as the plain language, or not clear about the country. */
+const SAME = ['de-DE', 'en', 'es-ES', 'fr-FR', 'it-IT', 'pt']
+const languageNames = new Intl.DisplayNames('en', { type: 'language', languageDisplay: 'standard' })
+const languageName = (tag: string) => languageNames.of(tag) ?? tag
+
+function SpellingSection() {
+  const { spellCheck, spellLanguage } = useApp((s) => s.settings)!
+  const [has, setHas] = useState<Spelling | null>(null)
+  useEffect(() => {
+    const load = () => api.spelling.get().then(setHas, () => {})
+    load()
+    return api.onEvent((ev) => { if (ev.type === 'spelling') load() })
+  }, [spellCheck, spellLanguage])
+  const mac = navigator.userAgent.includes('Mac')
+  const languages = (has?.available ?? []).filter((l) => !SAME.includes(l)).map((l) => [l, languageName(l)]).sort((a, b) => a[1].localeCompare(b[1]))
+  return (
+    <>
+      <h3>Spelling</h3>
+      <label className="check">
+        <input type="checkbox" checked={spellCheck} onChange={(e) => act(api.setSettings({ spellCheck: e.target.checked }))} />
+        Underline misspelled words
+      </label>
+      {!!languages.length && (
+        <div className="field narrow">
+          <label htmlFor="spell-language">Language</label>
+          <select id="spell-language" className="select" value={spellLanguage} disabled={!spellCheck} aria-describedby="spell-hint" onChange={(e) => act(api.setSettings({ spellLanguage: e.target.value }))}>
+            <option value="">Same as this computer: {has!.system.map(languageName).join(', ')}</option>
+            {languages.map(([l, name]) => <option key={l} value={l}>{name}</option>)}
+          </select>
+        </div>
+      )}
+      {spellCheck && !!has?.missing.length && (
+        <p className="hint warn" role="status">The dictionary for {has.missing.map(languageName).join(' and ')} couldn’t be downloaded. Switchboard tries again the next time it starts.</p>
+      )}
+      <p className="hint" id="spell-hint">
+        Right-click a word for corrections. Checking happens on this computer, and no text is sent anywhere for it.{' '}
+        {mac
+          ? 'macOS finds the language by itself, and words you add count in your other programs too.'
+          : 'If this computer has no dictionary for the language, Switchboard downloads that one file from Google. Words you add are only for Switchboard.'}
+      </p>
+    </>
+  )
+}
+
 function GeneralTab() {
   const updating = useApp((s) => s.claudeUpdating)
   const settings = useApp((s) => s.settings)!
@@ -626,7 +672,7 @@ function GeneralTab() {
       <div className="field">
         <label htmlFor="claude-path">Path to claude</label>
         <div className="row">
-          <input id="claude-path" className="input" placeholder="Auto-detect" defaultValue={settings.claudePath} onBlur={(e) => save({ claudePath: e.target.value.trim() })} />
+          <input id="claude-path" className="input" spellCheck={false} placeholder="Auto-detect" defaultValue={settings.claudePath} onBlur={(e) => save({ claudePath: e.target.value.trim() })} />
           <button className="btn" onClick={async () => { const p = await api.pickFile(); if (p) save({ claudePath: p }) }}>
             <FolderOpen size={14} /> Browse
           </button>
@@ -649,7 +695,7 @@ function GeneralTab() {
       <div className="field">
         <label htmlFor="shared-dir">Shared folder</label>
         <div className="row">
-          <input id="shared-dir" className="input" defaultValue={settings.sharedDir} onBlur={(e) => e.target.value.trim() && save({ sharedDir: e.target.value.trim() })} />
+          <input id="shared-dir" className="input" spellCheck={false} defaultValue={settings.sharedDir} onBlur={(e) => e.target.value.trim() && save({ sharedDir: e.target.value.trim() })} />
           <button className="btn" onClick={async () => { const p = await api.pickFolder(settings.sharedDir); if (p) save({ sharedDir: p }) }}>
             <FolderOpen size={14} /> Browse
           </button>
@@ -724,6 +770,8 @@ function GeneralTab() {
       </p>
 
       <VoiceSection />
+
+      <SpellingSection />
 
       <UpdatesSection />
 

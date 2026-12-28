@@ -38,7 +38,7 @@ export default {
   max: { reply: { body: 10_000 }, video: { title: 100, body: 5_000 }, post: { body: 5_000 } },
   format: 'plain',
   options: [
-    { key: 'privacy', label: 'Who can see it', kinds: ['video'], type: 'choice', choices: [{ value: 'private', label: 'Only you' }, { value: 'unlisted', label: 'Everybody with the link' }, { value: 'public', label: 'Everybody' }] },
+    { key: 'privacy', label: 'Who can see it', kinds: ['video'], type: 'choice', seen: true, choices: [{ value: 'private', label: 'Only you' }, { value: 'unlisted', label: 'Everybody with the link' }, { value: 'public', label: 'Everybody' }] },
     { key: 'captions', label: 'Language of the captions', help: 'As YouTube writes it, like en or pt-BR. Only counts when the video has captions', kinds: ['video'], type: 'text', preset: 'en', optional: true },
     { key: 'kids', label: 'Made for children', help: 'YouTube wants you to say so', kinds: ['video'], type: 'switch' },
     { key: 'synthetic', label: 'Shows something realistic that was altered or made with AI', kinds: ['video'], type: 'switch' }

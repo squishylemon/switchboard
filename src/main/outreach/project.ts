@@ -2,8 +2,9 @@
 // something may go out is decided here and nowhere else: not by the window, and not by an agent.
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, renameSync } from 'node:fs'
+import { basename } from 'node:path'
 import {
-  AI_NOTE, APPROVAL_MS, DRAFT_LABEL, REPORT_MAX, REPORTS_A_DAY, ROLES_OUT, canApprove, canEdit, connectionId, lengthOf, roleKinds,
+  AI_NOTE, APPROVAL_MS, DRAFT_LABEL, REPORT_MAX, REPORTS_A_DAY, ROLES_OUT, canApprove, canEdit, connectionId, lengthOf, roleKinds, seenOption,
   type ChannelId, type ChannelInfo, type Connection, type Consent, type ConsentOffer, type Draft, type DraftFile, type DraftInput, type DraftKind, type GroupKind, type GroupPost, type GroupText, type Item, type Mode, type OutreachEvent, type OutreachState, type ProblemReport, type ReportDiff, type ReportInput, type Role
 } from '../../shared/outreach'
 import { CHANNELS } from '../../shared/channels'
@@ -11,6 +12,9 @@ import type { SessionRuntime } from '../../shared/types'
 import { UNSEEN } from '../../shared/unseen'
 import { ChannelError, type Answer, type Ask, type AskFn, type Channel, type Identity, type Line, type Outgoing, type Sent, type Tokens } from './channel'
 import { checkedUrl } from '../media'
+import { canShootWindows } from '../video/shots'
+import { howItGoes } from './agents'
+import { Duty, noDuty, type DutyWorld, type SavedDuty } from './duty'
 import { attach, captionsOf, takeFiles, unchanged, type KnownFile } from './files'
 import { written } from './format'
 import { judge, sender, type Send } from './http'
@@ -40,7 +44,7 @@ const ADAPTERS: Record<ChannelId, Channel> = /* @__PURE__ */ (() => Object.fromE
 /** Channels whose adapter is written but not tested yet: nobody can connect them. */
 export const UNTESTED = /* @__PURE__ */ new Set<ChannelId>(['bluesky'])
 
-interface SavedConnection extends Pick<Connection, 'id' | 'channel' | 'role' | 'aiNote' | 'autoPaused' | 'error' | 'pausedUntil' | 'readAt'> {
+interface SavedConnection extends Pick<Connection, 'id' | 'channel' | 'role' | 'aiNote' | 'autoPaused' | 'error' | 'pausedUntil' | 'readAt'>, Partial<Pick<Connection, 'videoSeen'>> {
   fields: Record<string, string>
   tokens: Tokens | null
   who: Identity
@@ -57,6 +61,8 @@ interface SavedItem extends Item {
   thread: string
   where: string
   seenAt: number
+  /** Support looked at it by itself, or it's from before it did. */
+  looked?: true
 }
 
 interface Approval {
@@ -87,6 +93,7 @@ interface SavedConsent extends Consent {
 
 interface Saved extends SavedWork {
   version: 1
+  duty: SavedDuty
   connections: SavedConnection[]
   items: SavedItem[]
   drafts: SavedDraft[]
@@ -122,11 +129,17 @@ export interface OutreachWorld {
   begin?(): Promise<void>
   /** For work on reports. Without them, released ones only wait. */
   sessions?: Sessions
+  /** For what the two begin by themselves. */
+  duty?: DutyWorld
+  /** People who are about to begin by themselves, in any project. */
+  taken?(): string[]
+  /** Whether one of these files shows a program's window, or a page of a server on this computer. */
+  windowShot?(paths: string[]): boolean
   /** Leads requests somewhere else, for tests. */
   to?(url: string): string
 }
 
-type GroupInput = GroupText & { kind: GroupKind; files: DraftFile[]; /** Per channel. */ options: Record<string, Record<string, string>>; /** Channels to leave out, and why. */ without: Record<string, string> }
+type GroupInput = GroupText & { kind: GroupKind; files: DraftFile[]; /** What people read in its video. */ shown?: string; /** Per channel. */ options: Record<string, Record<string, string>>; /** Channels to leave out, and why. */ without: Record<string, string> }
 interface GroupMade {
   group: string
   drafts: { id: string; channel: ChannelId; kind: DraftKind; text: 'whole' | 'short'; status: 'waits for the user' | 'goes out' | 'waits for the user, who then posts it by hand'; why: string | null; note?: string }[]
@@ -136,10 +149,16 @@ interface GroupMade {
 /** A part of what the user agrees to for Support. Consents with another wording of it end, so they're asked again. */
 const REPORTS_TERM = `When the Support specialist makes a report of a message, a Claude session starts on it by itself, at most ${REPORTS_A_DAY} in 24 hours for this project and one at a time. It uses your plan. The session works in a copy of the project and asks you before it runs a command, changes a file, uses a connector or looks something up on the web. Nothing from it gets into your project unless you put it there yourself.`
 
+/** The same for both: nobody has to give them a job any more. Who agreed before that is asked again. */
+const BEGINS_TERM: Record<Role, string> = {
+  marketing: 'Nobody has to give them a job for that: they begin by themselves after new commits, finished jobs in the studio and new version tags, until you turn that off under “By themselves”. So people can read about work before you have released it, also when its repository is private.',
+  support: 'Nobody has to give them a job for that: they begin by themselves when new messages come in, until you turn that off under “By themselves”.'
+}
+
 const pagesTerm = (pages: string[]): string => (pages.length ? `\nLinks to these pages of yours go out, too: ${pages.join(', ')}` : '')
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
-const empty = (): Saved => ({ version: 1, connections: [], items: [], drafts: [], groups: {}, reports: [], modes: { marketing: 'picked', support: 'picked' }, consents: [], log: [], counted: [], out: [], reportsPaused: false, starts: [], trees: {}, pages: [] })
+const empty = (): Saved => ({ version: 1, connections: [], items: [], drafts: [], groups: {}, reports: [], modes: { marketing: 'picked', support: 'picked' }, consents: [], log: [], counted: [], out: [], reportsPaused: false, starts: [], trees: {}, pages: [], duty: noDuty() })
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref())
 const secretsIn = (c: Pick<SavedConnection, 'channel' | 'fields'>): Record<string, string> => Object.fromEntries(CHANNELS[c.channel].fields.filter((f) => f.secret).map((f) => [f.key, c.fields[f.key] ?? '']))
 const sorted = (o: Record<string, string>) => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))
@@ -167,6 +186,7 @@ export class ProjectOutreach {
   private pumping = new Set<string>()
   private closed = false
   private queue: ReportQueue
+  readonly duty: Duty
 
   constructor(readonly id: string, private world: OutreachWorld) {
     this.queue = new ReportQueue({
@@ -174,6 +194,16 @@ export class ProjectOutreach {
       project: id, folders: () => world.project().folders, sessions: world.sessions, secrets: () => this.secrets(),
       log: (text) => world.log('warn', text),
       event: (what, text, r) => this.event({ what, text, channel: r.channel, role: 'support', by: r.by, approvedBy: r.releasedBy })
+    })
+    this.duty = new Duty({
+      data: () => this.data.duty, save: () => this.save(), tell: () => this.tell(), stopped: () => world.stopped(), closed: () => this.closed || !this.loaded,
+      project: id, folders: () => world.project().folders, world: world.duty, taken: () => world.taken?.() ?? [],
+      channel: (what) => this.data.connections.some((c) => this.takes(c, what)),
+      waiting: () => this.unanswered().map((i) => ({ id: i.id, size: (i.title?.untrusted.length ?? 0) + i.text.untrusted.length })).reverse(),
+      looked: (ids) => { for (const i of this.data.items) if (ids === 'all' || ids.includes(i.id)) i.looked = true },
+      how: () => howItGoes(this.view(), 'marketing'),
+      wrote: (kind, by) => Math.max(0, ...this.data.drafts.filter((x) => x.group && (!kind || x.group.kind === kind) && (!by || x.by === by)).map((x) => x.createdAt)),
+      log: (text, role) => world.log('info', `${role === 'marketing' ? 'Marketing' : 'Support'}: ${text}`)
     })
   }
 
@@ -193,6 +223,7 @@ export class ProjectOutreach {
     try {
       const saved = await unlock<Saved>(this.world.file)
       this.data = { ...empty(), ...saved }
+      this.data.duty = { ...noDuty(), ...this.data.duty }
       this.loaded = true
       // Most projects never use this, so looking alone makes no file.
       if (!saved) return
@@ -294,19 +325,20 @@ export class ProjectOutreach {
       return {
         id: c.id, channel: c.channel, role: c.role, status: now && !now.error ? (now.code ? 'code' : 'connecting') : c.expired ? 'expired' : 'connected',
         account: c.who.name, place: c.who.place, url: c.who.url, able: this.able(c), ...(c.who.max ? { max: c.who.max } : {}),
-        aiNote: c.aiNote || !!CHANNELS[c.channel].ai.required, autoPaused: c.autoPaused, error: now?.error ?? c.error, pausedUntil: c.pausedUntil && c.pausedUntil > Date.now() ? c.pausedUntil : null, readAt: c.readAt
+        aiNote: c.aiNote || !!CHANNELS[c.channel].ai.required, videoSeen: c.videoSeen ?? null, autoPaused: c.autoPaused, error: now?.error ?? c.error, pausedUntil: c.pausedUntil && c.pausedUntil > Date.now() ? c.pausedUntil : null, readAt: c.readAt
       }
     })
     for (const [id, now] of this.connecting) {
       if (connections.some((c) => c.id === id)) continue
       const [channel, role] = id.split(':')
-      connections.push({ id, channel, role: (role as Role) ?? null, status: now.error ? 'off' : now.code ? 'code' : 'connecting', account: null, place: null, url: null, able: [], aiNote: true, autoPaused: null, error: now.error, pausedUntil: null, readAt: null })
+      connections.push({ id, channel, role: (role as Role) ?? null, status: now.error ? 'off' : now.code ? 'code' : 'connecting', account: null, place: null, url: null, able: [], aiNote: true, videoSeen: null, autoPaused: null, error: now.error, pausedUntil: null, readAt: null })
     }
     return {
       project: this.id, blocked: this.blocked, unreadable: this.unreadable, stopped: this.world.stopped(),
       modes: { ...d.modes }, pages: [...d.pages], consents: d.consents.map(({ who: _w, terms: _t, ...c }) => c), connectable: Object.values(CHANNELS).filter(canConnect).map((i) => i.id), connections,
-      items: d.items.map(({ connection: _c, ref: _r, thread: _t, where: _w, seenAt: _s, ...i }) => i),
-      drafts: d.drafts.map((x) => this.show(x)), groups: { ...d.groups }, reports: d.reports, reportsPaused: d.reportsPaused, log: d.log.slice(0, 500)
+      items: d.items.map(({ connection: _c, ref: _r, thread: _t, where: _w, seenAt: _s, looked: _l, ...i }) => i),
+      drafts: d.drafts.map((x) => this.show(x)), groups: { ...d.groups }, reports: d.reports, reportsPaused: d.reportsPaused, log: d.log.slice(0, 500),
+      duty: { marketing: this.duty.look('marketing'), support: this.duty.look('support'), every: d.duty.every, program: d.duty.program && basename(d.duty.program), programs: canShootWindows }
     }
   }
 
@@ -397,7 +429,7 @@ export class ProjectOutreach {
       this.connecting.delete(id)
       const before = this.connection(id)
       if (before?.who.id === fresh.who.id) {
-        Object.assign(fresh, { aiNote: before.aiNote, autoPaused: before.autoPaused, cursor: before.cursor, pausedUntil: before.pausedUntil, readAt: before.readAt })
+        Object.assign(fresh, { aiNote: before.aiNote, videoSeen: before.videoSeen, autoPaused: before.autoPaused, cursor: before.cursor, pausedUntil: before.pausedUntil, readAt: before.readAt })
       }
       this.data.connections = [...this.data.connections.filter((c) => c.id !== id), fresh]
       if (before && before.who.id !== fresh.who.id) this.data.items = this.data.items.filter((i) => i.connection !== id)
@@ -578,11 +610,13 @@ export class ProjectOutreach {
     if (c.pausedUntil && c.pausedUntil > Date.now()) throw new Error(`${CHANNELS[c.channel].name} asked for a break. Try again later.`)
     await this.look(c)
     if (c.error) throw new Error(c.error)
+    this.duty.wake()
   }
 
   private look(c: SavedConnection): Promise<void> {
     return this.inLane(c.id, async () => {
       const adapter = ADAPTERS[c.channel]
+      const first = c.readAt === null
       if (!adapter?.read || c.expired || this.connection(c.id) !== c) return
       try {
         const { found, cursor } = await adapter.read(this.line(c), c.cursor, Date.now() - FIRST_LOOK)
@@ -595,7 +629,7 @@ export class ProjectOutreach {
           const at = Number.isFinite(f.at) ? f.at : Date.now()
           const now = { author: untrusted(f.author, 100), title: f.title ? untrusted(f.title, 300) : null, text: untrusted(f.text), handledAt: old?.handledAt ?? (f.closed ? Date.now() : null) }
           if (old) Object.assign(old, now, { title: now.title ?? old.title })
-          else if (at > Date.now() - KEEP_ITEMS) this.data.items.push({ id: itemId, channel: c.channel, kind: f.kind, ...now, url: linkOn(site, f.url, home), at, connection: c.id, ref: f.ref, thread: f.thread, where: f.where, seenAt: Date.now() })
+          else if (at > Date.now() - KEEP_ITEMS) this.data.items.push({ id: itemId, channel: c.channel, kind: f.kind, ...now, url: linkOn(site, f.url, home), at, connection: c.id, ref: f.ref, thread: f.thread, where: f.where, seenAt: Date.now(), ...(first ? { looked: true as const } : {}) })
         }
         this.data.items.sort((a, b) => b.at - a.at)
         c.cursor = cursor
@@ -693,8 +727,15 @@ export class ProjectOutreach {
     const item = kind === 'reply' ? this.data.items.find((i) => i.id === input.answers && i.connection === connection) : null
     if (kind === 'reply' && !item) throw new Error('What this answers is no longer here.')
     const options: Record<string, string> = {}
+    const c = this.connection(connection)
+    const seen = agent && this.agreed(role, c, kind) ? seenOption(info, kind) : undefined
     for (const o of info.options ?? []) {
       if (!o.kinds.includes(kind)) continue
+      // Whatever an agent says: it's as the user chose for the channel, or still to choose.
+      if (o === seen) {
+        if (c?.videoSeen) options[o.key] = c.videoSeen
+        continue
+      }
       if (agent && o.yours && ![undefined, '', o.preset].includes(input.options?.[o.key])) throw new Error(`Only the user can set “${o.label}”.`)
       const v = clean(String((agent && o.yours ? null : input.options?.[o.key]) ?? o.preset ?? '')).trim().slice(0, 500)
       if (!v) continue
@@ -820,14 +861,23 @@ export class ProjectOutreach {
 
   /** The pictures a channel takes, and what it doesn't. */
   private async pictures(info: ChannelInfo, kind: DraftKind, files: DraftFile[], agent: boolean): Promise<{ files: DraftFile[]; without: string[] }> {
+    const images = files.filter((f) => f.role === 'image')
     const rule = info.files?.find((f) => f.kind === kind && f.role === 'image')
-    if (!rule) return { files: [], without: files.length ? [info.needsPicture ? `${info.name} needs a picture. The user adds it there.` : info.can[kind].way === 'hand' ? `The pictures don’t go along to ${info.name}. The user can add them there.` : `Switchboard sends no pictures to ${info.name}.`] : [] }
+    if (!rule) return { files: [], without: images.length ? [info.needsPicture ? `${info.name} needs a picture. The user adds it there.` : info.can[kind].way === 'hand' ? `The pictures don’t go along to ${info.name}. The user can add them there.` : `Switchboard sends no pictures to ${info.name}.`] : [] }
     const fit: DraftFile[] = []
     const without: string[] = []
-    for (const f of files) {
-      if (fit.length >= rule.max) without.push(`${info.name} takes ${rule.max === 1 ? 'one picture' : `${rule.max} pictures`} at most.`)
-      else await takeFiles([f], kind, info, agent ? [...this.world.project().folders, this.world.videos] : null).then(() => fit.push(f), (e: Error) => without.push(e.message))
+    const folders = agent ? [...this.world.project().folders, this.world.videos] : null
+    // Only for posts that can have one, along with the pictures. It has its place before them.
+    const film = files.find((f) => f.role === 'video')
+    const video = film && info.files?.some((f) => f.kind === kind && f.role === 'video')
+      ? await takeFiles([film], kind, info, folders).then(() => film, (e: Error) => void without.push(`Without the video: ${e.message}`))
+      : undefined
+    const most = rule.max - (video ? 1 : 0)
+    for (const f of images) {
+      if (fit.length >= most) without.push(`${info.name} takes ${most === 1 ? 'one picture' : `${most} pictures`} ${video ? 'with a video' : 'at most'}.`)
+      else await takeFiles([f], kind, info, folders).then(() => fit.push(f), (e: Error) => without.push(e.message))
     }
+    if (video) fit.push(video)
     return { files: fit, without: [...new Set(without)] }
   }
 
@@ -910,10 +960,11 @@ export class ProjectOutreach {
     if (wrong.length) throw new Error(`Nothing was saved yet. Put this right (a \`short\` that fits helps where the text is too long), or name the channel under \`without\` with the reason:\n${wrong.join('\n')}`)
     // From here on nothing waits, so it's all of them or none, on the disk too.
     const made = ready.flatMap(({ taken: { short, ...taken }, note }) => {
-      const probe = { ...taken, shown: '', by } as SavedDraft
+      const shown = taken.files.some((f) => f.role === 'video') ? input.shown ?? '' : ''
+      const probe = { ...taken, shown, by } as SavedDraft
       const there = this.already(probe)
       if (there) leftOut.push({ channel: taken.channel, why: there })
-      return there ? [] : [{ taken: { ...taken, shown: '' }, probe, short, note }]
+      return there ? [] : [{ taken: { ...taken, shown }, probe, short, note }]
     })
     refused()
     if (!made.length) throw new Error(`No channel is left for it.${leftOut.map((l) => `\n${l.channel}: ${l.why}`).join('')}`)
@@ -924,7 +975,7 @@ export class ProjectOutreach {
     const group = { id: randomUUID(), kind: input.kind }
     // Kept with the group: a draft's own reason goes as soon as it's edited.
     const without = Object.fromEntries(made.flatMap(({ taken, note }) => (note.length && CHANNELS[taken.channel].files?.some((f) => f.kind === taken.kind && f.role === 'image') ? [[taken.channel, note.join(' ')]] : [])))
-    this.data.groups[group.id] = { ...text, ...(input.files.length ? { pictures: input.files.map((f) => f.path), without } : {}) }
+    this.data.groups[group.id] = { ...text, ...(input.files.length ? { pictures: input.files.filter((f) => f.role === 'image').map((f) => f.path), without } : {}) }
     // The newest is first in the list, so this keeps the order of the names.
     const drafts = judged.reverse().map(({ taken, why, short, note }) => {
       const d = this.put(taken, by, group)
@@ -1060,6 +1111,10 @@ export class ProjectOutreach {
     const name = info.name
     if (!autoKinds(info).includes(d.kind)) return info.level === 'automatic' ? `${name} isn’t automatic for ${plural[d.kind]}.` : info.why
     if (!this.agreed(d.role, c, d.kind)) return `You haven’t agreed to automatic ${plural[d.kind]} on ${name}.`
+    // Something private can be in it, so the user looks at each.
+    if (this.world.windowShot?.(d.files.map((f) => f.path))) return 'There’s a picture of a program’s window, or of a page from this computer’s own server, in it. Look at it before other people do.'
+    const unseen = this.notSeenAs(d)
+    if (unseen) return unseen
     const missing = this.missing(d)
     if (missing.length && !filled) return missing[0]
     const [warning] = warningsFor(this.wordsOf(d).join('\n'), this.secretPlaces())
@@ -1073,6 +1128,15 @@ export class ProjectOutreach {
     const item = d.answers && this.data.items.find((i) => i.id === d.answers)
     if (item && (item.handledAt || this.data.counted.some((k) => k.item === item.id) || this.data.drafts.some((x) => x.answers === item.id && ['approved', 'sending', 'sent', 'unknown'].includes(x.status)))) return 'This was answered already.'
     return null
+  }
+
+  /** Why the user hasn't said that these people can see it, for a video that would go out by itself. Or null. */
+  private notSeenAs(d: Pick<SavedDraft, 'channel' | 'kind' | 'connection' | 'options'>): string | null {
+    const o = seenOption(CHANNELS[d.channel], d.kind)
+    if (!o) return null
+    const chosen = this.connection(d.connection)?.videoSeen
+    if (!chosen) return `You haven’t chosen who can see automatic videos on ${CHANNELS[d.channel].name}. You can under “Approval”.`
+    return d.options[o.key] === chosen ? null : `Who can see it isn’t what you chose for automatic videos on ${CHANNELS[d.channel].name}.`
   }
 
   /** The kinds that can be automatic for a role on a connection. */
@@ -1093,8 +1157,8 @@ export class ProjectOutreach {
   private checkConsents(): void {
     this.data.consents = this.data.consents.filter((x) => {
       const c = this.connection(x.connection)
-      const reports = x.role !== 'support' || x.text.includes(REPORTS_TERM)
-      if (reports && c && CHANNELS[c.channel] && c.who.id === x.who && this.possible(x.role, c).join() === x.kinds.join() && (this.terms(x.role, c) === x.terms || (c.aiNote && this.terms(x.role, c, false) === x.terms))) return true
+      const whole = x.text.includes(BEGINS_TERM[x.role]) && (x.role !== 'support' || x.text.includes(REPORTS_TERM))
+      if (whole && c && CHANNELS[c.channel] && c.who.id === x.who && this.possible(x.role, c).join() === x.kinds.join() && (this.terms(x.role, c) === x.terms || (c.aiNote && this.terms(x.role, c, false) === x.terms))) return true
       this.event({ what: 'mode', channel: x.connection.split(':')[0], role: x.role, text: `${roleName(x.role)} no longer publishes automatically on ${CHANNELS[x.connection.split(':')[0]]?.name ?? x.connection}: something you agreed to changed there. Turn it on again if you still want it.` })
       return false
     })
@@ -1237,6 +1301,7 @@ export class ProjectOutreach {
       if (stamp !== this.stamp(d) || this.missing(d).length) this.back(d, 'The account or the draft changed after it was approved.')
       else if (Date.now() > at + APPROVAL_MS) this.back(d, by === 'you' ? 'The approval ended after 24 hours.' : 'It couldn’t go out within 24 hours, so it waits for you.')
       else if (by === 'consent' && !this.agreed(d.role, this.connection(d.connection), d.kind)) this.back(d, 'It’s no longer published automatically.')
+      else if (by === 'consent' && this.notSeenAs(d)) this.back(d, this.notSeenAs(d)!)
     }
   }
 
@@ -1426,7 +1491,7 @@ export class ProjectOutreach {
       parts.push({ role, connection: id, kinds, who: c.who.id, terms: this.terms(role, c) })
     }
     const text = parts.length
-      ? `${roleName(role)} publishes for the project “${this.world.project().name}” without asking you. ${role === 'marketing' ? 'An AI writes the texts and chooses the pictures and videos' : 'An AI writes the texts'}, and other people see them right away:\n${parts.map((p) => p.terms).join('\n')}${role === 'support' ? `\n${REPORTS_TERM}` : ''}${pagesTerm(this.data.pages)}\nA text waits for you first when it has something unusual in it: a link that leads outside the project’s own pages (issues, pull requests and discussions in your own GitHub repository count as yours, although other people write there, too), a Bitcoin or Ethereum address, a phone number, a mention of somebody other than the person it answers, an e-mail address, a path of this computer, the name of a private repository or HTML, or when it says nearly the same as a recent one.\nYou can stop this at any time. What’s out by then stays out.`
+      ? `${roleName(role)} publishes for the project “${this.world.project().name}” without asking you. ${role === 'marketing' ? 'An AI writes the texts and chooses the pictures and videos' : 'An AI writes the texts'}, and other people see them right away:\n${parts.map((p) => p.terms).join('\n')}\n${BEGINS_TERM[role]}${role === 'support' ? `\n${REPORTS_TERM}` : ''}${pagesTerm(this.data.pages)}\nA text waits for you first when it has something unusual in it: a link that leads outside the project’s own pages (issues, pull requests and discussions in your own GitHub repository count as yours, although other people write there, too), a Bitcoin or Ethereum address, a phone number, a mention of somebody other than the person it answers, an e-mail address, a path of this computer, the name of a private repository or HTML, or when it says nearly the same as a recent one.\nYou can stop this at any time. What’s out by then stays out.`
       : ''
     return { role, text, connections: parts.map((p) => p.connection), left, stamp: hash([this.id, role, text, parts.map((p) => [p.connection, p.who, p.kinds])]), parts: parts.map((p) => ({ ...p, text, at: 0 })) }
   }
@@ -1497,6 +1562,20 @@ export class ProjectOutreach {
     // What the user agreed to says whether there's a notice.
     if (this.data.consents.some((x) => x.connection === id)) this.event({ what: 'mode', channel: c.channel, role: c.role, text: `You turned the AI notice ${on ? 'on' : 'off'} on ${CHANNELS[c.channel].name}.` })
     this.checkConsents()
+    this.sweep()
+    this.changed()
+  }
+
+  /** The user chose who can see videos that go out by themselves there. Those on their way for others go back to waiting. */
+  async videoSeen(id: string, who: unknown): Promise<void> {
+    await this.ready()
+    const c = this.need(id)
+    const o = seenOption(CHANNELS[c.channel])
+    const choice = o?.choices?.find((x) => x.value === who)
+    if (!choice) throw new Error('That can’t be chosen there.')
+    if (c.videoSeen === choice.value) return
+    c.videoSeen = choice.value
+    this.event({ what: 'mode', channel: c.channel, role: 'marketing', text: `You chose who can see automatic videos on ${CHANNELS[c.channel].name}: ${choice.label}.` })
     this.sweep()
     this.changed()
   }
@@ -1602,6 +1681,44 @@ export class ProjectOutreach {
     }
     this.wake()
     await this.queue.tick()
+    await this.duty.check()
+  }
+
+  /* ---------- What the two begin by themselves ---------- */
+
+  /** Whether a connection brings in messages, or takes such a post. */
+  private takes(c: SavedConnection, what: 'answer' | 'devlog' | 'release' | 'any'): boolean {
+    const info = CHANNELS[c.channel]
+    if (!info || this.connecting.has(c.id)) return false
+    if (what === 'answer') return !!ADAPTERS[c.channel]?.read && (!c.role || c.role === 'support')
+    if (c.role && c.role !== 'marketing') return false
+    const able = this.able(c)
+    const [devlog, release] = [!!info.devlog && able.includes('post'), able.includes('post') || able.includes('release')]
+    return what === 'any' ? devlog || release : !c.expired && (what === 'devlog' ? devlog : release)
+  }
+
+  /** Newest first. One with a draft or a report was dealt with, whatever became of that. */
+  private unanswered(): SavedItem[] {
+    const d = this.data
+    return d.items.filter((i) => !i.handledAt && !i.looked && !d.drafts.some((x) => x.answers === i.id) && !d.reports.some((r) => r.source === i.id))
+  }
+
+  async setDuty(patch: Parameters<Duty['set']>[0]): Promise<void> {
+    await this.ready()
+    await this.duty.set(patch ?? {})
+  }
+
+  /** The program whose window the Marketer may take pictures of. Only the user chooses it. */
+  async setProgram(path: string | null): Promise<void> {
+    await this.ready()
+    this.data.duty.program = path
+    await this.save()
+    this.tell()
+  }
+
+  async program(): Promise<string | null> {
+    await this.ready()
+    return this.data.duty.program
   }
 
   /** After starting: what became of the ones that were going out when Switchboard ended. */
@@ -1614,7 +1731,10 @@ export class ProjectOutreach {
     void this.load().then(() => {
       this.tell()
       this.wake()
-      if (this.loaded) this.queue.stopChanged()
+      if (this.loaded) {
+        this.queue.stopChanged()
+        this.duty.stopChanged()
+      }
     }, () => {})
   }
 

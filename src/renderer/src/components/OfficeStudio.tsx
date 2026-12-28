@@ -1,9 +1,9 @@
-// The office's panels about the studio itself: the shop, the books, the job board, settings, and
+// The office's panels about the studio itself: the books, the job board, settings, and
 // opening the studio in the first place.
 import { useEffect, useMemo, useState } from 'react'
 import {
-  BUILDINGS, canCompact, dayOf, dice, FLOORS, HIRE_FEE, isWorkTime, ITEM, ITEMS, KINDS, MAIN, NINE_TO_FIVE, NO_DAY, NOTES, officeOf, owed, OVERTIME, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, SELL, TRAITS, turned, WALLS, workdayMs, YOU,
-  type Candidate, type Day, type Hours, type Item, type ItemKind, type Job, type LookSpec, type News, type OfficeState, type RoleId
+  canCompact, dayOf, dice, HIRE_FEE, isWorkTime, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, LITTLE, payFor, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, TRAITS, YOU,
+  type Candidate, type Day, type Hours, type Job, type LookSpec, type News, type OfficeState, type RoleId
 } from '../../../shared/office'
 import { projectFinder } from '../../../shared/projects'
 import { api } from '../api'
@@ -11,183 +11,26 @@ import { payrollOf } from '../office/backstage'
 import type { Page } from '../office/board'
 import { seasonsOn, setSeasons } from '../office/festive'
 import { outsideOn, setOutside } from '../office/outdoors'
-import { DECORATE } from '../office/lines'
 import type { IconName } from '../office/skin'
 import { paint } from '../room/art'
 import { amountText, drawPile, drawSafe } from '../room/safe'
 import { useApp } from '../state'
-import { ago, awardText, awardTime, JobList, LookEditor, oops } from './OfficePeople'
+import { ago, awardText, awardTime, EVERY, everyText, JobList, LookEditor, oops } from './OfficePeople'
 import { hasGifts, waitingFor, YourGiftsTab } from './OfficeGifts'
-import { Decorate, DecorateEntry, onlyOnce, useMoving } from './OfficeDecorate'
-import { CarShop, Cup, GearShop, Price, Tabs } from './OfficeShops'
+import { CarShop, Cup, GearShop, Tabs } from './OfficeShops'
 import '../office/screens.css'
 import { useOffice } from './officePanels'
-import { Btn, Face, Figure, Ico, ItemPic, Meter, Pic, Pick, Stepper, Sure, Swatch, useNow } from './OfficeUi'
-
-/** What the player holds while building; with an id it's something that already stood there. */
-export interface Hand {
-  item: string
-  turn: number
-  tint: number
-  id?: string
-}
-export type ShopTab = ItemKind | 'house'
-
-/* ---------- The shop ---------- */
-
-/** Every colour or every side of something, as it will stand there. */
-function Variants({ label, item, tint, turn, by, onPick }: { label: string; item: Item; tint: number; turn: number; by: 'tint' | 'turn'; onPick: (n: number) => void }) {
-  const n = (by === 'tint' ? item.tints : item.turns) ?? 0
-  if (n < 2) return null
-  return (
-    <div className="o-variants" role="group" aria-label={label}>
-      {Array.from({ length: n }, (_, i) => (
-        <button key={i} aria-pressed={i === (by === 'tint' ? tint : turn) % n} aria-label={`${label} ${i + 1} of ${n}`} title={`${label} ${i + 1}`} onClick={() => onPick(i)}>
-          <ItemPic item={item} tint={by === 'tint' ? i : tint} turn={by === 'turn' ? i : turn} box={[46, 40]} />
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** What the player holds, and what can be done with it. */
-export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Hand; onHand: (h: Hand | null) => void }) {
-  const item = ITEM[hand.item]
-  const whose = hand.id ? state.items.find((i) => i.id === hand.id)?.worker : undefined
-  const owner = whose === YOU ? 'Your desk' : whose && `${state.workers.find((w) => w.id === whose)?.name ?? 'Somebody'}’s desk`
-  const poor = !hand.id && item.price > state.funds
-  const moving = useMoving()
-  return (
-    <div className="o-hand">
-      <ItemPic item={item} tint={hand.tint} turn={hand.turn} box={[96, 84]} />
-      <div>
-        <div className="o-row spread"><h3 className="o-text">{owner || item.name}</h3>{!hand.id && <Price n={item.price} funds={state.funds} />}</div>
-        {poor ? <p className="o-bad">There’s only {amountText(state.funds)} in the safe.</p> : <p className="o-dim">{moving ? `${DECORATE.wait.title}. ${DECORATE.wait.text}.` : hand.id ? 'Click where it should go.' : 'Click a free spot in the office to buy it. Hold Shift to place several.'}</p>}
-        {hand.id !== NOTES && <Variants label="Colour" by="tint" item={item} tint={hand.tint} turn={hand.turn} onPick={(tint) => onHand({ ...hand, tint })} />}
-        <Variants label="Side" by="turn" item={item} tint={hand.tint} turn={hand.turn} onPick={(turn) => onHand({ ...hand, turn })} />
-        <div className="o-row">
-          {item.turns && <Btn icon="turn" title="Turn it with < and > (or R)" onClick={() => onHand({ ...hand, turn: turned(hand.item, hand.turn, 1) })}>Turn</Btn>}
-          {hand.id && !item.fixed && !owner && hand.id !== NOTES && <Btn icon="coin" onClick={() => void api.office.sell(state.id, hand.id!).then(() => onHand(null)).catch(oops)}>Sell for {amountText(item.price * SELL)}</Btn>}
-          <Btn onClick={() => onHand(null)}>Put back</Btn>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-export function ShopPanel({ state, tab, hand, onTab, onHand }: { state: OfficeState; tab: ShopTab; hand: Hand | null; onTab: (t: ShopTab) => void; onHand: (h: Hand | null) => void }) {
-  const [tints, setTints] = useState<Record<string, number>>({})
-  const [planning, setPlanning] = useState(false)
-  const tabs: [ShopTab, string][] = [...KINDS, ['house', 'Building']]
-  if (planning) return <Decorate state={state} onClose={() => { onlyOnce(); setPlanning(false) }} />
-  return (
-    <>
-      <div className="o-tabs" role="tablist">
-        {tabs.map(([t, label]) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => { onHand(null); onTab(t) }}>{label}</button>)}
-      </div>
-      <div className="o-scroll" role="tabpanel">
-        {!hand && <DecorateEntry state={state} onOpen={() => setPlanning(true)} />}
-        {hand ? <HandCard state={state} hand={hand} onHand={onHand} /> : (
-          <p className="o-dim">{tab === 'house' ? 'Wallpaper, floor and the building itself.' : 'Pick something here, or click something in the office to move or sell it.'}</p>
-        )}
-        {tab === 'house' ? <House state={state} /> : (
-          <div className="o-shop">
-            {ITEMS.filter((i) => i.kind === tab && !i.fixed).map((i) => {
-              const tint = tints[i.id] ?? 0
-              const on = hand?.item === i.id && !hand.id
-              return (
-                <div key={i.id} className={`o-ware ${on ? 'on' : ''}`}>
-                  <button title={i.note} aria-pressed={on} onClick={() => onHand(on ? null : { item: i.id, turn: 0, tint })}>
-                    <ItemPic item={i} tint={tint} turn={0} box={[92, 56]} />
-                    <b>{i.name}</b>
-                    <Price n={i.price} funds={state.funds} />
-                  </button>
-                  {i.tints && (
-                    <Btn icon="right" className="o-tint" aria-label={`${i.name}: another colour`} title="Another colour" onClick={() => { const n = (tint + 1) % i.tints!; setTints({ ...tints, [i.id]: n }); if (on) onHand({ ...hand, tint: n }) }} />
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-    </>
-  )
-}
-
-function House({ state }: { state: OfficeState }) {
-  const b = BUILDINGS[state.tier]
-  const next = BUILDINGS[state.tier + 1]
-  const { sim } = useOffice()
-  /** What's being looked at in the office, and isn't there yet. */
-  const [trial, setTrial] = useState<{ what: 'wall' | 'floor'; n: number } | null>(null)
-  const pick = (what: 'wall' | 'floor', n: number) => setTrial(n === state[what] ? null : { what, n })
-  useEffect(() => {
-    if (!sim || !trial) return
-    sim.tryOn(trial.what, trial.n)
-    return () => sim.tryOn(trial.what, null)
-  }, [sim, trial])
-  // It's really there now.
-  useEffect(() => setTrial((t) => (t && state[t.what] === t.n ? null : t)), [state.wall, state.floor])
-  const tried = trial && { ...(trial.what === 'wall' ? WALLS : FLOORS)[trial.n], own: (trial.what === 'wall' ? state.ownWalls : state.ownFloors).includes(trial.n) }
-  const poor = !!tried && !tried.own && tried.price > state.funds
-  const list = (what: 'wall' | 'floor', all: { name: string; price: number }[], own: number[], now: number) => (
-    <div className="o-shop">
-      {all.map((x, n) => {
-        const on = trial?.what === what ? trial.n === n : n === now
-        return (
-          <div key={x.name} className={`o-ware ${on ? 'on' : ''}`}>
-            <button aria-pressed={on} onClick={() => pick(what, n)}>
-              <Swatch what={what} n={n} box={[88, 80]} />
-              <b>{x.name}</b>
-              {own.includes(n) ? <span className="o-price o-dim">{n === now ? 'In use' : 'Yours'}</span> : <Price n={x.price} funds={state.funds} />}
-            </button>
-          </div>
-        )
-      })}
-    </div>
-  )
-  return (
-    <>
-      <section>
-        <h3 className="o-text">{b.name}</h3>
-        <p>{b.w} by {b.h} tiles, room for {b.staff} people. Rent and power cost {amountText(b.upkeep)} a day.</p>
-        {next ? (
-          <div className="o-offer">
-            <Ico name="home" scale={2} />
-            <div>
-              <b className="o-text">{next.name}</b>
-              <p className="o-dim">{next.w} by {next.h} tiles, {next.staff} people, {amountText(next.upkeep)} a day. Everything you own moves with you.</p>
-              <Sure ask={`Move to the ${next.name.toLowerCase()} for ${amountText(next.price)}?`} yes="Move" onYes={() => api.office.expand(state.id).catch(oops)}>
-                {(ask) => <Btn look="go" disabled={state.funds < next.price} onClick={ask}>Move in for {amountText(next.price)}</Btn>}
-              </Sure>
-            </div>
-          </div>
-        ) : <p className="o-dim">This is the biggest building there is.</p>}
-      </section>
-      <section><h3 className="o-text">Wallpaper</h3>{list('wall', WALLS, state.ownWalls, state.wall)}</section>
-      <section><h3 className="o-text">Floor</h3>{list('floor', FLOORS, state.ownFloors, state.floor)}</section>
-      {trial && tried && (
-        <div className="o-foot o-till">
-          <Btn look="go" icon={tried.own ? undefined : 'coin'} disabled={poor} onClick={() => api.office.decorate(state.id, trial.what, trial.n).catch(oops)}>{tried.own ? 'Use it' : `Buy for ${amountText(tried.price)}`}</Btn>
-          <Btn onClick={() => setTrial(null)}>Put back</Btn>
-          <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? `There’s only ${amountText(state.funds)} in the safe.` : `${tried.name}: you’re only trying it. ${tried.own ? 'It’s yours already.' : 'Nothing is bought yet.'}`}</span>
-        </div>
-      )}
-    </>
-  )
-}
+import { Btn, Face, Figure, Ico, Meter, Pic, Pick, Stepper, Sure, useNow } from './OfficeUi'
 
 /* ---------- The books ---------- */
 
-const EVERY: [number, string][] = [[60_000, 'Every minute'], [2 * 60_000, 'Every 2 minutes'], [5 * 60_000, 'Every 5 minutes'], [10 * 60_000, 'Every 10 minutes'], [15 * 60_000, 'Every 15 minutes'], [30 * 60_000, 'Every half hour'], [3_600_000, 'Every hour'], [4 * 3_600_000, 'Every 4 hours'], [12 * 3_600_000, 'Every 12 hours'], [24 * 3_600_000, 'Every day'], [7 * 24 * 3_600_000, 'Every week']]
 const until = (ms: number): string => {
   const min = Math.round(ms / 60_000)
   return ms <= 0 ? 'now' : ms < 90_000 ? 'in a minute' : min < 60 ? `in ${min} min` : min < 48 * 60 ? `in ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}` : `in ${Math.round(min / 1440)} days`
 }
 
 function PayEvery({ state }: { state: OfficeState }) {
-  const every = EVERY.some(([ms]) => ms === state.payday.every) ? EVERY : [...EVERY, [state.payday.every, `Every ${Math.round(state.payday.every / 60_000)} minutes`] as [number, string]]
+  const every = EVERY.some(([ms]) => ms === state.payday.every) ? EVERY : [...EVERY, [state.payday.every, everyText(state.payday.every)] as [number, string]]
   return (
     <label className="o-label">
       Payday
@@ -256,7 +99,7 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
           {state.loan > 0 && <div><dt>The bank</dt><dd>{amountText(state.loan)}</dd></div>}
         </dl>
         <div className="o-row">
-          <Btn look="go" icon="coin" disabled={debt < 1000} onClick={onPay}>Pay everybody now</Btn>
+          <Btn look="go" icon="coin" disabled={debt < LITTLE} onClick={onPay}>Pay everybody now</Btn>
           <span className="o-dim">Payday is {paydayText(state, now)}</span>
         </div>
         <PayEvery state={state} />
@@ -265,7 +108,8 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
       <details className="o-details">
         <summary className="o-text">How the money works</summary>
         <p>The studio earns the tokens its conversations use, Claude and the team together. They’re delivered on every payday: a van brings them, and somebody has to carry them into the safe.</p>
-        <p>Everybody has a day rate, spread over the working day. Work outside working hours pays one and a half times as much. Rent and Claude’s own pay are bills.</p>
+        <p>A salary is for 24 hours, and so is the rent. Each payday pays for the time since the last one: {everyText(state.payday.every).toLowerCase()}, a salary of 100k comes to {amountText(payFor(100_000, state.payday.every))}. It’s the same day and night, with work or without. Pay and rent run while Switchboard does, also when it’s minimized or in the background. While it’s closed or the computer sleeps, nothing is added.</p>
+        <p>Rent and Claude’s own pay are bills.</p>
         <p>What the safe can’t cover, the bank lends. Being in debt never stops anybody from working.</p>
       </details>
     </div>
@@ -278,15 +122,15 @@ function Payroll({ state, now }: { state: OfficeState; now: number }) {
   if (!rows.length) return <p className="o-dim">Nobody works here yet, so there are no wages.</p>
   return (
     <table className="o-table">
-      <thead><tr><th scope="col">Name</th><th scope="col">Day rate</th><th scope="col">Overtime day</th><th scope="col">Owed</th><th scope="col">Paid</th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col">Per day (24 h)</th><th scope="col">Per payday</th><th scope="col">Owed</th><th scope="col">Paid</th></tr></thead>
       <tbody>
         {rows.map((p) => (
           <tr key={p.id}>
             <th scope="row" title={p.name}>{p.name}</th>
             <td>{amountText(p.rate)}</td>
-            <td>{amountText(p.overtime)}</td>
+            <td>{amountText(p.each)}</td>
             <td>{amountText(p.owed)}</td>
-            <td>{p.paid ? <span role="img" aria-label="Paid"><Ico name="check" /></span> : <span className="o-dim">{p.owed < 1000 ? '–' : 'not yet'}</span>}</td>
+            <td>{p.paid ? <span role="img" aria-label="Paid"><Ico name="check" /></span> : <span className="o-dim">{p.owed < LITTLE ? '–' : 'not yet'}</span>}</td>
           </tr>
         ))}
       </tbody>
@@ -477,12 +321,11 @@ function Open({ state }: { state: OfficeState }) {
   }
   const overnight = h.to < h.from
   const same = (p: Hours) => p.from === h.from && p.to === h.to && [...p.days].sort().join() === [...h.days].sort().join()
-  const long = workdayMs(h) / 3_600_000
   return (
     <>
       <section>
         <h3 className="o-text">Working hours</h3>
-        <p role="status"><b>{isWorkTime(state, now) ? 'Open right now.' : 'Closed right now.'}</b> {isWorkTime(state, now) ? 'Everybody gets their normal rate.' : 'Work goes on as always, but counts as overtime.'}</p>
+        <p role="status"><b>{isWorkTime(state, now) ? 'Open right now.' : 'Closed right now.'}</b> {isWorkTime(state, now) ? 'Whoever has no work is at the office anyway.' : 'Work goes on as always. Whoever has none is at home.'}</p>
         <div className="o-choice" role="group" aria-label="Quick choices">
           {PRESETS.map(([label, p]) => <button key={label} aria-pressed={same(p)} onClick={() => save(p)}>{label}</button>)}
         </div>
@@ -497,12 +340,12 @@ function Open({ state }: { state: OfficeState }) {
           <label>Closes at <input type="time" className="o-field" value={times.to} aria-invalid={times.from === times.to} onChange={(e) => time('to', e.target.value)} /></label>
         </div>
         {wrong && <p className="o-bad" role="alert">{wrong}</p>}
-        <p className="o-dim">{overnight ? 'The shift ends the next morning. ' : ''}A working day is {Number(long.toFixed(1)).toLocaleString()} {long === 1 ? 'hour' : 'hours'}, and a day rate pays for that much. Outside it, work costs {OVERTIME.toLocaleString()} times as much.</p>
+        <p className="o-dim">{overnight ? 'The shift ends the next morning. ' : ''}The hours decide when people come in and go home. They don’t change anybody’s pay: a salary is for 24 hours, on every day.</p>
       </section>
       <section>
         <h3 className="o-text">Payday</h3>
         <PayEvery state={state} />
-        <p className="o-dim">The next one is {paydayText(state, now)}. The tokens your conversations used arrive with it.</p>
+        <p className="o-dim">The next one is {paydayText(state, now)}. It pays for the time since the last one, and the tokens your conversations used arrive with it.</p>
       </section>
     </>
   )
@@ -660,7 +503,7 @@ export function Founding({ office }: { office: string }) {
             </div>
           ))}
         </div>
-        <p className="o-dim">The studio earns the tokens your conversations use, and pays everybody a day rate. The first person joins for free, and each of the others for {amountText(HIRE_FEE)} from the safe. You can hire more people and change everything later.</p>
+        <p className="o-dim">The studio earns the tokens your conversations use, and pays everybody a salary. The first person joins for free, and each of the others for {amountText(HIRE_FEE)} from the safe. You can hire more people and change everything later.</p>
         <Btn look="go" type="submit" disabled={busy}>{busy ? 'Opening…' : count ? 'Open the studio' : 'Open without a team'}</Btn>
       </form>
     </div>

@@ -5,7 +5,10 @@
 // a block of straight rows; then Claude, the back wall, and the corners to eat, sit and play in; what
 // is left over goes along the walls. Every step looks for the cheapest place, where a tile costs
 // more the more it's needed for something else (walking, sitting down, a view).
+import { CATALOG, partsOf } from './catalog/index.ts'
+import { STYLES } from './catalog/styles.ts'
 import { cantPlace, dice, DOOR_X, floorOf, ITEM, sideways, sizeOf, type Item, type ItemKind, type Placed } from './office.ts'
+import { placeOf } from './plot.ts'
 
 export interface Plan {
   /** Everything the studio owns, moved or turned. */
@@ -51,6 +54,17 @@ const HANGS: Record<string, [number, number]> = {
   window: [8, 44], picture: [17, 39], poster: [17, 38], clock: [24, 39], neon: [13, 40], whiteboard: [13, 41], lights: [35, 47], dartboard: [20, 35], shelf: [18, 39], pennants: [28, 44],
   neonart: [17, 41], worldclocks: [21, 42], mosswall: [10, 44], worldmap: [15, 42]
 }
+/** The same two for the catalogue, whose pictures know it themselves: from where to where above the front of its tiles. Plain Node has no pictures and goes by the size. */
+let look: ((item: string) => [number, number]) | null = null
+const looked = new Map<string, [number, number]>()
+export function measure(by: (item: string) => [number, number]): void { look = by }
+function spanOf(item: string): [number, number] | undefined {
+  if (!look || !item.includes('.')) return undefined
+  let s = looked.get(item)
+  if (!s) looked.set(item, (s = look(item)))
+  return s
+}
+const topOf = (item: string): number | undefined => TOP[item] ?? spanOf(item)?.[1]
 /** How much of something new on the wall may be hidden. */
 const HIDDEN = 0.1
 
@@ -119,6 +133,12 @@ class Room {
     return true
   }
 
+  /** Something this version doesn't know stays where it is, and nothing goes there. */
+  block(p: Thing): void {
+    const { w, h } = sizeOf(p)
+    if (p.x >= 0 && p.y >= 0 && p.x + w <= this.w && p.y + h <= this.h) this.mark(p, 1)
+  }
+
   private mark(p: Thing, v: 0 | 1): void {
     const { w, h } = sizeOf(p)
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
@@ -175,7 +195,7 @@ class Room {
     for (const p of [...this.things, ...more]) {
       if (flat(p.item)) continue
       const { w, h } = sizeOf(p)
-      const top = (TOP[p.item] ?? 32 + h * 16) - (p.y + h) * 16
+      const top = (topOf(p.item) ?? 32 + h * 16) - (p.y + h) * 16
       for (let x = p.x; x < p.x + w; x++) out[x] = Math.max(out[x], top)
     }
     return out
@@ -183,7 +203,7 @@ class Room {
 
   /** Whether standing here would hide something on the wall. */
   hides(p: Thing): boolean {
-    if ((TOP[p.item] ?? 48) <= p.y * 16 + 24) return false
+    if ((topOf(p.item) ?? 48) <= p.y * 16 + 24) return false
     const { w } = sizeOf(p)
     const behind = this.things.filter((o) => ITEM[o.item].kind === 'wall' && o.x < p.x + w && p.x < o.x + sizeOf(o).w)
     if (!behind.length) return false
@@ -199,10 +219,10 @@ class Room {
     for (let j = p.y; j < p.y + h; j++) for (let i = p.x; i < p.x + w; i++) n += price[j * W + i]
     if (margin) for (let j = Math.max(0, p.y - 1); j < Math.min(this.h, p.y + h + 1); j++) for (let i = Math.max(0, p.x - 1); i < Math.min(W, p.x + w + 1); i++) if (solid[j * W + i]) n += margin
     // What its picture would cover, and what would cover it
-    const up = COVERS[p.item] ?? ((TOP[p.item] ?? 48) > 42 ? 2 : 1)
+    const up = COVERS[p.item] ?? ((topOf(p.item) ?? 48) > 42 ? 2 : 1)
     for (let j = Math.max(0, p.y - up); j < p.y; j++) for (let i = p.x; i < p.x + w; i++) if (solid[j * W + i]) n += 1.5
     // Nobody's name plate, which hangs below their desk
-    const top = (p.y + h) * 16 - (TOP[p.item] ?? 32 + h * 16)
+    const top = (p.y + h) * 16 - (topOf(p.item) ?? 32 + h * 16)
     if (top < p.y * 16 - 6) for (const o of this.things) if (isDesk(o.item) && o.y + 2 <= p.y && top < o.y * 16 + 38 && o.x < p.x + w && p.x < o.x + sizeOf(o).w) n += 12
     return n
   }
@@ -210,7 +230,7 @@ class Room {
 
 /** How much of something on the wall can't be seen at this column, from 0 to 1. */
 function lost(p: Thing, x: number, hidden: Float32Array): number {
-  const [from, to] = HANGS[p.item] ?? [12, 44]
+  const [from, to] = HANGS[p.item] ?? spanOf(p.item) ?? [12, 44]
   const { w } = sizeOf(p)
   let n = 0
   for (let i = x; i < x + w; i++) n += Math.min(1, Math.max(0, (hidden[i] - from) / (to - from)))
@@ -292,7 +312,7 @@ function placeSet(r: Room, s: Group, like: (x: number, y: number) => number, mos
 }
 
 const REACH = { sofa: [0, 1, 2, 3], armchair: [0, 1, 2, 3] } as Record<string, number[]>
-const turnsOf = (item: string): number[] => REACH[item] ?? (ITEM[item].quarter ? [0, 1] : [0])
+const turnsOf = (item: string): number[] => REACH[item] ?? (ITEM[item].quarter ? [0, 1] : ITEM[item].turns === 4 ? [0, 1, 2, 3] : [0])
 
 /** A block of desks that suits this many, or null when these rows are too long or too many. */
 function deskSpots(r: Room, n: number, s: Style): { spots: Spot[]; box: [number, number, number, number] } | null {
@@ -317,8 +337,9 @@ function deskSpots(r: Room, n: number, s: Style): { spots: Spot[]; box: [number,
 }
 
 /** Furnish an empty room with all of it, or give up: when it doesn't fit, or costs more than `most`. */
-function furnish(all: Thing[], tier: number, tight: boolean, s: Style, d: ReturnType<typeof dice>, most: number, effort: { left: number }): Room | null {
+function furnish(all: Thing[], tier: number, tight: boolean, s: Style, d: ReturnType<typeof dice>, most: number, effort: { left: number }, strange: Thing[]): Room | null {
   const r = new Room(tier, tight, effort)
+  for (const p of strange) r.block(p)
   const left = new Set(all.filter((p) => !flat(p.item)))
   const take = (...ids: string[]): Thing[] => { const out = [...left].filter((p) => ids.includes(p.item)).sort((a, b) => ids.indexOf(a.item) - ids.indexOf(b.item)); for (const p of out) left.delete(p); return out }
   /** Things this file has never heard of. */
@@ -465,7 +486,7 @@ function furnish(all: Thing[], tier: number, tight: boolean, s: Style, d: Return
     const soft = ITEM[p.item].kind === 'comfort' || SOFT.includes(p.item)
     const tx = soft ? (lounge ? lounge.rug[0] + lounge.w / 2 : loungeAt) : ITEM[p.item].kind === 'kitchen' ? kx : gx
     const ty = soft ? (lounge ? lounge.rug[1] + 1 : r.h) : r.h / 2
-    if (!place(r, p, { margin: 1, turns: turnsOf(p.item), like: (q, w, h) => far(q.x, tx, 0.25) + far(q.y, ty, 0.25) + Math.min(3, wall(q, w, h)) * 2 + (REACH[p.item] ? facing(q, w, h) : 0) })) return null
+    if (!place(r, p, { margin: 1, turns: turnsOf(p.item), like: (q, w, h) => far(q.x, tx, 0.25) + far(q.y, ty, 0.25) + Math.min(3, wall(q, w, h)) * 2 + (turnsOf(p.item).length === 4 ? facing(q, w, h) : 0) })) return null
     const { w, h } = sizeOf(p)
     r.charge(p.x, p.y + h, w, 1, 3)
   }
@@ -609,8 +630,44 @@ function pack(r: Room, list: Thing[]): boolean {
 
 /* ---------- New décor ---------- */
 
+/** Styles that go together. The first pair a style is in counts for it. */
+const PAIRS = ['nordic minimal', 'rustic farmhouse', 'wicker bamboo', 'zen bamboo', 'industrial pallet', 'midcentury retro', 'diner candy', 'victorian deco', 'gothic castle', 'cyber space', 'steampunk nautical', 'mosaic wicker', 'toadstool rustic', 'pixel cyber', 'royal deco'].map((p) => p.split(' '))
+/** Things that are only special when there are few of them. */
+const FEW: Record<string, number> = { throne: 1, robot: 1, bust: 1, teddy: 1, orrery: 1, pillar: 2 }
+const familyOf = (item: string): string => item.split('.')[0]
+
+/** The style of the catalogue that suits a studio, and one that goes with it: what it has five or more of, or else always the same one for the same studio. */
+function tasteOf(items: Placed[], chosen?: string): string[] {
+  const n = new Map<string, number>()
+  for (const p of items) { const { style } = partsOf(p.item); if (style) n.set(style.id, (n.get(style.id) ?? 0) + 1) }
+  const [most] = [...n].sort((a, b) => b[1] - a[1])
+  // The safe is there from the first day and can't be sold.
+  let seed = 7
+  for (const c of items.find((p) => p.item === 'safe')?.id ?? '') seed = (seed * 31 + c.charCodeAt(0)) % 1e6
+  const main = chosen ?? (most?.[1] >= 5 ? most[0] : dice(seed).pick(STYLES.filter((s) => s.factor <= 2)).id)
+  const pair = PAIRS.find((p) => p.includes(main))
+  return pair ? [main, pair.find((s) => s !== main)!] : [main]
+}
+
+/** A few things in those styles, mostly the first, for each use decorate() has for them. */
+function choiceOf(taste: string[], budget: number, d: ReturnType<typeof dice>): { wall: string[]; small: string[]; rugs: string[] } {
+  const all = taste.map((style) => CATALOG.filter((i) => i.price * 15 <= budget && DECOR.includes(i.kind) && partsOf(i.id).style!.id === style))
+  const some = (most: number, fits: (i: Item) => boolean) => {
+    const lists = all.map((l) => l.filter(fits).map((i) => i.id))
+    const out: string[] = []
+    while (out.length < most) {
+      const l = [lists[d.chance(0.7) ? 0 : 1], ...lists].find((q) => q?.length)
+      if (!l) break
+      out.push(...l.splice(d.int(l.length), 1))
+    }
+    return out
+  }
+  return { wall: some(3, (i) => i.kind === 'wall' && i.w <= 3), small: some(3, (i) => i.kind === 'decor' && i.w === 1 && i.h === 1), rugs: some(1, (i) => i.kind === 'floor' && i.w % 2 === 1 && i.h === 3) }
+}
+
 /** Buy what's missing, as long as there's money and it doesn't get cramped. */
-function decorate(r: Room, budget: number, d: ReturnType<typeof dice>): number {
+function decorate(r: Room, budget: number, d: ReturnType<typeof dice>, taste: string[], chosen?: string): number {
+  const made = choiceOf(taste, budget, d)
   let cost = 0
   const make = (item: string): Thing => ({ id: '', item, x: 0, y: 0, turn: 0, tint: d.int(ITEM[item].tints ?? 1), fresh: true })
   const buy = (item: string, put: (p: Thing) => boolean, tint?: number): boolean => {
@@ -622,6 +679,9 @@ function decorate(r: Room, budget: number, d: ReturnType<typeof dice>): number {
     cost += price
     return true
   }
+  /** What the studio has of the catalogue counts too, or it would get more with every plan. */
+  const crafted = (kind: ItemKind) => r.things.filter((p) => p.item.includes('.') && ITEM[p.item].kind === kind && ITEM[p.item].w <= 3).length
+  const families = (id: string) => r.things.filter((p) => familyOf(p.item) === familyOf(id)).length
   const count = (...ids: string[]) => r.things.filter((p) => ids.includes(p.item)).length
   /** Cheap enough not to be noticed. */
   const rich = (item: string) => ITEM[item].price * 15 <= budget
@@ -629,6 +689,21 @@ function decorate(r: Room, budget: number, d: ReturnType<typeof dice>): number {
   let used = 0
   for (let k = 0; k < area; k++) used += r.solid[k]
   const roomy = 1 - used / area
+
+  // Whoever asks for a style gets something in it, before the money is gone: best on the wall or in a corner, else whatever is cheapest.
+  if (chosen) {
+    const own = (list: string[]) => list.filter((id) => partsOf(id).style!.id === chosen).map((id) => ({ id, n: d.next() })).sort((a, b) => a.n - b.n).map((o) => o.id)
+    const rest = CATALOG.filter((i) => DECOR.includes(i.kind) && partsOf(i.id).style!.id === chosen).sort((a, b) => +(a.kind === 'floor') - +(b.kind === 'floor') || a.price - b.price).map((i) => i.id)
+    const put = (p: Thing): boolean => {
+      const { kind } = ITEM[p.item]
+      if (kind === 'wall') return hang(r, [p], true)
+      if (kind !== 'floor') return place(r, p, { margin: 0.5, turns: turnsOf(p.item), most: 7.5, like: (q, w, h) => cosy(r, q, w, h) })
+      if (!layRug(r, r.things.filter((q) => ITEM[q.item].kind === 'floor'), p, [], undefined)) return false
+      r.things.push(p)
+      return true
+    }
+    for (const id of [...own(made.wall), ...own(made.small), ...rest]) if (families(id) < (FEW[familyOf(id)] ?? Infinity) && buy(id, put)) break
+  }
 
   // Somewhere to sit, if there's nowhere yet
   if (!r.tight && !count('sofa') && roomy > 0.6 && cost + ITEM.sofa.price + ITEM.coffeetable.price + ITEM.carpet.price <= budget) {
@@ -651,7 +726,7 @@ function decorate(r: Room, budget: number, d: ReturnType<typeof dice>): number {
     const { w, h } = sizeOf(p)
     if (rugs.length >= 1 + area / 90 || rugs.some((o) => meets(o, p))) continue
     const soft = p.item === 'sofa'
-    const kind = soft ? d.pick(['carpet', 'carpet', 'starrug']) : 'rug'
+    const kind = soft ? d.pick(['carpet', 'carpet', 'starrug', ...made.rugs]) : 'rug'
     const box = soft ? { rug: [p.x, p.turn ? p.y - 2 : p.y] as Spot, w: 3, h: 3 } : { rug: [p.x, p.y] as Spot, w, h }
     buy(kind, (q) => { if (!layRug(r, rugs, q, [box], undefined, true)) return false; r.things.push(q); return true })
   }
@@ -661,16 +736,16 @@ function decorate(r: Room, budget: number, d: ReturnType<typeof dice>): number {
   const wall = (item: string, tint?: number) => buy(item, (p) => hang(r, [p], true), tint)
   const glass = r.things.find((p) => p.item === 'window')?.tint ?? d.int(4)
   for (let i = count('window'); i < Math.floor(r.w / 9); i++) if (!wall('window', glass)) break
-  const art = ['picture', 'picture', 'shelf', 'poster', 'pennants', ...['neonart', 'worldmap', 'mosswall'].filter(rich)]
-  for (let i = count(...art, 'neonart', 'worldmap', 'mosswall'); i < Math.floor(r.w / 7); i++) if (!wall(d.pick(art)) && !wall('poster')) break
+  const art = ['picture', 'picture', 'shelf', 'poster', 'pennants', ...['neonart', 'worldmap', 'mosswall'].filter(rich), ...made.wall]
+  for (let i = count('picture', 'shelf', 'poster', 'pennants', 'neonart', 'worldmap', 'mosswall') + crafted('wall'); i < Math.floor(r.w / 7); i++) if (!wall(d.pick(art.filter((id) => !id.includes('.') || !count(id)))) && !wall('poster')) break
   if (!count('clock', 'worldclocks') && !(rich('worldclocks') && d.chance(0.4) && wall('worldclocks'))) wall('clock')
 
   // Green in the corners, then at the ends of rows
   const green = Math.round(area / 60) + 2
   const corner = (item: string) => buy(item, (p) => place(r, p, { margin: 0.5, most: 7.5, like: (q, w, h) => cosy(r, q, w, h) }))
   if (!r.tight && roomy > 0.65 && rich('tree') && !count('tree')) corner('tree')
-  for (let i = count('plant', 'palm', 'cactus', 'bonsai', 'planter', 'tree'); i < green; i++) {
-    const item = d.pick(['plant', 'plant', 'palm', 'cactus', budget > 5e6 ? 'bonsai' : 'plant'])
+  for (let i = count('plant', 'palm', 'cactus', 'bonsai', 'planter', 'tree') + crafted('decor'); i < green; i++) {
+    const item = d.pick(['plant', 'plant', 'palm', 'cactus', budget > 5e6 ? 'bonsai' : 'plant', ...made.small.filter((id) => !count(id) && families(id) < (FEW[familyOf(id)] ?? Infinity))])
     if (!corner(item)) break
   }
   if (rich('flag') && !count('flag') && d.chance(0.4)) corner('flag')
@@ -702,12 +777,13 @@ function rowsFor(n: number, w: number): number[][] {
 
 /**
  * A nice layout for everything a studio owns, with new décor for at most `budget`. The same seed gives
- * the same one. When there's no better way to fit it all in, things stay where they are.
+ * the same one. `style`: the catalogue's style for what's new, if the player wants a certain one. When there's no better way to fit it all in, things stay where they are.
  */
-export function arrange(o: { items: Placed[]; tier: number; budget: number; seed: number }): Plan {
+export function arrange(o: { items: Placed[]; tier: number; budget: number; seed: number; style?: string }): Plan {
   const f = floorOf(o.tier)
-  // What a newer version put there stays as it is.
-  const known = o.items.filter((p) => Object.hasOwn(ITEM, p.item))
+  // What a newer version put there stays as it is, and so does everything outside.
+  const known = o.items.filter((p) => Object.hasOwn(ITEM, p.item) && !placeOf(p.item))
+  const strange = o.items.filter((p) => !Object.hasOwn(ITEM, p.item) && !placeOf(p.item) && ITEM[p.item].kind !== 'wall').map((p) => ({ ...p, x: p.x - f.x, y: p.y - f.y }))
   const d = dice(o.seed)
   const from = stampOf(o.items, o.tier)
   const n = known.filter((p) => p.item === 'desk').length
@@ -727,7 +803,7 @@ export function arrange(o: { items: Placed[]; tier: number; budget: number; seed
   let effort = { left: EFFORT }
   const attempt = (s: Style, bias: number, tight: boolean) => {
     const all = known.map((p) => ({ ...p }))
-    const r = furnish(all, o.tier, tight, s, dice(o.seed ^ 0x51ab3), best ? best.score - bias : Infinity, effort)
+    const r = furnish(all, o.tier, tight, s, dice(o.seed ^ 0x51ab3), best ? best.score - bias : Infinity, effort, strange)
     if (!r || !hang(r, all.filter((p) => ITEM[p.item].kind === 'wall'))) return
     good++
     const score = r.cost + bias
@@ -740,13 +816,13 @@ export function arrange(o: { items: Placed[]; tier: number; budget: number; seed
 
   const { r } = best as { r: Room }
   effort.left = EFFORT
-  const cost = decorate(r, o.budget, d)
+  const cost = decorate(r, o.budget, d, tasteOf(o.items, o.style), o.style)
   const real = ({ fresh: _, ...p }: Thing): Placed => ({ ...p, x: p.x + f.x, y: ITEM[p.item].kind === 'wall' ? 0 : p.y + f.y })
   const moved = new Map(r.things.filter((p) => !p.fresh).map((p) => [p.id, real(p)]))
   const items = o.items.map((p) => moved.get(p.id) ?? { ...p })
   const add = r.things.filter((p) => p.fresh).map((p) => { const { id: _, ...q } = real(p); return q })
   // Better the old layout than one that breaks a rule.
-  const whole = [...items, ...add.map((p, i) => ({ ...p, id: `new-${i}` }))].filter((p) => Object.hasOwn(ITEM, p.item))
+  const whole = [...items, ...add.map((p, i) => ({ ...p, id: `new-${i}` }))].filter((p) => Object.hasOwn(ITEM, p.item) && !placeOf(p.item))
   if (whole.some((p) => cantPlace(p, whole, o.tier, p.id))) return { items: o.items.map((p) => ({ ...p })), add: [], cost: 0, from }
   return { items, add, cost, from }
 }

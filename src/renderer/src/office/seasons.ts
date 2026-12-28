@@ -5,7 +5,7 @@
  * Still things, painted once when the ground is painted:
  *   const cover = dressGround(ground, season, tier)   // the canvas from makeGround, before the wall things go on it
  *   dressWall(ground, season, tier)              // garland along the back wall, after the wall things
- *   front = dressFront(makeFront(tier), season)
+ *   front = dressFront(makeHouseFront(id, tier), season)
  *   // At Christmas `cover` is the snow, and null otherwise. All of it lies at first, with the paving swept. To change it:
  *   cover.paint(amount, swept)                   // 0 to 1; with a fourth argument only that part of the world
  *   sweep(swept, x, y, w, h)                     // a plough was here; `swept` is from newSwept()
@@ -14,7 +14,7 @@
  *   for (const p of outsideThings(season, tier)) list.push({ z: p.y, draw: () => drawPiece(g, p.piece, p.x, p.y, m) })
  *   list.push({ z: DOOR.y + 3.5, draw: () => drawEntrance(g, season, tier, m) })    // just after the front wall and the door
  *   drawWallLights(g, season, tier, m)                                              // after the ground, before the list
- *   drawPostTrim(g, season, x, y, m); drawSignTrim(g, season, name, m)              // after drawLampPost and drawSign
+ *   drawPostTrim(g, season, x, y, m); drawSignTrim(g, season, box, m)               // after drawLampPost and the sign on the path
  *   drawAir(g, season, view, tier, m)                                               // after the list, before drawNight
  *   lamps.push(...seasonLamps(season, tier, m))                                     // only when it's dark
  *
@@ -28,7 +28,6 @@
 import { floorOf, type LookSpec } from '../../../shared/office'
 import type { Season } from '../../../shared/season'
 import { C, outline, paint, type Dir, type Px } from '../room/art'
-import { fit, fontText, textWidth } from '../room/font'
 import { oval } from './furniture'
 import type { Legs } from './people'
 import { DOOR, OUT, PAD, RAMP_IN, RAMP_OUT, T, WALL_H, WH, WW, type Lamp } from './world'
@@ -421,7 +420,7 @@ export function dressGround(ground: HTMLCanvasElement, season: Season, tier: num
   return cover
 }
 
-/** The front wall for the season, with `snow` from 0 to 1 at Christmas. Put it where makeFront's would go: it brings its own place. */
+/** The front wall for the season, with `snow` from 0 to 1 at Christmas. Put it where makeHouseFront's would go: it brings its own place. */
 export function dressFront(front: { img: HTMLCanvasElement; x: number; y: number }, season: Season, snow = 1): { img: HTMLCanvasElement; x: number; y: number } {
   const UP = 6
   const w = front.img.width
@@ -537,12 +536,8 @@ export function drawPostTrim(g: G, season: Season, x: number, y: number, m: Mome
   else if (season === 'halloween') web((a, b, w, h, c) => r(g, a, b, w, h, c), x + 1, y - 39, 8, 1)
   else { r(g, x - 3, y - 36, 7, 4, C.line); r(g, x - 2, y - 35, 2, 2, '#f7a9c6'); r(g, x + 1, y - 35, 2, 2, '#f7a9c6'); r(g, x, y - 34, 1, 1, '#f7d94a') }
 }
-/** On the studio's board by the path, after drawSign with the same name. */
-export function drawSignTrim(g: G, season: Season, name: string, m: Moment): void {
-  // As wide as drawSign makes it
-  const w = Math.max(40, textWidth(fit(fontText(name), 110)) + 14)
-  const x = DOOR.x - 34 - w
-  const y = OUT.path - 16
+/** On the studio's sign by the path, after the sign itself. The box is its picture's, without the outline. */
+export function drawSignTrim(g: G, season: Season, { x, y, w }: { x: number; y: number; w: number }, m: Moment): void {
   const px: Px = (a, b, c, d, e) => r(g, a, b, c, d, e)
   if (season === 'christmas') { if (!snowy(m)) return; px(x - 1, y - 3, w + 2, 3, SNOW); px(x, y - 4, w - 1, 1, SNOW_L); for (let i = 3; i < w - 4; i += 7) px(x + i, y, 3, 1, SNOW_D) }
   else if (season === 'halloween') { web(px, x, y, 8, 1); web(px, x + w, y, 8, -1) }

@@ -2,7 +2,7 @@
  * What runs on Claude's computer besides the work: Paybook, which keeps the wages, and Hallway, the team's chat.
  * The numbers and messages are the studio's own.
  */
-import { MANAGER, OVERTIME, type ChatMsg, type OfficeState } from '../../../shared/office'
+import { LITTLE, MANAGER, payFor, type ChatMsg, type OfficeState } from '../../../shared/office'
 import { drawText, fit, fontText, textWidth, wrap } from '../room/font'
 import { amountText } from '../room/safe'
 import { CHAT, fill, gapsOf } from './lines'
@@ -37,16 +37,14 @@ export const colorOf = (id: string): string => NAME_COLORS[hash(id) % NAME_COLOR
 export interface PayRow {
   id: string
   name: string
-  /** For a working day, and for one of overtime. */
+  /** For 24 hours, and what that is on each payday. */
   rate: number
-  overtime: number
+  each: number
   owed: number
   /** Got everything they earned, just now or since they last worked. */
   paid: boolean
 }
 
-/** Below this, a payday passes somebody by, as it does in the main process. */
-const LITTLE = 1000
 const JUST_NOW = 90_000
 const seen = new Map<string, { paid: number; at: number }>()
 
@@ -56,12 +54,12 @@ export function payrollOf(s: OfficeState, now: number): PayRow[] {
     const key = `${s.id} ${w.id}`
     const was = seen.get(key)
     if (!was || w.paid !== was.paid) seen.set(key, { paid: w.paid, at: was && w.paid > was.paid ? now : 0 })
-    return { id: w.id, name: w.name, rate: w.rate, overtime: w.rate * OVERTIME, owed: w.owed, paid: w.paid > 0 && (w.owed < LITTLE || now - seen.get(key)!.at < JUST_NOW) }
+    return { id: w.id, name: w.name, rate: w.rate, each: payFor(w.rate, s.payday.every), owed: w.owed, paid: w.paid > 0 && (w.owed < LITTLE || now - seen.get(key)!.at < JUST_NOW) }
   })
 }
 
 /** Wages are due, and not all of them have been paid. */
-export const isPayday = (s: OfficeState, now: number): boolean => now >= s.payday.next && s.workers.some((w) => w.owed > LITTLE)
+export const isPayday = (s: OfficeState, now: number): boolean => now >= s.payday.next && s.workers.some((w) => w.owed >= LITTLE)
 
 /* ---------- On the monitor ---------- */
 
@@ -95,7 +93,7 @@ export function officeAppFor(b: Backstage, now: number): OfficeApp {
 }
 
 /** An amount in as little room as it can have. */
-const short = (n: number): string => (n < LITTLE ? '0' : n < 1e6 ? `${Math.round(n / 1e3)}k` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M` : `${(n / 1e9).toFixed(1)}B`)
+const short = (n: number): string => (n < 999.5 ? String(Math.round(n)) : n < 999_500 ? `${Math.round(n / 1e3)}k` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M` : `${(n / 1e9).toFixed(1)}B`)
 const right = (g: G, s: string, x: number, y: number, c: string): void => drawText(g, s, x - textWidth(s), y, c)
 const minutes = (ms: number): string => (ms < 60_000 ? 'under 1 min' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min` : ms < 172_800_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.round(ms / 86_400_000)} days`)
 
@@ -122,7 +120,7 @@ function wages(g: G, x: number, y: number, w: number, h: number, b: Backstage, t
   if (textWidth('Paybook') + textWidth(when) + 30 < w) right(g, when, x + w - 18, y - 9, b.payday ? '#ffe08a' : '#bfe3da')
   // Two wages where there's room, one after the other where there isn't, and on the smallest monitors only what's due.
   const late = !still && Math.floor(t / 4) % 2 === 1
-  const cols: [string, keyof Pick<PayRow, 'rate' | 'overtime'>, number][] = w >= 124 ? [['Day', 'rate', 58], ['Extra', 'overtime', 30]] : w >= 96 ? [late ? ['Extra', 'overtime', 30] : ['Day', 'rate', 30]] : []
+  const cols: [string, keyof Pick<PayRow, 'rate' | 'each'>, number][] = w >= 132 ? [['Day', 'rate', 66], ['Payday', 'each', 30]] : w >= 96 ? [late ? ['Payday', 'each', 26] : ['Day', 'rate', 26]] : []
   const due = x + w - 13
   const names = due - (cols[0]?.[2] ?? 0) - textWidth('888k') - x - 9
   r(g, x, y, w, 10, '#dcebe5')

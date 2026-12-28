@@ -1,5 +1,6 @@
 /** The player: what they do by themselves, and what they're told to do. */
-import { DRAWER_FULL, drawerHas, MANAGER, NOTES, owed, type Placed } from '../../../shared/office'
+import { DRAWER_FULL, drawerHas, LITTLE, MANAGER, NOTES, owed, type Placed } from '../../../shared/office'
+import { actOf } from '../../../shared/plot'
 import { amountText } from '../room/safe'
 import { awardWaits, pinUp, turnTo } from './board'
 import { pick, rand } from './chance'
@@ -7,11 +8,12 @@ import { admireSeason, bringGift, giveSweets, isTree, waiting } from './festive'
 import { idle, lifeOf } from './life'
 import { YOU as MINE } from './lines'
 import { plugIn, setUp, undone } from './network'
+import { stroke } from './pets'
 import type { Actor, Hit, OfficeSim, Script } from './sim'
-import { drawerWithRoom, goTo, stroke, use } from './use'
-import { SEATS, spot, T, YOU, type Point } from './world'
+import { drawerWithRoom, goTo, use } from './use'
+import { seatsOf, spot, YOU, type Point } from './world'
 
-const due = (s: OfficeSim): boolean => Date.now() >= s.state.payday.next && owed(s.state) - s.state.loan > 1000
+const due = (s: OfficeSim): boolean => Date.now() >= s.state.payday.next && owed(s.state) - s.state.loan >= LITTLE
 
 /** On auto: carries in deliveries, hands out the pay, and wanders about in between. */
 export function* bossLife(s: OfficeSim, a: Actor): Script {
@@ -150,7 +152,7 @@ export function* payRound(s: OfficeSim, a: Actor): Script {
   s.safeDoor = 2
   yield* s.hold(a, 0.7, 'one')
   const bills = s.state.rent + s.state.manager.owed
-  if (safe && bills > 1000) { s.coins(safe.mouth, { x: safe.mouth.x + 30, y: safe.mouth.y - 60 }, 8); s.note({ x: safe.mouth.x + 26, y: safe.mouth.y - 30 }, `Bills ${amountText(-bills)}`, '#ffb0a0') }
+  if (safe && bills >= LITTLE) { s.coins(safe.mouth, { x: safe.mouth.x + 30, y: safe.mouth.y - 60 }, 8); s.note({ x: safe.mouth.x + 26, y: safe.mouth.y - 30 }, `Bills ${amountText(-bills)}`, '#ffb0a0') }
   s.host.bills()
   a.carry = 'wages'
   yield* s.hold(a, 0.8)
@@ -178,7 +180,7 @@ export function* payRound(s: OfficeSim, a: Actor): Script {
 
 /** Who has it to themselves right now. Some things have more than one seat. */
 const holder = (s: OfficeSim, a: Actor, p: Placed): Actor | undefined => {
-  const by = (SEATS[p.item] ?? [0]).map((_, i) => s.taken.get(`${p.id}:${i}`))
+  const by = (seatsOf(p.item) ?? [0]).map((_, i) => s.taken.get(`${p.id}:${i}`))
   return by.every((id) => id && id !== a.id) ? s.actors.get(by[0]!) : undefined
 }
 
@@ -197,7 +199,7 @@ function* myTurn(s: OfficeSim, a: Actor, p: Placed): Script {
     a.up = `Waiting for ${m.name}`
     yield* s.hold(a, 0.3)
   }
-  if (!(yield* use(s, a, p)) && !['pingpong', 'pool', 'foosball', 'cattree'].includes(p.item)) s.say(a, 'I can’t get there', 2.4)
+  if (!(yield* use(s, a, p)) && !['pingpong', 'pool', 'foosball', 'cattree'].includes(actOf(p.item))) s.say(a, 'I can’t get there', 2.4)
 }
 
 /** The player was told to use something. `had`: what they carried when they were told. */
@@ -212,12 +214,12 @@ export function* orderTo(s: OfficeSim, a: Actor, hit: Hit, had: Actor['carry'] =
     s.say(a, 'To the safe!', 1.6)
     return
   }
-  if (hit.kind === 'cat') { yield* stroke(s, a); return }
+  if (hit.kind === 'pet') { yield* stroke(s, a, hit.id); return }
   if (hit.kind === 'treat') { yield* giveSweets(s, a, true); return }
   if (hit.kind === 'gift') { yield* bringGift(s, a, hit.id); return }
   if (hit.kind === 'tree') { const d = s.decor.find(isTree); if (d) yield* admireSeason(s, a, d); return }
   if (hit.kind === 'decor') { const d = s.decor[+hit.id]; if (d) yield* admireSeason(s, a, d); return }
-  if (hit.kind === 'car') { const c = s.cars.find((x) => x.id === hit.id); if (c) yield* s.walk(a, { x: Math.floor(c.x / T), y: 30 }, true); a.dir = 'down'; return }
+  if (hit.kind === 'car') { const c = s.cars.find((x) => x.id === hit.id); if (c) yield* s.walk(a, s.kerb(c.x), true); a.dir = 'down'; return }
   if (hit.kind === 'person' || hit.kind === 'papers') {
     const m = s.actors.get(hit.id)
     if (m?.where !== 'here' || m === a) return
@@ -258,7 +260,7 @@ export function* orderTo(s: OfficeSim, a: Actor, hit: Hit, had: Actor['carry'] =
     s.safeDoor = 2
     yield* s.hold(a, 0.6, 'one')
     if (had === 'wages') a.carry = null
-    else if (owed(s.state) - s.state.loan > 1000) { s.host.bills(); a.carry = 'wages'; s.say(a, 'Payday!', 1.8) }
+    else if (owed(s.state) - s.state.loan >= LITTLE) { s.host.bills(); a.carry = 'wages'; s.say(a, 'Payday!', 1.8) }
     yield* s.hold(a, 0.6)
     s.safeDoor = 0
     return

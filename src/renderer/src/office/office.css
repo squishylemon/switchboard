@@ -314,9 +314,10 @@ textarea.o-field { resize: vertical; min-height: 52px; display: block; }
 .o-colours label:hover { box-shadow: 0 0 0 var(--px) #3a1c14, 0 0 0 calc(2 * var(--px)) var(--border-strong); }
 .o-colours label:has(:checked) { box-shadow: 0 0 0 var(--px) #3a1c14, 0 0 0 calc(2 * var(--px)) #fff6dc, 0 0 0 calc(3 * var(--px)) #3a1c14; }
 .o-colours label:has(:focus-visible) { outline: 2px solid var(--control); outline-offset: calc(3 * var(--px) + 1px); }
-.o-till { z-index: 2; flex-wrap: wrap; }
+/* A bit wider than what scrolls under it, whose frames stick out. */ .o-till { z-index: 2; flex-wrap: wrap; margin-inline: -6px; padding-inline: 6px; }
 /* What the keyboard goes to doesn't end up under it */
-.o-scroll:has(> .o-till) { scroll-padding-bottom: 72px; }
+.o-scroll:has(> .o-till) { scroll-padding-bottom: 92px; }
+@container office (min-height: 760px) { .o-scroll:has(> .o-stage) { scroll-padding-top: 250px; } }
 .o-till > span { flex: 1; min-width: 140px; }
 .o-till .o-sure { width: 100%; }
 .o-decorate .o-row { flex-wrap: wrap; }

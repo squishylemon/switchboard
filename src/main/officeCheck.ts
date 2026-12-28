@@ -34,6 +34,7 @@ export function asMods(v: any): Partial<CarMods> {
   const out: Record<string, unknown> = {}
   if (v?.underglow === null || (typeof v?.underglow === 'string' && HEX.test(v.underglow))) out.underglow = v.underglow
   for (const k of ['livery', 'tint', 'wheels', 'spoiler'] as const) if (CAR_MODS[k].some((m) => m.id === v?.[k])) out[k] = v[k]
+  if (typeof v?.electric === 'boolean') out.electric = v.electric
   return out as Partial<CarMods>
 }
 

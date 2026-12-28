@@ -38,7 +38,7 @@ export type View = 'chat' | 'room' | 'office'
 export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 'channels' | 'themes' | 'general'
 
 /** The pages of the Marketing & support window. */
-export type OutreachTab = 'outbox' | 'videos' | 'inbox' | 'reports' | 'log' | 'modes' | 'channels'
+export type OutreachTab = 'outbox' | 'videos' | 'inbox' | 'reports' | 'log' | 'duty' | 'modes' | 'channels'
 
 /** What can't go on without the user: drafts to approve, post or look after, and reports to let through or whose changes wait. */
 export function waitsIn(o: OutreachState | undefined): { drafts: number; reports: number } {

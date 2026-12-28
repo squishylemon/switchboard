@@ -107,7 +107,7 @@ export default function CommandLog() {
         </button>
       </div>
       <div className="cmdlog-filters">
-        <input className="input small" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter log" />
+        <input className="input small" spellCheck={false} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter log" />
         <label className="check small">
           <input type="checkbox" checked={onlyThis} onChange={(e) => setOnlyThis(e.target.checked)} /> This session only
         </label>

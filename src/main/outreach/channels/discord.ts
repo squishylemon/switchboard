@@ -1,7 +1,8 @@
 // Discord: posts to one channel of the user's own server, through a webhook.
 // https://docs.discord.com/developers/resources/webhook
-import { ChannelError, seconds, type Channel } from '../channel'
+import { ChannelError, seconds, type Channel, type Outgoing } from '../channel'
 import { retryAfter } from '../http'
+import { before, cleanPicture, cleanVideo, plainName } from '../site'
 
 const HOOK = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,25})\/([\w-]{30,120})\/?$/
 
@@ -12,11 +13,29 @@ function hook(fields: Record<string, string>): string {
   return `https://discord.com/api/v10/webhooks/${id}/${token}`
 }
 
+const FILES = 10
+/** Characters of a description. */
+const ALT = 1024
+
+/** The message with its files, without what a camera or program wrote into them. */
+async function withFiles(d: Outgoing, message: Record<string, unknown>): Promise<FormData> {
+  const data = new FormData()
+  const names = d.files.map((f, n) => `${n + 1}-${plainName(f)}`)
+  data.append('payload_json', JSON.stringify({ ...message, attachments: d.files.map((f, id) => ({ id, filename: names[id], ...(f.alt ? { description: f.alt.slice(0, ALT) } : {}) })) }))
+  for (const [n, f] of d.files.entries()) {
+    const { bytes, type } = f.role === 'video' ? { ...(await cleanVideo(f)), type: f.type } : await cleanPicture(f)
+    data.append(`files[${n}]`, new Blob([new Uint8Array(bytes)], { type }), names[n])
+  }
+  return data
+}
+
 export default {
   hosts: ['discord.com'],
   // The key is a part of the address.
   authorize: () => ({}),
   checkFields: (f) => (HOOK.test(f.webhook) ? null : 'The address has to look like https://discord.com/api/webhooks/…'),
+
+  check: (d) => (d.files.length > FILES ? `Discord takes ${FILES} files with a post at most, the video included.` : null),
 
   limited(a) {
     if (a.status !== 429) return undefined
@@ -35,7 +54,9 @@ export default {
 
   async send(line, d) {
     // wait: only then does Discord say whether it was posted.
-    const { body } = await line.ask(`${hook(line.fields)}?wait=true`, { method: 'POST', json: { content: d.body, allowed_mentions: { parse: [] } } })
+    const message = { content: d.body, allowed_mentions: { parse: [] } }
+    const how = d.files.length ? { data: await before(() => withFiles(d, message)), timeout: 5 * 60_000 } : { json: message }
+    const { body } = await line.ask(`${hook(line.fields)}?wait=true`, { method: 'POST', ...how })
     if (!body?.id) throw new ChannelError('unclear', 'Discord didn’t say whether it was posted.')
     return { url: line.account.url && `${line.account.url}/${encodeURIComponent(body.id)}` }
   }

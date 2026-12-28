@@ -280,6 +280,7 @@ export const PLAY = {
   pool: ['Pool, {other}?', 'Rack them up?', 'Fancy a game of pool?', 'Loser tidies the kitchen?', 'I’ve been practising my break', 'Best of three at the table?', 'I’ll even let you start', 'The cue is calling, {other}'],
   pingpong: ['Ping-pong, {other}?', 'Ping?', 'First to eleven?', 'I’ve got the good bat', 'Want to lose at ping-pong?', 'Quick match?', 'The table’s free!', 'My serve is dangerous today'],
   foosball: ['Table football, {other}?', 'Two against… well, one?', 'No spinning the rods!', 'First to ten?', 'I’ll take the red ones', 'The keeper’s warmed up', 'Fancy a match, {other}?', 'Loser oils the rods'],
+  airhockey: ['Air hockey, {other}?', 'First to seven?', 'Fancy a match, {other}?', 'I’ll take the left goal', 'Mind your fingers!'],
   yes: ['You’re on!', 'Pong!', 'Finally, a challenge', 'Prepare to lose', 'One game. Or five', 'I’ll get my lucky bat', 'Sure!', 'I thought you’d never ask'],
   no: ['Maybe later', 'I’m still sore from last time', 'Not now, sorry', 'I’d only win again', 'After this, okay?', 'My wrist says no', 'Ask me in an hour', 'I retired undefeated'],
   won: ['Yes! Champion!', 'Too easy', 'Did everybody see that?', 'Rematch? I have time', 'Pure skill. And some luck', 'I’d like to thank the table', 'Good game!', 'And that’s how it’s done'],
@@ -381,6 +382,10 @@ export const DECORATE = {
     none: 'None, only move things',
     upTo: 'Up to {n}',
     hint: 'It never buys furniture people work with.'
+  },
+  style: {
+    label: 'Style',
+    any: 'What suits the studio'
   },
   looking: 'Looking for a layout…',
   another: 'Another one',

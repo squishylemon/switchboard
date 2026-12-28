@@ -38,7 +38,7 @@ export default {
   counts: 'graphemes',
   format: 'plain',
   options: [
-    { key: 'visibility', label: 'Who can see it', kinds: ['post', 'video'], type: 'choice', preset: 'public', choices: [{ value: 'public', label: 'Everybody' }, { value: 'unlisted', label: 'Everybody, but not in the public timelines' }, { value: 'private', label: 'Only followers' }] },
+    { key: 'visibility', label: 'Who can see it', kinds: ['post', 'video'], type: 'choice', seen: true, preset: 'public', choices: [{ value: 'public', label: 'Everybody' }, { value: 'unlisted', label: 'Everybody, but not in the public timelines' }, { value: 'private', label: 'Only followers' }] },
     { key: 'warning', label: 'Content warning', help: 'Shown instead of the text until somebody opens it. It counts as part of the length.', kinds: ['post', 'video'], type: 'text', optional: true }
   ],
   files: [

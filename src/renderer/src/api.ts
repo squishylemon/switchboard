@@ -1,11 +1,13 @@
 import type { Plan } from '../../shared/arrange'
 import type { Gift } from '../../shared/gifts'
 import type { Answer, Candidate, CarMods, CarSpec, Feedback, FiledNote, Hours, Item, Job, Live, LookSpec, NetEntry, NotesAsk, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
+import type { Pet, PetBack, PetHead, PetNeck } from '../../shared/pets'
+import type { HouseFront, Lot, Sign, SignPlace } from '../../shared/plot'
 import type { Problem } from '../../shared/storyboard'
 import type { VideoBoard, VideoEntry, VideoPicture, VideoProgress, VideoResult } from '../../shared/video'
 import type { ChannelId, ConsentOffer, DraftFile, DraftInput, GroupKind, GroupText, Mode, OutreachState, OutreachTask, ReportDiff, Role } from '../../shared/outreach'
 import type {
-  AccountView, AppInfo, BackgroundTask, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionQueue, SessionRuntime, SessionSummary, Settings, SlashCommand, TaskShell, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AppInfo, BackgroundTask, ConnectorInput, EditAction, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionQueue, SessionRuntime, SessionSummary, Settings, SlashCommand, Spelling, TaskShell, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -135,6 +137,26 @@ export const api = {
     arrange: (office: string, plan: Plan) => call<Placed[]>('office:arrange', office, plan),
     /** Back to the layout from before. Gives back what the décor brought in. */
     undoArrange: (office: string) => call<number>('office:undoArrange', office),
+    /** Put up a sign, change it, or take it down (null). Changing only its letters or light is free. The next one is the text of all signs; '' is the studio's name. */
+    sign: (office: string, place: SignPlace, sign: Sign | null) => call<void>('office:sign', office, place, sign),
+    signText: (office: string, text: string) => call<void>('office:signText', office, text),
+    /** What was paid for once is free to choose again: fronts, surfaces and markings. */
+    front: (office: string, id: HouseFront) => call<void>('office:front', office, id),
+    lotLevel: (office: string) => call<void>('office:lotLevel', office),
+    lotLook: (office: string, look: Partial<Pick<Lot, 'surface' | 'marking' | 'paint'>>) => call<void>('office:lotLook', office, look),
+    lotShow: (office: string, car: Lot['show']) => call<void>('office:lotShow', office, car),
+    /** `sign`: a bay sign's id in `items`. `who`: a worker, YOU, MANAGER, VISITORS or nobody. */
+    bay: (office: string, sign: string, who: string | null) => call<void>('office:bay', office, sign, who),
+    restyle: (office: string, id: string, style: string) => call<void>('office:restyle', office, id, style),
+    /** Gives the plaque that now hangs on the wall. */
+    plaque: (office: string, style: string) => call<Placed>('office:plaque', office, style),
+    favourite: (office: string, item: string, on: boolean) => call<void>('office:favourite', office, item, on),
+    adopt: (office: string, pet: Pick<Pet, 'kind' | 'coat' | 'name'>) => call<Pet>('office:adopt', office, pet),
+    /** Null takes an accessory off. */
+    pet: (office: string, id: string, patch: { name?: string; coat?: number; neck?: PetNeck | null; head?: PetHead | null; back?: PetBack | null; away?: boolean }) => call<void>('office:pet', office, id, patch),
+    /** Says whether it counted towards a heart. */
+    pat: (office: string, id: string, who: string) => call<boolean>('office:pat', office, id, who),
+    sellPet: (office: string, id: string) => call<void>('office:sellPet', office, id),
     /** Buy a present (a key of PRESENT in shared/gifts.ts) for a worker or 'manager'. It's under the tree then; state's `gifts` has them all. */
     buyGift: (office: string, present: string, to: string) => call<Gift>('office:buyGift', office, present, to),
     /** Hand one over, or open one of the player's. Says what's in it, and whether it's `loved`. */
@@ -211,8 +233,14 @@ export const api = {
      * and when the user agrees, call it again with the same lines and `stamp`.
      */
     setPages: (project: string, lines: string[], stamp?: string) => call<{ text: string; stamp: string } | null>('outreach:pages', project, lines, stamp),
+    /** What the two begin by themselves (OutreachState.duty), and how often devlogs come. */
+    duty: (project: string, patch: { marketing?: boolean; support?: boolean; every?: number }) => call<void>('outreach:duty', project, patch),
+    /** Choose the program whose window may be in pictures, in a file window; false: none any more. */
+    program: (project: string, choose: boolean) => call<void>('outreach:program', project, choose),
     /** Let "auto" go on after Connection.autoPaused. */
     resume: (project: string, connection: string) => call<void>('outreach:resume', project, connection),
+    /** Who can see videos that go out by themselves on this connection: a value of seenOption. */
+    videoSeen: (project: string, connection: string, who: string) => call<void>('outreach:videoSeen', project, connection, who),
     aiNote: (project: string, connection: string, on: boolean) => call<void>('outreach:aiNote', project, connection, on),
     /** A draft by the user. Gives its id. */
     add: (project: string, draft: DraftInput) => call<string>('outreach:add', project, draft),
@@ -323,5 +351,13 @@ export const api = {
   /** The version before an update that was just installed ('' when it isn't known). Null: no update, or already asked. */
   updatedFrom: () => call<string | null>('update:from'),
   startDictation: () => call<void>('dictation:start'),
+  spelling: {
+    get: () => call<Spelling>('spelling:get'),
+    /** Words that nobody has to add: names of projects and people. */
+    names: (names: string[]) => call<void>('spelling:names', names),
+    learn: (word: string) => call<void>('spelling:learn', word)
+  },
+  /** Do this in the text field that has the focus. */
+  edit: (action: EditAction, word?: string) => call<void>('edit:do', action, word),
   onEvent: (cb: (ev: MainEvent) => void) => window.switchboard.onEvent(cb)
 }

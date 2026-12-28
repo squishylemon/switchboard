@@ -10,6 +10,7 @@ import { LAMPS, LIVE } from './furniture-more'
 import { drawModel } from './props'
 import { drawRack, type Net } from './rack'
 import { drawSeasonSky } from './seasons'
+import { craftedLamp } from './plotArt'
 import type { Lamp } from './world'
 
 type G = CanvasRenderingContext2D
@@ -342,8 +343,8 @@ export function drawCard(g: G, x: number, y: number, w: Worker | undefined): voi
   r(g, x - 1, y - 1, 7, 9, C.line); r(g, x, y, 5, 7, '#ffffff'); r(g, x, y, 5, 2, ink(w)); r(g, x + 1, y + 3, 3, 1, '#9c8a68'); r(g, x + 1, y + 5, 2, 1, '#9c8a68')
 }
 
-/** The light something gives off at night, or null. (x, y) is the top-left corner of its sprite. */
-export function lampOf(p: Placed, x: number, y: number, s: Scene): Lamp | null {
+/** The light something gives off at night, or null. (x, y) is the top-left corner of its sprite, `w` its width. */
+export function lampOf(p: Placed, x: number, y: number, s: Scene, w = 16): Lamp | null {
   switch (p.item) {
     case 'lamp': return { x: x + 7, y: y + 14, r: 70, a: 0.85 }
     case 'neon': return { x: x + 32, y: y + 12, r: 60, a: 0.8 }
@@ -360,7 +361,7 @@ export function lampOf(p: Placed, x: number, y: number, s: Scene): Lamp | null {
     case 'pinball': return { x: x + 8, y: y + 20, r: 36, a: 0.7 }
     case 'phonebooth': return { x: x + 8, y: y + 18, r: 30, a: 0.65 }
   }
-  return LAMPS[p.item]?.(p, x, y, s) ?? null
+  return LAMPS[p.item]?.(p, x, y, s) ?? craftedLamp(p, x, y, w, s.t, s.still)
 }
 
 /* ---------- Small signs above people's heads ---------- */

@@ -15,12 +15,15 @@ import { dataDir } from '../paths'
 import { store } from '../store'
 import { madeDir, type VideoShelf } from '../video/shelf'
 import { ProjectOutreach } from './project'
+import type { DutyWorld } from './duty'
 import { forget, lock, noVault, unlock } from './vault'
 import type { Sessions } from './work'
 
 export interface OutreachOptions {
   /** For the work on reports. */
   sessions?: Sessions
+  /** For what Marketing and Support begin by themselves. */
+  duty?: DutyWorld
   open?(url: string): unknown
   copy?(text: string): void
   /** Leads requests somewhere else. Only for tests: nothing in the app sets it. */
@@ -68,6 +71,9 @@ export class Outreach {
         },
         begin: () => this.begin(),
         sessions: this.options.sessions,
+        duty: this.options.duty,
+        taken: () => [...this.open.values()].flatMap((p) => p.duty.workers()),
+        windowShot: (paths) => this.videos?.fromWindow(id, paths) ?? false,
         to: this.options.to
       })
       this.open.set(id, o)
@@ -186,6 +192,11 @@ export class Outreach {
   /** Something changed in a session that works on something from outside. */
   session(rt: SessionRuntime): void {
     for (const o of this.open.values()) if (o.session(rt)) return
+  }
+
+  /** The same for a session of Marketing or Support that began by itself. */
+  own(sessionId: string): void {
+    for (const o of this.open.values()) if (o.duty.follow(sessionId)) return
   }
 
   /** The files in the drafts of every project, whatever became of them. Null when one of the projects can't be read. */

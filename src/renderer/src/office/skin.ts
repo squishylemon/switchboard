@@ -76,6 +76,8 @@ const ROWS = {
   home: ['....rr....', '...rrrr...', '..rrrrrr..', '.rrrrrrrr.', 'rrrrrrrrrr', '.pppppppp.', '.ppwwpbbp.', '.ppwwpbbp.', '.ppwwpppp.'],
   zoomin: ['..mmmm...', '.mxxxxm..', 'mxxiixxm.', 'mxiiiixm.', 'mxxiixxm.', '.mxxxxmm.', '..mmmmwww', '......www'],
   eye: ['...iiiii...', '.iixxxxxii.', 'ixxxbbbxxxi', 'ixxxbkbxxxi', '.iixbbbxii.', '...iiiii...'],
+  heart: ['.rr..rr.', 'rRRrrrrr', 'rRrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...'],
+  noheart: ['.PP..PP.', 'PppPPppP', 'PppppppP', 'PppppppP', '.PppppP.', '..PppP..', '...PP...'],
   check: ['......gg', '.....ggg', 'gg..ggg.', 'gggggg..', '.gggg...', '..gg....']
 } satisfies Record<string, string[]>
 export type IconName = keyof typeof ROWS

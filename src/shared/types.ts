@@ -180,6 +180,30 @@ export interface Settings {
   autoUpdateClaude: boolean
   /** An office for each project, and each session without one, or one for everything. */
   officeMode: OfficeMode
+  /** Underline misspelled words in text fields. */
+  spellCheck: boolean
+  /** The language they're checked in, such as 'en-GB'. '' for the computer's own ones. */
+  spellLanguage: string
+}
+
+/** What there is to check spelling with. The lists are empty on macOS, which finds the language by itself. */
+export interface Spelling {
+  available: string[]
+  /** What '' in `spellLanguage` stands for on this computer. */
+  system: string[]
+  /** Dictionaries that couldn't be downloaded. */
+  missing: string[]
+}
+
+export type EditAction = 'cut' | 'copy' | 'paste' | 'selectAll' | 'replace'
+
+/** A right click in a text field. `word`: the misspelled word there, or ''. */
+export interface FieldMenu {
+  x: number
+  y: number
+  word: string
+  suggestions: string[]
+  can: Record<Exclude<EditAction, 'replace'>, boolean>
 }
 
 export type UpdateChannel = 'stable' | 'nightly'
@@ -602,6 +626,9 @@ export type MainEvent =
   /** Something to say in the window, for a few seconds. */
   | { type: 'notice'; text: string }
   | { type: 'info'; info: AppInfo }
+  | { type: 'fieldMenu'; menu: FieldMenu }
+  /** A dictionary couldn't be downloaded, or is there after all. */
+  | { type: 'spelling' }
   | { type: 'accounts'; accounts: AccountView[] }
   | { type: 'sessions'; sessions: SessionSummary[] }
   | ({ type: 'projects' } & ProjectList)

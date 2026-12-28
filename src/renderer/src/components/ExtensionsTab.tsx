@@ -292,7 +292,7 @@ function FindPlugins({ installed, busy }: { installed: PluginInfo[]; busy: boole
     <>
       <div className="search ext-search">
         <Search size={14} />
-        <input placeholder="Find a plugin to install" aria-label="Find a plugin to install" value={query} onFocus={() => setActive(true)} onChange={(e) => setQuery(e.target.value)} />
+        <input spellCheck={false} placeholder="Find a plugin to install" aria-label="Find a plugin to install" value={query} onFocus={() => setActive(true)} onChange={(e) => setQuery(e.target.value)} />
         {state === 'loading' && <LoaderCircle size={14} className="spin" />}
       </div>
       {active && found && (

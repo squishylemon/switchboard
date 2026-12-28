@@ -1,9 +1,10 @@
 // What an office keeps on disk, and how files from older versions become today's.
+import { wholeExtras } from './officeExtras'
 import type { Arranged } from '../shared/arrange'
 import type { Gift } from '../shared/gifts'
 import { LEGENDS } from '../shared/legends'
 import {
-  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, NINE_TO_FIVE, NO_MODS, NOTES, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
+  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, meet, NINE_TO_FIVE, NO_MODS, NOTES, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
   type CarSpec, type Job, type Manager, type OfficeState, type Own, type Placed, type RepoEdit, type Worker
 } from '../shared/office'
 
@@ -45,11 +46,11 @@ const OLD_SCALE = 50
 export const hourOf = (t: number): number => Math.floor(t / HOUR) * HOUR
 
 const pebble = (color: number): CarSpec => ({ kind: 'hatch', color, extra: 'none', model: 'pebble', mods: NO_MODS })
-const newManager = (): Manager => ({ feedback: [], papers: 0, filed: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, paid: 0, wish: { ...CLAUDES_DESK, toys: [] }, bought: ['mug'], car: pebble(5), pay: null, kept: [], shelf: [], garage: [], boughtAt: 0, carAt: 0 })
+const newManager = (): Manager => ({ feedback: [], papers: 0, filed: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, ahead: 0, paid: 0, wish: { ...CLAUDES_DESK, toys: [] }, bought: ['mug'], car: pebble(5), pay: null, kept: [], shelf: [], garage: [], boughtAt: 0, carAt: 0 })
 
 export function fresh(now: number): Saved {
   return {
-    version: 2, founded: 0, name: '', funds: 0, delivery: 0, level: 0, earned: 0, incomeAt: now + PAYDAY, rent: 0, loan: 0, payday: { every: PAYDAY, next: now + PAYDAY }, hours: NINE_TO_FIVE, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
+    version: 2, founded: 0, name: '', funds: 0, delivery: 0, level: 0, earned: 0, incomeAt: now + PAYDAY, rent: 0, rentAhead: 0, loan: 0, payday: { every: PAYDAY, next: now + PAYDAY }, hours: NINE_TO_FIVE, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
     items: [], workers: [], hired: 0, you: { ...rollLook(dice(1)), hair: 0, style: 'short', skin: 0, outfit: 'overalls', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }, mine: { wish: PLAIN, bought: [], car: pebble(1) },
     manager: newManager(), jobs: [], news: [], days: {}, ownDesks: true, sessions: [], countedTo: now, seen: [], left: [], hour: { at: hourOf(now), by: {} },
     notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], undo: null, gifts: { years: [], list: [] }
@@ -68,7 +69,7 @@ function wholeWorker(w: Worker, old: boolean): Worker {
     ...w,
     car: wholeCar(w.car ?? firstCar(dice(seed))),
     wish: { ...rollWorkspace(seed, w.role, w.traits ?? []), ...w.wish },
-    raise: w.raise ?? null, askedAt: w.askedAt ?? 0, askedWon: w.askedWon ?? 0, morale: w.morale ?? null, awards: (w.awards ?? []).slice(-MAX_AWARDS), won: w.won ?? 0, filed: w.filed ?? 0,
+    ahead: w.ahead ?? 0, raise: w.raise ?? null, askedAt: w.askedAt ?? 0, askedWon: w.askedWon ?? 0, morale: w.morale ?? null, awards: (w.awards ?? []).slice(-MAX_AWARDS), won: w.won ?? 0, filed: w.filed ?? 0,
     // What they've worked with wasn't written down: a guess from the files they changed.
     range: w.range ?? Array.from({ length: Math.min(6, Math.floor((w.files ?? 0) / 8)) }, (_, i) => `before ${i + 1}`)
   }
@@ -95,6 +96,7 @@ function wholeManager(raw: any, or: Manager, old: boolean): Manager {
 
 /** What came with round two: the network, and what people tell each other. Whatever doesn't fit any more goes. */
 function together(raw: any): Pick<Saved, 'items' | 'notes' | 'bonds' | 'chat' | 'network' | 'legends' | 'edits' | 'gifts'> {
+  meet(raw.items ?? [])
   const items = withBasics(raw.items ?? [], raw.tier ?? 0)
   const people = new Set((raw.workers ?? []).map((w: Worker) => w.id))
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : [])
@@ -144,12 +146,12 @@ const editsBefore = (j: Job): SavedEdit[] => (j.files ?? []).map((f) => ({ at: j
 export function asSaved(raw: any, now: number, sessions: string[]): Saved {
   const base = fresh(now)
   const old = raw.version !== 2
-  const { overhead: _o, weeks: _w, incomes: _i, ...kept } = raw
+  const { overhead: _o, weeks: _w, incomes: _i, sign: _s, front: _f, lot: _l, pets: _p, favourites: _v, plaques: _q, ...kept } = raw
   const d: Saved = {
     ...base, ...kept, version: 2,
     workers: (raw.workers ?? []).map((w: Worker) => wholeWorker(w, old)),
     jobs: (raw.jobs ?? []).map((j: Job) => ({ ...j, models: j.models ?? [], images: j.images ?? [] })),
-    ...together(raw),
+    ...together(raw), ...wholeExtras(raw),
     mine: whole(raw.mine, base.mine),
     manager: wholeManager(raw.manager, base.manager, old)
   }

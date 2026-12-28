@@ -103,7 +103,7 @@ export default function ProjectDialog() {
         <div className="dialog-body">
           <div className="field">
             <label htmlFor="project-name">Name</label>
-            <input id="project-name" ref={nameInput} className={`input ${error?.in === 'name' ? 'invalid' : ''}`} value={name} maxLength={100} onChange={(e) => { setName(e.target.value); setError(null) }} />
+            <input id="project-name" spellCheck={false} ref={nameInput} className={`input ${error?.in === 'name' ? 'invalid' : ''}`} value={name} maxLength={100} onChange={(e) => { setName(e.target.value); setError(null) }} />
             {problem('name')}
           </div>
 

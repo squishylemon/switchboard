@@ -71,7 +71,7 @@ export default function Sidebar() {
       <div className="sidebar-search">
         <label className="search">
           <Search size={14} />
-          <input placeholder="Search sessions" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search sessions" />
+          <input spellCheck={false} placeholder="Search sessions" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search sessions" />
         </label>
       </div>
 

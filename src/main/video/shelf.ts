@@ -4,13 +4,13 @@
 //   videos/<project>/made/<video>/      a finished video with its thumbnail and captions
 //   videos/<project>/project.json       the project's pictures, and when the Marketer made videos
 //   video-pictures/<ref>.<ending>       the pictures themselves (see pictures.ts), shared by all projects
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CHANNELS } from '../../shared/channels'
 import { canEdit, type ChannelInfo, type Draft, type DraftFile, type DraftInput, type DraftKind } from '../../shared/outreach'
-import { checkStoryboard, isPictureRef, shownIn, tooFast, type PictureRef, type Problem, type Storyboard } from '../../shared/storyboard'
+import { checkStoryboard, isPictureRef, picturesOf, shownIn, tooFast, type PictureRef, type Problem, type Storyboard } from '../../shared/storyboard'
 import type { VideoBoard, VideoEntry, VideoPicture, VideoResult } from '../../shared/video'
 import { emit } from '../events'
 import { log } from '../log'
@@ -21,12 +21,15 @@ import { dataDir, inside } from '../paths'
 import { store } from '../store'
 import { missing, type Videos } from './index'
 import { acceptPicture, pictureFile, prunePictures, readPicture } from './pictures'
+import type { Shot } from './shots'
 
 const DAY = 24 * 3600_000
 /** How many storyboards and pictures a project can have, and how many videos the Marketer can make for it a day. */
 const BOARDS = 200
 const PICTURES = 500
 export const PER_DAY = 10
+/** Pictures it can take of pages and windows for a project a day. */
+const SHOTS_PER_DAY = 60
 /** A storyboard the check would accept is much smaller. */
 const BOARD_BYTES = 200_000
 /** Videos no draft needs are kept this long, and a project's take up no more than this. */
@@ -38,7 +41,7 @@ const KEEP_PICTURES = 14 * DAY
 const FREE = 1e9
 
 /** A finished video, and what its storyboard said then. */
-interface Made extends VideoResult {
+export interface Made extends VideoResult {
   at: number
   rev: number
   description: string
@@ -58,6 +61,10 @@ interface Own {
   pictures: (VideoPicture & { at: number })[]
   /** When the Marketer began one, for the limit. */
   made: number[]
+  /** When it took pictures, for theirs. */
+  shots: number[]
+  /** What shows a program's window, or a page of a server on this computer: folders in `made`, and pictures. It never goes out unseen, so this is kept for good. */
+  windows: string[]
 }
 interface Shelf { boards: Map<string, Board>; own: Own; broken: boolean }
 
@@ -115,7 +122,7 @@ export class VideoShelf {
   }
 
   private load(project: string): Shelf {
-    const s: Shelf = { boards: new Map(), own: { pictures: [], made: [] }, broken: false }
+    const s: Shelf = { boards: new Map(), own: { pictures: [], made: [], shots: [], windows: [] }, broken: false }
     const dir = join(root(), project)
     const attempt = (file: string, take: () => void) => {
       try {
@@ -232,6 +239,37 @@ export class VideoShelf {
     return p
   }
 
+  /** Take a picture for posts and videos, and keep it with what was made. `window`: it shows a program's window. One of a server's page says so itself. */
+  async shot(project: string, name: string, window: boolean, take: () => Promise<Shot>): Promise<{ path: string; picture: VideoPicture; bytes: Buffer }> {
+    const s = this.at(project)
+    if (s.broken) throw new Error('What was made for this project can’t be read right now, so no picture is taken.')
+    s.own.shots = s.own.shots.filter((at) => at > Date.now() - DAY)
+    if (s.own.shots.length >= SHOTS_PER_DAY) throw new Error(`${SHOTS_PER_DAY} pictures were taken for this project within a day, which is the most.`)
+    s.own.shots.push(Date.now())
+    this.keepOwn(project)
+    const bytes = await take()
+    const id = `shot-${randomUUID()}`
+    const path = join(madeDir(project), id, `${name}.png`)
+    // Known before it's there: nobody can use it without that.
+    if (window || bytes.live) this.mark(project, id, createHash('sha256').update(bytes).digest('hex').slice(0, 16))
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(path, bytes)
+    return { path, picture: await this.accept(project, path, [madeDir(project)]), bytes }
+  }
+
+  private mark(project: string, ...ids: string[]): void {
+    this.at(project).own.windows.push(...ids)
+    this.keepOwn(project)
+  }
+
+  /** Whether one of these files shows a program's window or a server's page, by itself or in a video. When that can't be told, it does. */
+  fromWindow(project: string, paths: string[]): boolean {
+    const dir = madeDir(project)
+    const mine = paths.filter((p) => inside(dir, p))
+    const { own, broken } = this.at(project)
+    return mine.length > 0 && (broken || own.windows.some((id) => mine.some((p) => inside(join(dir, id), p))))
+  }
+
   /** The project's pictures, newest first. */
   used(project: string): VideoPicture[] {
     return this.at(project).own.pictures.filter((p) => pictureFile(p.ref)).map(({ at: _, ...p }) => p)
@@ -303,6 +341,7 @@ export class VideoShelf {
     if ('problems' in r) throw new Error(r.problems[0].text)
     const { storyboard } = r
     const made: Made = { ...(await this.videos.render(storyboard, { project, storyboard: b.id, to: madeDir(project) })), at: Date.now(), rev: b.rev, description: storyboard.description, shown: shownIn(storyboard) }
+    if (picturesOf(storyboard).some((p) => this.at(project).own.windows.includes(p))) this.mark(project, made.id)
     // It can have been changed or removed since.
     const now = this.at(project).boards.get(b.id)
     if (now) {
@@ -324,17 +363,24 @@ export class VideoShelf {
     await this.outreach.at(project).edit(d.id, {
       role: d.role, channel: d.channel, kind: d.kind, answers: d.answers, options: d.options,
       title: d.title !== null && before && before.title !== v.title ? v.title : d.title,
-      body: before && before.description !== v.description ? v.description : d.body,
-      files: filesFor(CHANNELS[d.channel], d.kind, v)
+      // A post for many channels has words and pictures of its own.
+      body: !d.group && before && before.description !== v.description ? v.description : d.body,
+      files: [...(d.group ? d.files.filter((f) => f.role === 'image') : []), ...filesFor(CHANNELS[d.channel], d.kind, v)]
     }, v.shown)
   }
 
-  /** What a draft with its last video would be. `more`: what the Marketer wrote for this channel. */
-  draftFor(project: string, id: string, channel: string, more: { title?: string; body?: string; options?: Record<string, string> } = {}): { input: DraftInput; shown: string } {
+  /** Its last video, when that's what the storyboard says now. */
+  finished(project: string, id: string): Made {
     const b = this.find(project, id)
     const v = this.last(b)
     if (!v) throw new Error('There’s no video of this storyboard yet.')
     if (v.rev !== b.rev) throw new Error('The storyboard was changed since its video was made. Make it again first.')
+    return v
+  }
+
+  /** What a draft with its last video would be. `more`: what the Marketer wrote for this channel. */
+  draftFor(project: string, id: string, channel: string, more: { title?: string; body?: string; options?: Record<string, string> } = {}): { input: DraftInput; shown: string } {
+    const v = this.finished(project, id)
     const info = CHANNELS[channel]
     const kind = videoKind(info)
     if (!info || !kind) throw new Error(`${info?.name ?? 'This channel'} takes no videos.`)
@@ -366,7 +412,7 @@ export class VideoShelf {
       const now = Date.now()
       for (const project of readdirSync(root())) {
         const gone = !store.data.projects.some((p) => p.id === project)
-        const s = gone ? { boards: new Map<string, Board>(), own: { pictures: [], made: [] }, broken: false } as Shelf : this.at(project)
+        const s = gone ? { boards: new Map<string, Board>(), own: { pictures: [], made: [], shots: [], windows: [] }, broken: false } as Shelf : this.at(project)
         if (s.broken) { sure = false; continue }
         this.cleanVideos(project, s, needed, now, gone)
         if (gone) {

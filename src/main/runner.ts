@@ -14,6 +14,7 @@ import { mcpConfigFile, projectKey } from './mcp'
 import { imageUrl } from './media'
 import { LEFT, type Studio } from './officeTeam'
 import { MessageQueue, type StoredMessage } from './queue'
+import { endOwnWork, ownAnswer, ownSpec, ownWorkOf } from './ownWork'
 import { homeOf, isOutside, LOCKED_ENV, LOCKED_HOOKS, lockDown, markOutside, outsideHook } from './outside'
 import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, tooDeep, toTokenUsage, type ToolCallInfo } from './sessions'
@@ -43,6 +44,8 @@ interface SendHow {
   account?: string
   /** It may start the session, though that has an id already. */
   fresh?: boolean
+  /** Switchboard starts it by itself, for one job (see ownWork.ts). */
+  own?: boolean
 }
 
 /** Trimmed, de-duplicated permission rules; anything that isn't a rule is left out. */
@@ -172,6 +175,8 @@ export class SessionRunner {
   private wasWaiting = false
   /** Something changed in a session that works on something from outside. */
   onOutside: ((rt: SessionRuntime) => void) | null = null
+  /** Something changed in any other session. */
+  onOwn: ((sessionId: string) => void) | null = null
   /** The studio follows along, and gives office sessions their team. */
   office: Studio | null = null
 
@@ -280,6 +285,7 @@ export class SessionRunner {
     this.follow((o) => o.runtime(l.runtime))
     this.queue.follow(l.sessionId, this.working(l))
     if (l.runtime.outside) this.onOutside?.(l.runtime)
+    else this.onOwn?.(l.sessionId)
     this.lookBusy()
   }
 
@@ -631,6 +637,11 @@ export class SessionRunner {
     return strategy !== 'message-least-used' && sticky && this.accounts.usable(sticky) && !limited(sticky) ? sticky : others()
   }
 
+  /** Whether it goes on by itself, after a usage limit. */
+  goesOn(sessionId: string): boolean {
+    return !!this.continuer.get(sessionId)
+  }
+
   /** Ask how much of these accounts is used, because one of them is needed. The window says so meanwhile. */
   private async recheck(sessionId: string | null, accs: Account[]): Promise<void> {
     const asked = this.accounts.recheck(accs.map((a) => a.id))
@@ -694,6 +705,8 @@ export class SessionRunner {
       return sessionId
     }
 
+    // The user writes in it, so from now on it's theirs.
+    if (!auto && !how.own) endOwnWork(sessionId)
     const acc = account
     const sticky = store.data.sessionAccounts[sessionId]
     if (req.accountId && req.accountId !== acc.id) {
@@ -714,7 +727,7 @@ export class SessionRunner {
     l.cwd = req.cwd
     this.follow((o) => o.bind(sessionId, l.cwd, isNew && !!req.office))
     if (req.office) this.follow((o) => o.assign(sessionId, true))
-    const spec: SpawnSpec = {
+    let spec: SpawnSpec = {
       accountId: acc.id,
       cwd: l.cwd,
       sessionId,
@@ -729,6 +742,7 @@ export class SessionRunner {
       mcpConfig: mcpConfigFile(acc.dir, l.cwd),
       office: this.ask((o) => o.team(sessionId), null)?.key ?? null
     }
+    if (ownWorkOf(sessionId)) spec = ownSpec(spec)
     const { content, display } = buildUserContent(req.text, req.attachments ?? [])
     this.ensureProcess(l, spec, claude)
     this.keepMode(l)
@@ -750,7 +764,7 @@ export class SessionRunner {
   private sameSpec(a: SpawnSpec, b: SpawnSpec): boolean {
     return a.accountId === b.accountId && a.cwd === b.cwd && a.sessionId === b.sessionId && (a.model ?? '') === (b.model ?? '') &&
       (a.effort ?? '') === (b.effort ?? '') && (a.permissionMode ?? '') === (b.permissionMode ?? '') &&
-      (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n') &&
+      !!a.restricted === !!b.restricted && (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n') &&
       !!a.fast === !!b.fast
   }
 
@@ -1061,9 +1075,10 @@ export class SessionRunner {
     store.data.sessionAccounts[l.sessionId] = next.id
     store.save()
     this.notice(l, `“${this.label(from)}” ${why}${resets}. Continuing on “${next.label}”.`, 'warn')
-    const spec: SpawnSpec = {
+    let spec: SpawnSpec = {
       ...proc.spec, permissionMode: this.modeOf(l), accountId: next.id, resume: true, instructionsFile: instructionsFile(l.sessionId, l.cwd), mcpConfig: mcpConfigFile(next.dir, l.cwd)
     }
+    if (ownWorkOf(l.sessionId)) spec = ownSpec(spec)
     proc.close()
     l.proc = this.spawn(l, spec, claude)
     l.sawOutput = false
@@ -1351,7 +1366,7 @@ export class SessionRunner {
         log({ kind: 'warn', procId: proc.id, sessionId: l.sessionId, summary: `Office: ${(e as Error).message}` })
         answer = this.office?.broken?.(String(req.callback_id), req.input) ?? {}
       }
-      answer = this.hookInBypass(l, req.input, answer)
+      answer = this.hookInBypass(l, req.input, ownAnswer(l.sessionId, req.input, answer))
       const reply = () => { if (proc.alive) proc.respond(m.request_id, answer, !Object.keys(answer).length) }
       // Before a command that can change files, the studio takes a short look at how they are.
       const look = this.ask((o) => o.before?.(l.sessionId, String(req.callback_id), req.input) ?? null, null)

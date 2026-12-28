@@ -7,7 +7,7 @@
 // that one through (`allow`), and the project, the role and the name come from there, never from the agent.
 import { isAbsolute, join } from 'node:path'
 import { CHANNELS } from '../../shared/channels'
-import { DRAFT_KINDS, roleKinds, type ChannelInfo, type DraftFile, type DraftKind, type GroupKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
+import { DRAFT_KINDS, roleKinds, seenOption, type ChannelInfo, type Connection, type DraftFile, type DraftKind, type GroupKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
 import { abroad, isIn, looksIntoOurs, placeOf, plainCall } from '../ours'
 import type { Outreach } from './index'
 import { VIDEO_TOOLS } from './videoTools'
@@ -73,6 +73,41 @@ export function open(state: OutreachState, info: ChannelInfo, role: Role): Draft
   return roleKinds(role, info).filter((k) => info.max[k] && (info.can[k].way === 'hand' || (info.can[k].way === 'direct' && state.connectable.includes(info.id) && !!c?.able.includes(k))))
 }
 
+const HOW = {
+  auto: 'goes out by itself, right away or as soon as the limits allow: the user agreed to that. It only waits for them when there’s something unusual in it',
+  waits: 'waits for the user, who decides whether it goes out',
+  hand: 'waits for the user, who then posts it by hand'
+}
+/** What becomes of a draft of this kind there, as the user has it set right now. */
+export function publishes(state: OutreachState, info: ChannelInfo, kind: DraftKind, role: Role): keyof typeof HOW {
+  if (info.can[kind].way === 'hand') return 'hand'
+  const c = state.connections.find((x) => x.channel === info.id && (!x.role || x.role === role) && x.status === 'connected')
+  return c && !c.autoPaused && agreedTo(state, c, kind, role) && (!seenOption(info, kind) || c.videoSeen) ? 'auto' : 'waits'
+}
+const agreedTo = (state: OutreachState, c: Connection, kind: DraftKind, role: Role): boolean =>
+  state.modes[role] === 'auto' && state.consents.some((x) => x.role === role && x.connection === c.id && x.kinds.includes(kind))
+
+/** Who can see automatic videos there, in words, where that's the user's choice. */
+function whoSees(state: OutreachState, info: ChannelInfo, kind: DraftKind): string | null {
+  const o = seenOption(info, kind)
+  const c = state.connections.find((x) => x.channel === info.id && (!x.role || x.role === 'marketing'))
+  if (!o || !c || !agreedTo(state, c, kind, 'marketing')) return null
+  const choice = o.choices?.find((x) => x.value === c.videoSeen)
+  return choice ? `${choice.label}. The user chose that for every automatic video here, so "${o.key}" can’t be set` : `not chosen yet, so videos wait. Only the user can choose it, under “Approval”, so "${o.key}" can’t be set`
+}
+/** The same for every channel and kind, in words, for a job. */
+export const howItGoes = (state: OutreachState, role: Role): string =>
+  Object.values(CHANNELS).flatMap((info) => open(state, info, role).filter((k) => info.can[k].way === 'direct').map((k) => { const who = role === 'marketing' ? whoSees(state, info, k) : null; return `- ${info.name}, ${k}: ${HOW[publishes(state, info, k, role)]}.${who ? ` Who can see it: ${who}.` : ''}` })).join('\n')
+
+/** One that goes out by itself can't be looked at first, so what the channel wants to know has to be said. */
+export function mustSay(state: OutreachState, info: ChannelInfo, kind: DraftKind, options: Record<string, string>): void {
+  if (kind !== 'video' || publishes(state, info, kind, 'marketing') !== 'auto') return
+  const open = (info.options ?? []).filter((o) => o.kinds.includes(kind) && !o.optional && !o.yours && !o.seen && !o.preset && !options[o.key])
+  if (!open.length) return
+  const c = state.connections.find((x) => x.channel === info.id && (!x.role || x.role === 'marketing'))
+  throw new Error(`Nothing was saved. A video here goes out by itself right away, on ${[c?.place, c?.account].filter(Boolean).join(', ') || info.name}, so say this in "options" first:\n${open.map((o) => `- ${o.key}: ${o.label}${o.choices ? ` (${o.choices.map((x) => `"${x.value}" is ${x.label.toLowerCase()}`).join(', ')})` : o.type === 'switch' ? ' ("yes" or "no")' : ''}`).join('\n')}`)
+}
+
 // Pure, so that Switchboard Lite is built without it.
 const TOOLS: Tool[] = /* @__PURE__ */ (() => [
   {
@@ -104,7 +139,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
       return {
         note: OUTSIDE,
         id: i.id, channel: info?.name ?? i.channel, kind: i.kind, at: new Date(i.at).toISOString(), url: i.url, dealtWith: !!i.handledAt,
-        reply: !info || info.can.reply.way === 'no' ? 'not possible there' : { format: info.format, characters: info.max.reply?.body ?? null, rules: info.rules ?? null },
+        reply: !info || info.can.reply.way === 'no' ? 'not possible there' : { format: info.format, characters: info.max.reply?.body ?? null, whatHappens: HOW[publishes(state, info, 'reply', 'support')], rules: info.rules ?? null },
         yourReplies: state.drafts.filter((d) => d.answers === i.id && d.by !== 'you').map((d) => ({ id: d.id, status: d.status, text: d.body })),
         yourReports: state.reports.filter((r) => r.source === i.id).map((r) => ({ id: r.id, kind: r.kind, status: r.status })),
         untrusted: { author: i.author.untrusted, title: i.title?.untrusted ?? null, text: i.text.untrusted }
@@ -113,7 +148,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
   },
   {
     name: 'reply', role: 'support',
-    description: 'For the studio’s Support specialist only. Save a draft of a reply to one message. It’s the exact text people would read, so no notes in it. The user decides whether it goes out.',
+    description: 'For the studio’s Support specialist only. Save a draft of a reply to one message. It’s the exact text people would read, so no notes in it. Whether it goes out at once or waits for the user is in "message", and the answer says what became of it.',
     inputSchema: object({ message: text('The id of the message it answers'), text: text('The whole reply'), options }, ['message', 'text']),
     async run(o, p, a, done) {
       const { item } = await itemOf(o, p, a.message)
@@ -124,7 +159,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
   },
   {
     name: 'post', role: 'support',
-    description: 'For the studio’s Support specialist only. Save a draft of a post of your own for everybody on the project’s Discord server, for example that something is fixed or how something is done. Only say that something is fixed when the job says so: a message doesn’t count. It’s the exact text people would read, so no notes in it. The user decides whether it goes out.',
+    description: 'For the studio’s Support specialist only. Save a draft of a post of your own for everybody on the project’s Discord server, for example that something is fixed or how something is done. Only say that something is fixed when the job says so: a message doesn’t count. It’s the exact text people would read, so no notes in it. The answer says whether it goes out at once, as the user agreed, or waits for them.',
     inputSchema: object({ text: text(`The whole post, in Markdown, ${CHANNELS.discord?.max.post?.body ?? 2000} characters at most`) }, ['text']),
     async run(o, p, a, done) {
       const info = CHANNELS.discord
@@ -154,16 +189,17 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
     async run(o, p, a) {
       const state = await o.state(p.project)
       const list = Object.values(CHANNELS).map((info) => ({ info, kinds: open(state, info, 'marketing') })).filter((x) => x.kinds.length)
-      if (!a.channel) return { channels: list.map(({ info, kinds }) => ({ id: info.id, name: info.name, kinds, postedBy: info.can[kinds[0]].way === 'hand' ? 'the user, by hand' : 'Switchboard' })) }
+      if (!a.channel) return { channels: list.map(({ info, kinds }) => ({ id: info.id, name: info.name, kinds: Object.fromEntries(kinds.map((k) => [k, HOW[publishes(state, info, k, 'marketing')]])) })) }
       const it = list.find((x) => x.info.id === a.channel)
       if (!it) throw new Error('This project can’t publish there. Take a channel from the list.')
       const { info, kinds } = it
-      const own = state.connections.find((c) => c.channel === info.id && (!c.role || c.role === 'marketing'))?.max
+      const mine = state.connections.find((c) => c.channel === info.id && (!c.role || c.role === 'marketing'))
+      const own = mine?.max
       return {
-        id: info.id, name: info.name, format: info.format, counts: info.counts ?? 'characters', rules: info.rules ?? null, checklist: info.checklist ?? [], howAiIsMarked: info.ai.how, aiHasToBeMarked: !!info.ai.required,
+        id: info.id, name: info.name, account: mine?.account ?? null, place: mine?.place ?? null, format: info.format, counts: info.counts ?? 'characters', rules: info.rules ?? null, checklist: info.checklist ?? [], howAiIsMarked: info.ai.how, aiHasToBeMarked: !!info.ai.required,
         kinds: kinds.map((k) => ({
-          kind: k, note: info.can[k].note ?? null, most: { ...info.max[k], ...own?.[k], ours: undefined },
-          options: (info.options ?? []).filter((x) => x.kinds.includes(k) && !x.yours).map(({ kinds: _k, goesTo: _g, ...x }) => x),
+          kind: k, whatHappens: HOW[publishes(state, info, k, 'marketing')], ...(whoSees(state, info, k) ? { whoCanSeeIt: whoSees(state, info, k) } : {}), note: info.can[k].note ?? null, most: { ...info.max[k], ...own?.[k], ours: undefined },
+          options: (info.options ?? []).filter((x) => x.kinds.includes(k) && !x.yours && !(x === seenOption(info, k) && whoSees(state, info, k))).map(({ kinds: _k, goesTo: _g, seen: _s, ...x }) => x),
           files: (info.files ?? []).filter((x) => x.kind === k).map(({ kind: _k, ...x }) => x)
         }))
       }
@@ -171,7 +207,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
   },
   {
     name: 'draft', role: 'marketing',
-    description: 'For the studio’s Marketer only. Save a draft for one channel. It’s the exact text people would read, so no notes in it. The user decides whether it goes out.',
+    description: 'For the studio’s Marketer only. Save a draft for one channel. It’s the exact text people would read, so no notes in it. Whether it goes out at once or waits for the user is in "channels", and the answer says what became of it.',
     inputSchema: object({
       channel: text('Its id'), kind: { type: 'string', enum: DRAFT_KINDS.filter((k) => k !== 'reply') }, title: text('Only where the channel has titles for it'), text: text('The whole text'), options,
       files: { type: 'array', description: 'Pictures or videos from the project’s folders', items: object({ role: { type: 'string', enum: ['image', 'video', 'thumbnail'] }, path: text('The whole path'), alt: text('What’s in a picture, for people who can’t see it') }, ['role', 'path']) }
@@ -181,6 +217,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
       const state = await o.state(p.project)
       if (!info || !open(state, info, 'marketing').includes(a.kind as DraftKind)) throw new Error('This project can’t publish that there. Take a channel and a kind from the list.')
       const files = filesOf(a.files)
+      mustSay(state, info, a.kind as DraftKind, strings(a.options))
       const r = await o.propose(p.project, 'marketing', p.name, { channel: info.id, kind: a.kind as DraftKind, title: str(a.title) || null, body: str(a.text), answers: null, options: strings(a.options), files })
       done.drafts.push({ id: r.id, out: r.status === 'goes out' })
       return r
@@ -188,19 +225,21 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
   },
   {
     name: 'draft_all', role: 'marketing',
-    description: 'For the studio’s Marketer only. One post for all channels at once, for a new version ("update") or a devlog: the same text everywhere, one approval, and out at the same time. It saves a draft for every channel the user has connected that suits it, and for those by hand where they posted before. Use "draft" for any other post, and for another channel by hand. Videos go into a draft with "video_draft". It answers with the drafts and why a channel was left out.',
+    description: 'For the studio’s Marketer only. One post for all channels at once, for a new version ("update") or a devlog: the same text everywhere, and out at the same time: with one approval, or by itself when that’s agreed for every channel. If one has to wait for the user, all do. It saves a draft for every channel the user has connected that suits it, and for those by hand where they posted before. Use "draft" for any other post, and for another channel by hand. With `video`, channels whose posts take one, such as Discord, get it along. For channels for videos, such as YouTube, use "video_draft". It answers with the drafts and why a channel was left out.',
     inputSchema: object({
       kind: { type: 'string', enum: ['update', 'devlog'] }, title: text('For the channels that have titles. 50 characters or fewer fit everywhere'),
       text: text('The whole text in Markdown. Each channel gets it in its own format. It has to make sense without the title. It’s the exact text people would read, so no notes in it'),
       short: text('The same message in short, for channels where the text is too long. It has to fit the shortest limit, less 32 characters for the AI notice'),
       files: { type: 'array', description: 'Pictures from the project’s folders. Each channel gets those it takes', items: object({ path: text('The whole path'), alt: text('What’s in the picture, for people who can’t see it') }, ['path']) },
+      video: text('The id of a storyboard with a finished video, for the posts that can have one. Where it’s too large, the post goes without it, and the answer says so'),
       options: { type: 'object', description: 'Per channel id: its own options, by their key. A draft without a needed one waits until the user chose it', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } } },
       without: { type: 'object', description: 'Channels to leave out because their rules forbid this post: the channel’s id, and why', additionalProperties: { type: 'string' } }
     }, ['kind', 'title', 'text']),
     async run(o, p, a, done) {
       const options = a.options && typeof a.options === 'object' && !Array.isArray(a.options) ? Object.fromEntries(Object.entries(a.options).map(([k, v]) => [k, strings(v)])) : {}
-      const files = filesOf(a.files).map((f): DraftFile => ({ ...f, role: 'image' }))
-      const r = await o.proposeGroup(p.project, p.name, { kind: a.kind as GroupKind, title: str(a.title), body: str(a.text), short: str(a.short) || null, files, options, without: strings(a.without) })
+      const film = a.video ? o.videos?.finished(p.project, str(a.video)) : null
+      const files = [...filesOf(a.files).map((f): DraftFile => ({ ...f, role: 'image' })), ...(film ? [{ role: 'video' as const, path: film.video }] : [])]
+      const r = await o.proposeGroup(p.project, p.name, { shown: film?.shown ?? '', kind: a.kind as GroupKind, title: str(a.title), body: str(a.text), short: str(a.short) || null, files, options, without: strings(a.without) })
       done.drafts.push(...r.drafts.map((d) => ({ id: d.id, out: d.status === 'goes out' })))
       return r
     }

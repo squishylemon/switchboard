@@ -4,6 +4,7 @@ import type { Account, AccountUsage, DayStats, PermissionMode, Project, Settings
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
 import type { Waiting } from './continuing'
+import type { OwnWork } from './ownWork'
 import type { StoredQueue } from './queue'
 import type { Resetting } from './accounts'
 
@@ -22,6 +23,8 @@ interface Persisted {
   outside: Record<string, string>
   /** The permission mode each session was in last, for when it's opened again. */
   modes: Record<string, PermissionMode>
+  /** Sessions Switchboard started by itself, until the user writes in them (see ownWork.ts). */
+  ownWork: Record<string, OwnWork>
   usage: Record<string, AccountUsage>
   /** Accounts with a free reset under way: accountId → what is known of it. Nobody can start a second one meanwhile. */
   resetting: Record<string, Resetting>
@@ -66,7 +69,9 @@ const defaults = (): Persisted => ({
     updateChannel: 'stable',
     autoUpdate: true,
     autoUpdateClaude: true,
-    officeMode: 'separate'
+    officeMode: 'separate',
+    spellCheck: true,
+    spellLanguage: ''
   },
   accounts: [],
   sessionAccounts: {},
@@ -75,6 +80,7 @@ const defaults = (): Persisted => ({
   strangers: {},
   outside: {},
   modes: {},
+  ownWork: {},
   usage: {},
   resetting: {},
   continuing: {},

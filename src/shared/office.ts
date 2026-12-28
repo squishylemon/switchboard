@@ -1,9 +1,13 @@
 // The studio in the office view: what the main process keeps (money, people, jobs) and the view shows.
 // With .ts, so that plain Node can load this file for scripts/screenshots.
 import type { Arranged } from './arrange'
+import { CATALOG, isOutside, strangerOf } from './catalog/index.ts'
 import type { GiftState } from './gifts'
+import { STYLES as LOOKS } from './catalog/styles.ts'
 import { LEGENDS } from './legends.ts'
 import type { Role as OutreachRole } from './outreach'
+import type { Pet } from './pets'
+import { cantPlaceOutside, placeOf, type Front, type Lot, type Signs } from './plot.ts'
 import type { Doing } from './tools'
 import type { Effort } from './types'
 
@@ -21,7 +25,7 @@ export interface Building {
   w: number
   h: number
   price: number
-  /** Rent and power for a working day. */
+  /** Rent and power for 24 hours. */
   upkeep: number
   staff: number
 }
@@ -41,7 +45,7 @@ export function floorOf(tier: number): { x: number; y: number; w: number; h: num
 
 /* ---------- Things to buy ---------- */
 
-export type ItemKind = 'work' | 'kitchen' | 'fun' | 'comfort' | 'decor' | 'wall' | 'floor'
+export type ItemKind = 'work' | 'kitchen' | 'fun' | 'comfort' | 'decor' | 'wall' | 'floor' | 'garden' | 'parking'
 
 export interface Item {
   id: string
@@ -166,13 +170,28 @@ export const ITEMS: Item[] = [
   { id: 'neonart', name: 'Neon shape', kind: 'wall', price: 110 * K, w: 2, h: 1, tints: 6 },
   { id: 'worldclocks', name: 'World clocks', kind: 'wall', price: 150 * K, w: 3, h: 1, tints: 3, note: 'Here, six hours behind and eight hours ahead.' },
   { id: 'mosswall', name: 'Moss wall', kind: 'wall', price: 280 * K, w: 3, h: 1, tints: 3 },
+  // For eight different things in one style (see SET in plot.ts). Its tint is the style's place in STYLES.
+  { id: 'plaque', name: 'Plaque', kind: 'wall', price: 0, w: 1, h: 1, tints: LOOKS.length, fixed: true, note: 'For eight things in one style.' },
   { id: 'sheepskin', name: 'Sheepskin', kind: 'floor', price: 25 * K, w: 2, h: 1, turns: 2, quarter: true, tints: 3 },
   { id: 'roadrug', name: 'Road rug', kind: 'floor', price: 90 * K, w: 5, h: 3, turns: 2, quarter: true, note: 'Bring your own cars.' },
-  { id: 'persian', name: 'Persian carpet', kind: 'floor', price: 1.4 * M, w: 6, h: 4, turns: 2, quarter: true, tints: 3, note: 'No coffee near this one, please.' }
+  { id: 'persian', name: 'Persian carpet', kind: 'floor', price: 1.4 * M, w: 6, h: 4, turns: 2, quarter: true, tints: 3, note: 'No coffee near this one, please.' },
+  // And what's made of a family and a style, in catalog/
+  ...CATALOG
 ]
 
-export const ITEM: Record<string, Item> = Object.fromEntries(ITEMS.map((i) => [i.id, i]))
-export const KINDS: [ItemKind, string][] = [['work', 'Work'], ['kitchen', 'Kitchen'], ['fun', 'Fun'], ['comfort', 'Comfort'], ['decor', 'Decor'], ['wall', 'Walls'], ['floor', 'Rugs']]
+/**
+ * Items by id. One this version doesn't know gets a stand-in, so nobody has to check before looking one up;
+ * Object.hasOwn(ITEM, id) tells them apart. The stand-ins sit behind the real ones, which cost nothing extra that way.
+ */
+export const ITEM: Record<string, Item> = Object.assign(
+  Object.create(new Proxy({}, { get: (_, id) => (typeof id === 'string' ? strangerOf(id) : undefined) })) as Record<string, Item>,
+  Object.fromEntries(ITEMS.map((i) => [i.id, i]))
+)
+/** Things from a later version, before anybody looks at them: only what hangs on the wall has no row, and nothing else says so. */
+export function meet(items: Placed[]): void {
+  for (const p of items) if (!Object.hasOwn(ITEM, p.item) && !p.y) ITEM[p.item].kind = 'wall'
+}
+export const KINDS: [ItemKind, string][] = [['work', 'Work'], ['kitchen', 'Kitchen'], ['fun', 'Fun'], ['comfort', 'Comfort'], ['decor', 'Decor'], ['wall', 'Walls'], ['floor', 'Rugs'], ['garden', 'Garden'], ['parking', 'Car park']]
 
 /** Wallpapers and floors; the first of each is free. */
 export const WALLS = [
@@ -230,8 +249,9 @@ export function turned(item: string, turn: number, by: 1 | -1): number {
   return n === 4 ? ROUND[(ROUND.indexOf(turn) + by + 4) % 4] : (turn + 1) % n
 }
 
-/** Why something can't stand here, or null when it can. */
-export function cantPlace(p: Omit<Placed, 'id'>, items: Placed[], tier: number, self?: string): string | null {
+/** Why something can't stand here, or null when it can. `level`: the car park's (Lot.level), for what goes there. */
+export function cantPlace(p: Omit<Placed, 'id'>, items: Placed[], tier: number, self?: string, level?: number): string | null {
+  if (placeOf(p.item)) return cantPlaceOutside(p, items, tier, self, level)
   const it = ITEM[p.item]
   const f = floorOf(tier)
   const { w, h } = sizeOf(p)
@@ -387,8 +407,10 @@ export interface CarMods {
   tint: 'none' | 'light' | 'dark'
   wheels: 'steel' | 'sport' | 'chrome' | 'gold'
   spoiler: 'none' | 'lip' | 'wing'
+  /** Made electric. The Voltra Zap is it anyway: see isElectric in plot.ts. */
+  electric?: boolean
 }
-export type CarMod = keyof CarMods
+export type CarMod = Exclude<keyof CarMods, 'electric'>
 export const NO_MODS: CarMods = { underglow: null, livery: 'none', tint: 'none', wheels: 'steel', spoiler: 'none' }
 
 export interface CarModel {
@@ -431,8 +453,10 @@ export const CAR_MODS: { [P in Exclude<CarMod, 'underglow'>]: { id: CarMods[P]; 
   spoiler: [{ id: 'none', name: 'No spoiler', price: 0 }, { id: 'lip', name: 'Lip spoiler', price: 30 * K }, { id: 'wing', name: 'Big wing', price: 80 * K }]
 }
 export const UNDERGLOW_PRICE = 60 * K
-export function modPrice<P extends CarMod>(p: P, v: CarMods[P]): number {
+export const ELECTRIC_PRICE = 300 * K
+export function modPrice<P extends CarMod | 'electric'>(p: P, v: CarMods[P]): number {
   if (p === 'underglow') return v ? UNDERGLOW_PRICE : 0
+  if (p === 'electric') return v ? ELECTRIC_PRICE : 0
   return CAR_MODS[p as Exclude<CarMod, 'underglow'>].find((m) => m.id === v)?.price ?? 0
 }
 
@@ -565,10 +589,12 @@ export interface Worker {
   redoneAt?: number
   bought: Piece[]
   savings: number
-  /** Pay for a working day. */
+  /** Salary: pay for 24 hours, whatever they do in them. */
   rate: number
   /** Wages earned since the last payday, and all that was ever paid. */
   owed: number
+  /** Earned since a payday that isn't over yet: it joins `owed` for the next one. */
+  ahead: number
   paid: number
   /** They asked for more, and wait for an answer. */
   raise: Raise | null
@@ -906,6 +932,10 @@ export function hireCost(s: Pick<OfficeState, 'hired' | 'items'>): { fee: number
 
 export const MIN_PAYDAY = 60_000
 export const PAYDAY = 5 * 60_000
+/** What an amount per day comes to over `ms`. A day is 24 hours, for salaries and rent alike. */
+export const payFor = (perDay: number, ms: number): number => (perDay * ms) / 86_400_000
+/** Owed less than this, a payday passes somebody by. */
+export const LITTLE = 1
 
 export interface Day {
   income: number
@@ -931,7 +961,7 @@ export interface Hours {
 }
 export const NINE_TO_FIVE: Hours = { days: [1, 2, 3, 4, 5], from: 9 * 60, to: 17 * 60 }
 
-/** Whether the studio is open. It never holds up a job: work outside these hours is overtime. */
+/** Whether the studio is open. It's about when people come and go: it never holds up a job, and pay doesn't depend on it. */
 export function isWorkTime(s: { hours: Hours }, now: number): boolean {
   const { days, from, to } = s.hours
   const d = new Date(now)
@@ -940,9 +970,6 @@ export function isWorkTime(s: { hours: Hours }, now: number): boolean {
   if (from < to) return days.includes(day) && min >= from && min < to
   return (days.includes(day) && min >= from) || (days.includes((day + 6) % 7) && min < to)
 }
-/** How long a working day is. A day rate pays for this much. */
-export const workdayMs = (h: Hours): number => (h.to > h.from ? h.to - h.from : h.to + 1440 - h.from) * 60_000
-export const OVERTIME = 1.5
 
 /* ---------- Pay ---------- */
 
@@ -1057,7 +1084,7 @@ export interface Own {
   car: CarSpec
 }
 
-export interface Manager extends Own, Pick<Worker, 'feedback' | 'papers' | 'filed' | 'thoughts' | 'tokens' | 'jobs' | 'savings' | 'rate' | 'owed' | 'paid'> {
+export interface Manager extends Own, Pick<Worker, 'feedback' | 'papers' | 'filed' | 'thoughts' | 'tokens' | 'jobs' | 'savings' | 'rate' | 'owed' | 'ahead' | 'paid'> {
   /** The day rate the player chose; null: it grows with the work (managerRate). */
   pay: number | null
   /** What the player picked for them before Claude chose alone. Claude doesn't swap it for something else. */
@@ -1086,6 +1113,8 @@ export interface OfficeState {
   earned: number
   incomeAt: number
   rent: number
+  /** Like Worker.ahead. */
+  rentAhead: number
   /** What the safe couldn't pay on paydays. */
   loan: number
   payday: { every: number; next: number }
@@ -1128,6 +1157,17 @@ export interface OfficeState {
   arranged: Arranged | null
   /** Christmas presents: under the tree, and the ones people got. */
   gifts: GiftState
+  /*
+   * What came with 0.4.4. Without them a studio looks as it did before; the defaults are FREE_SIGN, brick, NO_LOT and petsOf().
+   */
+  sign?: Signs
+  front?: Front
+  lot?: Lot
+  pets?: Pet[]
+  /** Item ids, oldest first. */
+  favourites?: string[]
+  /** The styles whose plaque was claimed. It hangs on the wall as the item 'plaque'. */
+  plaques?: string[]
 }
 
 export const MANAGER = 'manager'
@@ -1159,7 +1199,7 @@ export function moodOf(w: Worker, s: Pick<OfficeState, 'items' | 'payday'>, now:
   if (w.thirst > 80) add(-5, 'thirsty')
   if (w.energy < 25) add(-14, 'overworked')
   if (w.fun < 20) add(-6, 'bored')
-  add(Math.min(14, s.items.filter((p) => ['fun', 'comfort', 'kitchen', 'decor'].includes(ITEM[p.item]?.kind)).length * 1.2), 'a nice office')
+  add(Math.min(14, s.items.filter((p) => ['fun', 'comfort', 'kitchen', 'decor'].includes(ITEM[p.item]?.kind) && !isOutside(p.item)).length * 1.2), 'a nice office')
   add(Math.min(8, w.bought.length), 'their own desk')
   return { mood: clamp(mood), why }
 }

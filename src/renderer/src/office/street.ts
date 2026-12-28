@@ -1,10 +1,10 @@
-/** Outside: cars, the courier, and the cat, who goes where it likes. */
-import { sideways, type CarSpec, type LookSpec } from '../../../shared/office'
+/** Outside: cars, and the courier. */
+import type { CarSpec, LookSpec } from '../../../shared/office'
 import type { Dir } from '../room/art'
 import { amountText } from '../room/safe'
 import { pick, rand } from './chance'
 import type { Actor, Car, OfficeSim, Script } from './sim'
-import { DOOR, OUT, RAMP_IN, RAMP_OUT, spot, T, WW } from './world'
+import { DOOR, OUT, RAMP_IN, RAMP_OUT, spot, WW } from './world'
 
 /** Where wheels go: the two sides of the road, the lane in the car park, and a parked car. */
 export const UPPER = OUT.road + 27
@@ -33,13 +33,14 @@ export function* driveIn(s: OfficeSim, a: Actor, spec: CarSpec): Script {
   yield* pause(s, 0.5)
   a.where = 'here'
   a.up = 'Coming in'
-  Object.assign(a, spot(Math.floor(x / T), 30))
+  const by = s.kerb(x)
+  Object.assign(a, spot(by.x, by.y))
 }
 
 export function* driveOff(s: OfficeSim, a: Actor): Script {
   const c = s.cars.find((x) => x.id === a.id)
   if (!c) { yield* walkOff(s, a); return }
-  yield* s.walk(a, { x: Math.floor(c.x / T), y: 30 })
+  yield* s.walk(a, s.kerb(c.x))
   a.where = 'car'
   a.carry = null
   c.flash = 0.7
@@ -139,48 +140,5 @@ export function* traffic(s: OfficeSim): Script {
       van = s.t + rand(170, 260)
       if (s.state.delivery > 1000 && !s.atDoor) s.street(courierRun(s))
     }
-  }
-}
-
-/* ---------- The cat ---------- */
-
-export function* catLife(s: OfficeSim): Script {
-  const c = s.cat
-  const sit = function* (secs: number): Script {
-    const end = s.t + secs
-    while (s.t < end) {
-      if (c.love > s.t) { if (Math.random() < 0.06) s.puff(c, 'heart', 1, 12); c.pose = 'sit' }
-      yield
-    }
-  }
-  for (;;) {
-    yield
-    c.z = null
-    const seen = s.version
-    const nap = Math.random() < 0.35 ? s.items('cattree', 'sofa', 'rug', 'carpet', 'beanbag', 'armchair').filter((p) => !s.taken.has(`${p.id}:0`)) : []
-    const p = nap.length ? pick(nap) : null
-    if (p) {
-      const flat = p.item === 'rug' || p.item === 'carpet'
-      const at = flat ? { x: p.x + 2, y: p.y + 1 } : { x: p.x, y: p.y + 1 }
-      if (!flat && sideways(p)) continue
-      if (!s.isFree(at.x, at.y) || !(yield* s.walk(c, at))) continue
-      const from = { x: c.x, y: c.y }
-      if (!flat) {
-        const base = (p.y + 1) * T
-        Object.assign(c, { x: p.x * T + (p.item === 'sofa' ? 24 : 8), y: p.y * T + (p.item === 'cattree' ? -12 : p.item === 'beanbag' ? 6 : 8), z: base + 0.4 })
-      }
-      yield* sit(1.5)
-      c.pose = 'sleep'
-      const end = s.t + rand(16, 45)
-      while (s.t < end && c.love < s.t && seen === s.version && !s.taken.has(`${p.id}:0`)) { if (Math.random() < 0.004) s.puff(c, 'zzz', 1, 10); yield }
-      c.pose = 'sit'
-      yield* sit(1)
-      if (!flat) Object.assign(c, from, { z: null })
-      continue
-    }
-    const at = s.anywhere()
-    if (at) yield* s.walk(c, at)
-    c.pose = 'sit'
-    yield* sit(rand(3, 11))
   }
 }

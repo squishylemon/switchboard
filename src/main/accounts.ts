@@ -424,6 +424,9 @@ function running(pid: number): boolean {
 
 type ModelsListener = (models: ModelOption[]) => void
 
+/** Percent of a limit that may be used already when Switchboard starts work by itself. */
+const SPARE = 80
+
 export class AccountManager {
   private logins = new Set<string>()
   private probing = new Map<string, Promise<void>>()
@@ -971,6 +974,27 @@ export class AccountManager {
     if (!acc.enabled || !acc.loggedIn) return false
     if (acc.limitedUntil && acc.limitedUntil > Date.now()) return false
     return true
+  }
+
+  /** An account for work Switchboard starts by itself: one with room to spare, so the user's own work comes first. */
+  async room(): Promise<{ account: string } | { why: string }> {
+    const spare = () => {
+      const free = this.accounts.filter((a) => this.usable(a) && !this.blockedUntil(a.id, '') && usageScore(store.data.usage[a.id]) < SPARE)
+      return store.data.settings.strategy === 'fill-first' ? free[0] : free.sort((a, b) => usageScore(store.data.usage[a.id]) - usageScore(store.data.usage[b.id]))[0]
+    }
+    const why = `Waits until an account has used less than ${SPARE}% of its limits.`
+    let first = spare()
+    if (!first) {
+      // The next regular look can be hours away, and there may be room again by now.
+      const old = this.accounts.filter((x) => x.enabled && x.loggedIn && Date.now() - (store.data.usage[x.id]?.fetchedAt ?? 0) > 5 * 60_000)
+      if (old.length) await Promise.all(old.map((x) => this.refresh(x.id).catch(() => {})))
+      first = spare()
+    }
+    if (!first) return { why }
+    // The last reading can be old.
+    await this.freshUsage(first.id)
+    const acc = spare()
+    return acc ? { account: acc.id } : { why }
   }
 
   /** Choose the account for a new session (or a failover), per the balancing strategy. */

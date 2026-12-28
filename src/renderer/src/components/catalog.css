@@ -1,0 +1,107 @@
+/* The shop. It uses the office's frames and colours (office.css). */
+.c-head { display: grid; grid-template-columns: minmax(0, 1fr) 124px; gap: 6px; padding: 2px 12px 6px; }
+.c-search { position: relative; display: block; }
+.c-search input { padding-right: 26px; }
+.c-search input::-webkit-search-cancel-button { display: none; }
+.c-clear { position: absolute; right: 2px; top: 0; bottom: 0; width: 26px; display: grid; place-items: center; padding: 0; border: 0; background: none; }
+.c-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; box-shadow: 0 1px 0 var(--paper-d); }
+.c-filters .o-pick { flex: 1; min-width: 84px; }
+.c-tabs .o-tabs { padding: 0 8px; gap: 0; }
+.c-sub .c-tabs .o-tabs { padding: 0; }
+.c-tabs .o-tabs button { padding: 5px 7px 7px; font: 600 12.5px/1 var(--font-ui); }
+.c-chip { --s: 3; --f: var(--f-paper); display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 1px; border: calc(3 * var(--px)) solid transparent; border-image: var(--f) 3 fill / calc(3 * var(--px)); background: none; font-size: 12px; line-height: 1; white-space: nowrap; image-rendering: pixelated; }
+.c-chip:hover { --f: var(--f-paper-hi); }
+.c-chip[aria-pressed='true'] { --f: var(--f-slot-on); font-weight: 600; }
+.c-filters .o-pick select, .c-head .o-pick select { font-size: 12px; }
+.c-scroll { padding-top: 8px; gap: 8px; overflow-anchor: none; }
+
+.c-shelf { position: relative; contain: layout; }
+.c-row { position: absolute; left: 0; right: 0; display: grid; gap: 6px; }
+.c-card { position: relative; min-width: 0; }
+.c-pick { --f: var(--f-slot); display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%; height: 100%; padding: 1px 0; border: calc(3 * var(--px)) solid transparent; border-image: var(--f) 3 fill / calc(3 * var(--px)); background: none; font-size: 12px; line-height: 1.2; image-rendering: pixelated; }
+.c-pick:hover { --f: var(--f-paper-hi); }
+.c-card.on .c-pick { --f: var(--f-slot-on); }
+.c-pick b { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; font-weight: 600; align-content: center; }
+.c-pic { display: grid; grid-template: 100% / 100%; place-items: center; flex: none; max-width: 100%; }
+.c-pic .large { max-width: 100%; max-height: 100%; object-fit: contain; image-rendering: auto; }
+.c-dots { flex: none; height: 4px; margin: 2px 0; }
+.c-one { flex: none; min-height: 8px; font-size: 11px; line-height: 10px; color: var(--ink2); }
+.c-tag { position: absolute; left: calc(3 * var(--px)); top: calc(3 * var(--px)); padding: 1px 4px; background: var(--paper-d); font-size: 11px; line-height: 1.3; font-weight: 600; pointer-events: none; }
+.c-tag.full { background: #f0bfb0; color: #7d1f1a; }
+.c-love { position: absolute; right: 0; top: 0; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; background: none; opacity: 0.75; }
+.c-love:hover, .c-love:focus-visible, .c-love[aria-pressed='true'] { opacity: 1; }
+.c-love:hover .o-ico { transform: scale(1.15); }
+.office :is(.c-pick, .c-love, .c-chip, .c-strip button):focus-visible { outline: 2px solid var(--control); outline-offset: -2px; }
+
+.c-strip { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; position: relative; }
+.c-strip button { --f: var(--f-paper); flex: none; display: grid; place-items: center; padding: 0; border: calc(3 * var(--px)) solid transparent; border-image: var(--f) 3 fill / calc(3 * var(--px)); background: none; image-rendering: pixelated; }
+.c-strip button:hover { --f: var(--f-paper-hi); }
+.c-strip button:is([aria-checked='true'], [aria-pressed='true']) { --f: var(--f-slot-on); }
+.c-styles { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px; }
+.c-styles > .o-btn { align-self: stretch; }
+.c-again { gap: 4px !important; }
+.c-none { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 0; }
+
+.o-hand.c-hand { flex: none; flex-direction: column; align-items: stretch; gap: 6px; margin: 0 8px 8px; }
+.o-hand.c-hand > div { flex: none; flex-direction: row; }
+.o-hand.c-hand > .c-hand-top { display: flex; gap: 10px; align-items: center; }
+.o-hand.c-hand > .c-hand-top > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.o-hand.c-hand > .c-strip { gap: 3px; }
+.o-hand.c-hand > .c-styles { display: grid; }
+.o-bottom > .o-hand.c-hand { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: min(640px, 100%); margin: 0; }
+.o-bottom > .c-hand > .o-row { grid-area: 1 / 2; flex-wrap: nowrap; }
+.o-bottom > .c-hand > :is(.c-styles, .c-strip) { grid-column: 1 / -1; }
+/* The office itself shows it. */
+.o-bottom .c-hand-top > .c-pic { display: none; }
+@container office (max-width: 560px) { .o-bottom > .o-hand.c-hand { grid-template-columns: minmax(0, 1fr); } .o-bottom > .c-hand > .o-row { grid-area: auto; } }
+.o-hand.c-hand:focus { outline: none; }
+.o-bottom .c-note { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .c-love:hover .o-ico { transform: none; } }
+
+/* Pages behind a button, pets and styles */
+.c-sub > header { flex-wrap: nowrap; }
+.c-sub .o-tabs { padding: 0; }
+.c-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.c-field > :is(span, label) { font-weight: 600; }
+.c-field small, .c-chip small { font-size: 11.5px; color: var(--ink2); font-weight: 400; }
+.c-field small.o-bad { color: var(--bad); }
+.c-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.c-chip[aria-checked='true'] { --f: var(--f-slot-on); font-weight: 600; }
+/* The preview stays in sight while things below it are changed. */
+.c-view { position: sticky; top: -10px; z-index: 2; box-shadow: 0 calc(1 * var(--px)) 0 var(--border-strong); }
+.c-view > .o-btn { position: absolute; right: 4px; top: 4px; }
+.c-stage { overflow: hidden; background: #7fb45a; }
+.c-shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; }
+.c-shapes.wide { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.c-shapes button, .c-sets button { --f: var(--f-slot); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; padding: 2px 0; border: calc(3 * var(--px)) solid transparent; border-image: var(--f) 3 fill / calc(3 * var(--px)); background: none; font-size: 12px; line-height: 1.2; image-rendering: pixelated; }
+.c-shapes button > .c-pic, .c-sets button > .c-pic { margin: auto 0; overflow: hidden; }
+.c-shapes b, .c-sets b { font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+.c-shapes button:hover, .c-sets button:hover { --f: var(--f-paper-hi); }
+.c-shapes button[aria-checked='true'] { --f: var(--f-slot-on); }
+.c-sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 6px; }
+.c-pips { display: inline-flex; gap: 2px; height: 14px; align-items: center; }
+.c-pips i { width: 8px; height: 8px; background: var(--paper-d); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.c-pips i.on { background: #4f8f4a; box-shadow: inset 0 0 0 1px #37693a; }
+.c-done { display: inline-flex; align-items: center; gap: 4px; min-height: 14px; font-size: 12px; font-weight: 600; color: var(--good); }
+.c-set { display: flex; flex-direction: column; gap: 4px; }
+.c-colours { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px; }
+.c-colours button { width: 28px; height: 28px; padding: 0; border: 2px solid #3a1c14; }
+.c-colours button[aria-checked='true'] { outline: 3px solid #c96442; outline-offset: 1px; }
+.office :is(.c-shapes button, .c-sets button, .c-colours button):focus-visible { outline: 2px solid var(--control); outline-offset: 1px; }
+.c-show { display: flex; align-items: center; gap: 12px; }
+.c-show > :last-child { flex: 1; min-width: 0; }
+/* Beside a picture there's no room for the label in the same row. */
+.c-show .o-stepper { grid-template-columns: auto minmax(0, 1fr) auto; margin-bottom: 6px; }
+.c-show .o-stepper-label { grid-column: 1 / -1; }
+.c-dice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.c-petview { box-shadow: 0 0 0 calc(1 * var(--px)) #3a1c14; }
+.c-pet { gap: 10px !important; padding: 10px; background: var(--paper-l); box-shadow: 0 0 0 1px var(--border); }
+.c-friend { display: flex; align-items: center; gap: 10px; }
+.c-friend > b { flex: 1; font-weight: 600; }
+.c-friend > span { display: inline-flex; gap: 2px; }
+.c-friend > .c-pic { display: grid; }
+.c-room { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.c-photo { display: block; width: 100%; height: auto; box-shadow: 0 0 0 calc(1 * var(--px)) #3a1c14; }
+/* Too dear right now: also without telling red from brown. */
+.c-pick .o-price.o-bad .o-ico, .c-hand .o-price.o-bad .o-ico { filter: grayscale(1); opacity: 0.55; }

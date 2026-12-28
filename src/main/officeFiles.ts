@@ -5,7 +5,7 @@
 //   <office>.json.kept-<time>      a studio that was closed or that another one was preferred to: it stays here and nobody asks again
 import { constants, copyFileSync, existsSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { ITEM, ROLE } from '../shared/office'
+import { ROLE } from '../shared/office'
 import { log } from './log'
 import { asSaved, fresh, type Saved } from './officeSave'
 
@@ -34,7 +34,10 @@ function readPatiently(path: string): string | null {
   return null
 }
 
-/** The studio in a file, if this version knows everything in it. Null for a damaged one, and for one from a later version. */
+/**
+ * The studio in a file. Null for a damaged one, and for one with people or books this version doesn't know. Things it
+ * doesn't know are no reason: they get a stand-in (see strangerOf) and are saved as they were.
+ */
 function complete(text: string): Saved | null {
   try {
     const raw = JSON.parse(text)
@@ -44,7 +47,7 @@ function complete(text: string): Saved | null {
     const like = (v: unknown, as: unknown) => as === null || (typeof v === typeof as && v !== null && Array.isArray(v) === Array.isArray(as))
     if (!d.founded || !Object.entries(fresh(now)).every(([k, v]) => like(d[k as keyof Saved], v))) return null
     const people = d.workers.every((w) => typeof w.id === 'string' && Object.hasOwn(ROLE, w.role) && Array.isArray(w.feedback))
-    return people && d.items.every((i) => Object.hasOwn(ITEM, i.item)) && d.jobs.every((j) => typeof j.id === 'string') ? d : null
+    return people && d.items.every((i) => typeof i?.id === 'string' && typeof i.item === 'string' && Number.isInteger(i.x) && Number.isInteger(i.y)) && d.jobs.every((j) => typeof j.id === 'string') ? d : null
   } catch {
     return null
   }

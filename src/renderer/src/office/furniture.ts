@@ -1,7 +1,9 @@
 /** Everything that can stand, hang or lie in the office, drawn in code. Tiles are 16 pixels. */
 import { ITEM, sideways, sizeOf, type Placed } from '../../../shared/office'
 import { C, outline, paint, type Px } from '../room/art'
+import { craftedArt, craftedParts } from './crafted'
 import { MORE_ART, MORE_FLOORS, MORE_WALLS } from './furniture-more'
+import { Limited } from './limited'
 import { RACK_ART } from './rack'
 
 /** Normal, light, dark. */
@@ -670,17 +672,18 @@ export const ART: Record<string, Art> = {
 
 export interface Sprite { img: HTMLCanvasElement; /** From the top-left corner of its tiles. */ dx: number; dy: number }
 
-const cache = new Map<string, Sprite>()
+/** More than the largest building has room for, so that nothing is drawn again for every frame. */
+const cache = new Limited<Sprite>(800)
 const mirrored = (img: HTMLCanvasElement): HTMLCanvasElement => paint(img.width, img.height, (_, g) => { g.translate(img.width, 0); g.scale(-1, 1); g.drawImage(img, 0, 0) })
 
 /** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. `step`: how far the network rack has grown. */
 export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>, step = 0): Sprite | null {
-  const front: Art | undefined = p.item === 'network' ? RACK_ART[step] : ART[p.item]
-  if (!front) return null
-  const a = (sideways(p) && front.side) || front
   const key = `${p.item} ${p.turn} ${p.tint} ${p.item === 'network' ? step : ''}`
   let s = cache.get(key)
   if (!s) {
+    const front: Art | null = p.item === 'network' ? RACK_ART[step] : ART[p.item] ?? craftedArt(p.item)
+    if (!front) return null
+    const a = (sideways(p) && front.side) || front
     const { w, h } = sizeOf(p)
     const img = paint(a.w, a.h, (px, g) => a.draw(px, p.tint, p.turn, g))
     const o = p.turn === 3 || (p.item === 'telescope' && p.turn) ? mirrored(a.bare ? img : outline(img)) : a.bare ? img : outline(img)
@@ -688,6 +691,21 @@ export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>, step = 0): Spr
     const foot = ITEM[p.item].kind === 'wall' ? 0 : h * 16
     s = { img: o, dx: Math.round((w * 16 - o.width) / 2), dy: foot - (a.up ?? 0) - o.height + (a.bare ? 0 : 1) }
     cache.set(key, s)
+  }
+  return s
+}
+
+const roofed = new Limited<{ under: HTMLCanvasElement; over: HTMLCanvasElement }>(80)
+/** What stands behind whoever is under it and what's in front of them, each as large as its sprite. Null for what has no roof. */
+export function partsOfRoofed(p: Pick<Placed, 'item' | 'turn' | 'tint'>): { under: HTMLCanvasElement; over: HTMLCanvasElement } | null {
+  const key = `${p.item} ${p.turn} ${p.tint}`
+  let s = roofed.get(key)
+  if (!s) {
+    const parts = craftedParts(p.item)
+    if (!parts) return null
+    const img = (a: Art) => { const c = paint(a.w, a.h, (px, g) => a.draw(px, p.tint, p.turn, g)); return a.bare ? c : outline(c) }
+    s = { under: img(parts.under), over: img(parts.over) }
+    roofed.set(key, s)
   }
   return s
 }

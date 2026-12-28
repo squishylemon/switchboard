@@ -72,6 +72,8 @@ export interface ChannelOption {
   optional?: boolean
   /** Only the user can say this. What an agent writes always starts with the preset. */
   yours?: true
+  /** Who can see it. For videos that go out by themselves the user chooses it once for the channel, never an agent (Connection.videoSeen). */
+  seen?: true
   /** The draft goes there, like a community: Draft.to shows it, with this in front. */
   goesTo?: string
 }
@@ -237,6 +239,8 @@ export interface Connection {
   max?: ChannelInfo['max']
   /** Mark what's published automatically as written by an AI (ChannelInfo.ai). On until the user turns it off. */
   aiNote: boolean
+  /** Who can see videos that go out by themselves: a value of the option from seenOption. Null until the user chose; they wait until then. */
+  videoSeen: string | null
   /** Why nothing is published automatically any more, until the user lets it go on (api.outreach.resume). */
   autoPaused: string | null
   /** Why it isn't connected, or why the last look at it failed. */
@@ -245,6 +249,9 @@ export interface Connection {
   pausedUntil: number | null
   readAt: number | null
 }
+
+/** What says who can see a video there, on a channel that has it. */
+export const seenOption = (info: Pick<ChannelInfo, 'options'>, kind: DraftKind = 'video'): ChannelOption | undefined => (kind === 'video' ? info.options?.find((o) => o.seen && o.kinds.includes(kind)) : undefined)
 
 export const connectionId = (info: Pick<ChannelInfo, 'id' | 'perRole'>, role: Role): string => (info.perRole ? `${info.id}:${role}` : info.id)
 
@@ -554,6 +561,27 @@ export interface OutreachState {
   reportsPaused: boolean
   /** Newest first. */
   log: OutreachEvent[]
+  /** What the two begin by themselves. */
+  duty: DutyState
+}
+
+/** Days between two devlogs the Marketer begins by itself. */
+export const DEVLOG_EVERY = [1, 2, 3, 7]
+/** What somebody began by themselves last, and what comes next, in words. */
+export interface DutyLook {
+  on: boolean
+  /** The session, while they're at it. */
+  working: string | null
+  last: { at: number; title: string; result: string; session: string } | null
+  next: string
+}
+export interface DutyState extends Record<Role, DutyLook> {
+  /** One of DEVLOG_EVERY. */
+  every: number
+  /** The program whose window the Marketer may take pictures of: its file's name. Null: none. */
+  program: string | null
+  /** Whether that's possible on this computer. */
+  programs: boolean
 }
 
 /** What the user can start with one click: a new conversation in the project, whose first message is `text`. */

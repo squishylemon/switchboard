@@ -2,7 +2,7 @@
 // it, and hiring.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  applicantAnswer, askOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, isWorkTime, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, OVERTIME, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
+  applicantAnswer, askOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, payFor, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
   type Award, type Candidate, type Feedback, type HairStyle, type Hat, type Job, type Live, type LookSpec, type OfficeState, type Outfit, type Own, type RoleId, type Thought, type Trait, type Want, type Worker
 } from '../../../shared/office'
 import { LEGENDS, type Legend } from '../../../shared/legends'
@@ -93,7 +93,7 @@ function Now({ id, state, live, doing, sim, width, onJob, w }: PersonProps & { w
   return (
     <>
       <DeskCam sim={sim} id={id} width={width} label={`${name}’s desk`} />
-      {w && <RaiseTalk w={w} office={state.id} />}
+      {w && <RaiseTalk w={w} state={state} />}
       <section className="o-now">
         <h3 className="o-text">{live.asking ? 'Waits for your answer' : live.working ? live.label || 'Working' : doing || 'Taking a break'}</h3>
         {live.working ? (
@@ -142,11 +142,18 @@ const mannerOf = (p: { traits: Trait[]; legend?: string }): Manner => (p.legend 
 const lineOf = (list: string[], seed: number, n: number): string => fill(list[Math.abs(Math.floor(seed)) % list.length], { n: amountText(n) })
 const withNumber = (list: string[]): string[] => list.filter((l) => l.includes('{n}'))
 
+/** How often payday can be. */
+export const EVERY: [number, string][] = [[60_000, 'Every minute'], [2 * 60_000, 'Every 2 minutes'], [5 * 60_000, 'Every 5 minutes'], [10 * 60_000, 'Every 10 minutes'], [15 * 60_000, 'Every 15 minutes'], [30 * 60_000, 'Every half hour'], [3_600_000, 'Every hour'], [4 * 3_600_000, 'Every 4 hours'], [12 * 3_600_000, 'Every 12 hours'], [24 * 3_600_000, 'Every day'], [7 * 24 * 3_600_000, 'Every week']]
+export const everyText = (ms: number): string => EVERY.find(([n]) => n === ms)?.[1] ?? `Every ${Math.round(ms / 60_000)} minutes`
+/** What an amount per day is on each payday: "347 every 5 minutes". */
+export const eachText = (perDay: number, s: Pick<OfficeState, 'payday'>): string => `${amountText(payFor(perDay, s.payday.every))} ${everyText(s.payday.every).toLowerCase()}`
+
 /** An amount per day, by dragging or with the arrow keys. */
-function Offer({ value, min, max, onChange, label, marks }: { value: number; min: number; max: number; onChange: (n: number) => void; label: string; marks?: string }) {
+function Offer({ value, min, max, onChange, label, marks, state }: { state: OfficeState; value: number; min: number; max: number; onChange: (n: number) => void; label: string; marks?: string }) {
   return (
     <div className="o-bid">
       <div className="o-row spread"><b>{label}</b><b className="o-text">{amountText(value)} a day</b></div>
+      <span className="o-dim">For 24 hours. That’s {eachText(value, state)}.</span>
       <div className="o-row">
         <Btn icon="minus" aria-label={`${label}: less`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - STEP))} />
         <input type="range" min={min} max={max} step={STEP} value={value} aria-label={label} aria-valuetext={`${amountText(value)} a day`} onChange={(e) => onChange(Number(e.target.value))} />
@@ -158,7 +165,8 @@ function Offer({ value, min, max, onChange, label, marks }: { value: number; min
 }
 
 /** They want more, and wait for an answer. It stays a moment with what they said to it. */
-function RaiseTalk({ w, office }: { w: Worker; office: string }) {
+function RaiseTalk({ w, state }: { w: Worker; state: OfficeState }) {
+  const office = state.id
   const r = w.raise
   const [said, setSaid] = useState<{ text: string; note: string; open: boolean } | null>(null)
   const [offer, setOffer] = useState<number | null>(null)
@@ -189,7 +197,7 @@ function RaiseTalk({ w, office }: { w: Worker; office: string }) {
       <blockquote className="o-say">{said?.open ? said.text : lineOf(withNumber(RAISE.ask[r.why === 'awards' ? 'arrogant' : mannerOf(w)]), seed, r.wants)}</blockquote>
       {said?.open && <p role="status">{said.note}</p>}
       <dl className="o-facts">
-        <div><dt>Gets now</dt><dd>{amountText(w.rate)} a day</dd></div>
+        <div><dt>Gets now (24 h)</dt><dd>{amountText(w.rate)} a day</dd></div>
         <div><dt>Wants</dt><dd>{amountText(r.wants)} a day</dd></div>
         <div><dt>Fair for this work</dt><dd>{amountText(fairRate(w))} a day</dd></div>
       </dl>
@@ -197,7 +205,7 @@ function RaiseTalk({ w, office }: { w: Worker; office: string }) {
       <Btn look="go" disabled={busy} onClick={() => answer('accept')}>Pay {amountText(r.wants)} a day</Btn>
       {max > w.rate && (
         <>
-          <Offer label="Or offer" value={bid} min={min} max={max} onChange={setOffer} marks={min === max ? 'That’s the only step in between.' : undefined} />
+          <Offer state={state} label="Or offer" value={bid} min={min} max={max} onChange={setOffer} marks={min === max ? 'That’s the only step in between.' : undefined} />
           <Btn disabled={busy} onClick={() => answer('counter')}>Offer {amountText(bid)} a day</Btn>
         </>
       )}
@@ -236,9 +244,10 @@ function ClaudesPay({ state }: { state: OfficeState }) {
     <>
       <section>
         <h3 className="o-text">Pay</h3>
-        <Stepper label="Day rate" value={amountText(m.rate)} onStep={(by) => { const to = Math.max(RATE_MIN, Math.min(RATE_MAX, m.rate + by * 20_000)); if (to !== m.rate) void set(to) }} />
+        <Stepper label="Salary per day (24 h)" value={amountText(m.rate)} onStep={(by) => { const to = Math.max(RATE_MIN, Math.min(RATE_MAX, m.rate + by * 20_000)); if (to !== m.rate) void set(to) }} />
         {m.pay === null ? <p className="o-dim">It grows a little with every message to Claude, until you set it yourself.</p> : <p className="o-dim">You set this. <button className="o-link" onClick={() => void set(null)}>Let it grow with the work again</button></p>}
         <dl className="o-facts">
+          <div><dt>On each payday</dt><dd>{eachText(m.rate, state)}</dd></div>
           <div><dt>Earned since payday</dt><dd>{amountText(m.owed)}</dd></div>
           <div><dt>Paid so far</dt><dd>{amountText(m.paid)}</dd></div>
         </dl>
@@ -297,18 +306,16 @@ export const awardText = (a: Award): string => [`${a.changes.toLocaleString()} $
 export const awardTime = (at: number): string => new Date(at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 function Pay({ w, state }: { w: Worker; state: OfficeState }) {
-  const now = useNow(30_000)
   const fair = fairRate(w)
-  const open = isWorkTime(state, now)
   const next = nextWant(w)
   const off = Math.round((w.rate / fair - 1) * 100)
   return (
     <>
-      <RaiseTalk w={w} office={state.id} />
+      <RaiseTalk w={w} state={state} />
       <section>
         <h3 className="o-text">Pay</h3>
         <div className="o-rate">
-          <div><span className="o-dim">Day rate</span><b className="o-text big">{amountText(w.rate)}</b></div>
+          <div><span className="o-dim">Salary per day (24 h)</span><b className="o-text big">{amountText(w.rate)}</b></div>
           <div><span className="o-dim">Fair for them</span><b className="o-text big">{amountText(fair)}</b></div>
         </div>
         <div className="o-scale" role="img" aria-label={`On the scale from ${amountText(RATE_MIN)} to ${amountText(RATE_MAX)}: gets ${amountText(w.rate)}, fair would be ${amountText(fair)}`}>
@@ -317,11 +324,11 @@ function Pay({ w, state }: { w: Worker; state: OfficeState }) {
         <p className={off <= -15 ? 'o-bad' : 'o-dim'}>{off <= -15 ? `${-off}% below what’s fair. ${w.name} notices, and may ask for a raise.` : off < -3 ? `${-off}% below what’s fair, and fine for now.` : off > 3 ? `${off}% above what’s fair. ${w.name} is lucky with you.` : 'That’s fair.'}</p>
         <p className="o-dim">Fair depends on level, finished jobs, and how many kinds of work they know. Applause raises it, failed jobs and criticism lower it.</p>
         <dl className="o-facts">
-          <div><dt>Overtime</dt><dd>{OVERTIME.toLocaleString()} × the day rate, {amountText(w.rate * OVERTIME)}</dd></div>
-          <div><dt>Right now</dt><dd>{open ? 'working hours' : 'closed, so work is overtime'}</dd></div>
+          <div><dt>On each payday</dt><dd>{eachText(w.rate, state)}</dd></div>
           <div><dt>Earned since payday</dt><dd>{amountText(w.owed)}</dd></div>
           <div><dt>Paid so far</dt><dd>{amountText(w.paid)}</dd></div>
         </dl>
+        <p className="o-dim">It’s the same at any hour, with work or without.</p>
       </section>
       <section>
         <h3 className="o-text">Savings</h3>
@@ -786,7 +793,7 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
   }
   return (
     <div className="o-scroll">
-      {!state.hired && <p className="o-gift"><Ico name="hire" /> <span><b>Your first hire is free</b>, and so is their desk. You only pay the day rate.</span></p>}
+      {!state.hired && <p className="o-gift"><Ico name="hire" /> <span><b>Your first hire is free</b>, and so is their desk. You only pay the salary.</span></p>}
       <section>
         <h3 className="o-text">Main skill</h3>
         <div className="o-roles">
@@ -825,7 +832,7 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
         <h3 className="o-text">What {c.name} wants to be paid</h3>
         <blockquote className="o-say">{talk.said}</blockquote>
         <p role="status">{talk.note}</p>
-        {!talk.gone && <Offer label="Your offer" value={talk.offer} min={Math.floor((talk.wants * 0.5) / STEP) * STEP} max={talk.wants} onChange={(n) => put({ offer: n })} marks={talk.offer < talk.wants ? 'You can offer less. Too little, and they leave.' : 'That’s what they ask for.'} />}
+        {!talk.gone && <Offer state={state} label="Your offer" value={talk.offer} min={Math.floor((talk.wants * 0.5) / STEP) * STEP} max={talk.wants} onChange={(n) => put({ offer: n })} marks={talk.offer < talk.wants ? 'You can offer less. Too little, and they leave.' : 'That’s what they ask for.'} />}
       </section>
       {!talk.gone && (
         <section>

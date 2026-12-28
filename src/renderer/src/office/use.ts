@@ -1,14 +1,17 @@
 /** Using what stands in the office, the way it's meant to be used. */
 import { DRAWER_FULL, drawerHas, ITEM, NOTES, type Item, type Placed } from '../../../shared/office'
+import { actOf, familyOf, placeOf } from '../../../shared/plot'
 import type { Dir } from '../room/art'
 import { turnTo } from './board'
 import { pick, rand, type Stand } from './chance'
+import { useOutside } from './garden'
 import { BOARD } from './lines'
 import { windowLine } from './outdoors'
 import type { Arms } from './people'
+import { stroke } from './pets'
 import { match } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
-import { floorOfTier, SEATS, T } from './world'
+import { floorOfTier, seatsOf, T } from './world'
 
 /** Walk up to something and face it. */
 export function* goTo(s: OfficeSim, a: Actor, p: Placed, far = 0, run = false): Script<Stand | null> {
@@ -38,6 +41,11 @@ export function letGo(s: OfficeSim, a: Actor): void {
 export const gives = (s: OfficeSim, a: Actor, p: Placed) => { const g = ITEM[p.item].gives; if (g && a.kind === 'worker') s.host.did(a.id, g as NonNullable<Item['gives']>) }
 
 const LOOK: Record<string, [string, string[]]> = {
+  // From the catalogue, where they're used like something else but aren't it
+  terrarium: ['Looking into the terrarium', ['Is something moving in there?', 'So green…']], orrery: ['Watching the planets turn', ['Which one is ours?', 'Round and round…']], heater: ['Warming up', ['So cosy…', 'I could stay here all day']],
+  puppets: ['Watching the puppets', ['He’s behind you!', 'Encore!']], boardgames: ['Looking through the board games', ['One quick round?', 'Who has the dice?']], cardtable: ['Playing cards', ['Any sevens?', 'I’m out!']],
+  toybox: ['Rummaging in the toy box', ['I had one of these!', 'Finders keepers']],
+  roundtable: ['Sitting something out at the round table', []],
   window: ['Looking out of the window', ['Nice out there', 'Is that a bird?']], picture: ['Looking at the painting', ['I like the colours', 'Is that a hill?']], poster: ['Looking at the poster', []], whiteboard: ['Thinking at the whiteboard', ['What if…', 'This arrow goes there']],
   aquarium: ['Watching the fish', ['Hello, fish', 'So calm…']], trophies: ['Admiring the trophies', ['We won that!']], statue: ['Admiring the statue', ['So shiny', 'Is that me?']],
   globe: ['Spinning the globe', ['Where to next?']], server: ['Watching the lights blink', ['Beep boop']], fountain: ['Listening to the water', ['Ahh…']], fireplace: ['Warming up at the fire', ['So cosy…', 'Who put another log on?', 'I could stay here all day']], armour: ['Looking at the suit of armour', ['At ease!', 'Is somebody in there?', 'He never blinks']], shelf: ['Looking at the shelf', []], pennants: ['Looking at the pennants', ['Is it somebody’s birthday?']],
@@ -49,7 +57,9 @@ const LOOK: Record<string, [string, string[]]> = {
 
 /** Use whatever it is, the way it's meant to be used. */
 export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
-  switch (p.item) {
+  if (placeOf(p.item)) return yield* useOutside(s, a, p)
+  // Nothing in a toy box can be eaten.
+  switch (familyOf(p.item) === 'toybox' ? '' : actOf(p.item)) {
     case 'coffee': case 'cooler': case 'teatrolley': return yield* refresh(s, a, p, 'cup')
     case 'vending': return yield* refresh(s, a, p, Math.random() < 0.5 ? 'cup' : 'food')
     case 'fridge': case 'counter': case 'fruit': case 'table': case 'popcorn': case 'snackbar': case 'pizzaoven': case 'icecream': case 'gumball': return yield* refresh(s, a, p, 'food')
@@ -87,26 +97,30 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
       return true
     }
     case 'jukebox': case 'recordplayer': {
-      if (!(yield* goTo(s, a, p))) return false
+      const drums = familyOf(p.item) === 'drums'
+      if (!(yield* (drums ? settleOn(s, a, p) : goTo(s, a, p)))) return false
       p = s.item(p.id) ?? p
-      a.up = 'Dancing'
+      const plays = ({ drums: 'Playing the drums', guitar: 'Playing the guitar' } as Record<string, string>)[familyOf(p.item)]
+      a.up = plays ?? 'Dancing'
       yield* s.hold(a, 1, 'one')
+      if (plays && !drums) { a.carry = 'guitar'; a.dir = 'down' }
       const end = s.t + rand(8, 14)
       while (s.t < end) {
         const k = Math.floor(s.t * 3.5)
-        a.dir = (['down', 'left', 'down', 'right'] as Dir[])[k % 4]
-        a.arms = k % 2 ? 'up' : 'one'
+        if (!plays) a.dir = (['down', 'left', 'down', 'right'] as Dir[])[k % 4]
+        a.arms = drums ? (k % 2 ? 'one' : 'type0') : plays ? (k % 2 ? 'type0' : 'type1') : k % 2 ? 'up' : 'one'
         a.face = 'happy'
         if (Math.random() < 0.05) s.puff({ x: p.x * T + 8, y: p.y * T + 8 }, 'note')
         yield
       }
+      if (a.carry === 'guitar') a.carry = null
       gives(s, a, p)
       return true
     }
     case 'piano': {
       if (!(yield* goTo(s, a, p))) return false
       p = s.item(p.id) ?? p
-      a.up = 'Playing the piano'
+      a.up = p.item === 'piano' ? 'Playing the piano' : 'Playing the organ'
       const end = s.t + rand(9, 16)
       while (s.t < end) { a.arms = Math.floor(s.t * 5) % 2 ? 'type0' : 'type1'; if (Math.random() < 0.05) s.puff({ x: p.x * T + 16, y: p.y * T + 6 }, 'note'); yield }
       gives(s, a, p)
@@ -141,7 +155,7 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
     }
     case 'easel': {
       if (!(yield* goTo(s, a, p))) return false
-      a.up = 'Painting'
+      a.up = p.item === 'easel' ? 'Painting' : 'Drawing'
       yield* s.hold(a, rand(7, 13), ['one', 'write1'], 1.6)
       gives(s, a, p)
       return true
@@ -164,7 +178,7 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
       return true
     }
   }
-  const [up, some] = LOOK[p.item] ?? [`Looking at the ${ITEM[p.item].name.toLowerCase()}`, []]
+  const [up, some] = LOOK[familyOf(p.item)] ?? LOOK[actOf(p.item)] ?? [`Looking at the ${ITEM[p.item].name.toLowerCase()}`, []]
   const lines = p.item === 'window' ? [windowLine(s)] : some
   if (!(yield* goTo(s, a, p))) return false
   a.up = up
@@ -175,31 +189,43 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
   return true
 }
 
+const withChairs = (p: Placed): boolean => actOf(p.item) === 'table' && !!seatsOf(p.item)
+/** Tables with a free chair. */
+export const freeTables = (s: OfficeSim): Placed[] => s.items('table').filter((p) => seatsOf(p.item)?.some((_, i) => !s.taken.has(`${p.id}:${i}`)))
+
 /** Get something to eat or drink, find a place, and have it. */
 export function* refresh(s: OfficeSim, a: Actor, p: Placed, what: 'cup' | 'food'): Script<boolean> {
-  if (!(yield* goTo(s, a, p))) return false
-  const [up, secs, then] = ({
+  // At a table with chairs they sit down first.
+  const chairs = withChairs(p)
+  if (!(yield* (chairs ? settleOn(s, a, p) : goTo(s, a, p)))) return false
+  const at: Record<string, [string, number, string]> = {
     coffee: ['Making a coffee', 3.2, 'Having a coffee'], cooler: ['Getting some water', 1.8, 'Having some water'], vending: ['At the vending machine', 1.8, what === 'cup' ? 'Having a soda' : 'Having a snack'],
     fridge: ['Raiding the fridge', 1.6, 'Having a snack'], counter: ['Making a sandwich', 4.2, 'Having a sandwich'], fruit: ['Picking an apple', 1, 'Eating an apple'], teatrolley: ['Pouring a cup of tea', 2.6, 'Having a cup of tea'], popcorn: ['Getting some popcorn', 2.2, 'Having popcorn'], table: ['Sitting down to lunch', 0.6, 'Having lunch'],
-    snackbar: ['Ordering at the snack bar', 2.4, 'Having a snack'], pizzaoven: ['Baking a pizza', 4.6, 'Having pizza'], icecream: ['Choosing a flavour', 2.4, 'Having ice cream'], gumball: ['Getting some gum', 1.4, 'Chewing gum']
-  } as Record<string, [string, number, string]>)[p.item]
+    snackbar: ['Ordering at the snack bar', 2.4, 'Having a snack'], pizzaoven: ['Baking a pizza', 4.6, 'Having pizza'], icecream: ['Choosing a flavour', 2.4, 'Having ice cream'], gumball: ['Getting some gum', 1.4, 'Chewing gum'],
+    // From the catalogue
+    bar: ['Ordering at the bar', 2.4, 'Having a drink'], stove: ['Cooking something', 4.6, 'Having something warm'], pantry: ['Raiding the pantry', 1.6, 'Having a snack'], cakestand: ['Choosing a cake', 1.4, 'Having cake'],
+    lemonade: ['Pouring a lemonade', 2.2, 'Having a lemonade'], soda: ['Tapping a soda', 2, 'Having a soda'], espresso: ['Making an espresso', 3.2, 'Having an espresso']
+  }
+  const act = actOf(p.item)
+  const [up, secs, then] = at[familyOf(p.item)] ?? at[act]
   a.up = up
-  yield* s.hold(a, secs, p.item === 'counter' ? ['type0', 'type1'] : ['one', 'type0'], p.item === 'counter' ? 5 : 1.4)
-  letGo(s, a)
+  yield* s.hold(a, secs, act === 'counter' ? ['type0', 'type1'] : ['one', 'type0'], act === 'counter' ? 5 : 1.4)
+  if (!chairs) letGo(s, a)
   // Somebody may come over to talk before the cup is empty.
   gives(s, a, p)
   a.arms = what
   a.up = then
   // Somewhere nice: a table, a sofa, or just out of the way
-  const seat = s.items('table', 'sofa', 'armchair').filter((q) => !s.taken.has(`${q.id}:0`))
+  const seat = chairs ? [] : [...s.items('table', 'sofa', 'armchair').filter((q) => !s.taken.has(`${q.id}:0`) && !withChairs(q)), ...freeTables(s)]
   const go = seat.length && Math.random() < 0.6 ? pick(seat) : null
-  let seated = false
-  if (go && go.item !== 'table') {
+  let seated = chairs
+  const table = !!go && actOf(go.item) === 'table' && !withChairs(go)
+  if (go && !table) {
     seated = yield* settleOn(s, a, go)
   } else if (go) {
     if (yield* s.walkUp(a, placeAt(s, a, go))) a.near = go.id
   }
-  if (!go || (!seated && go.item !== 'table')) {
+  if (!seated && !table) {
     const at = s.anywhere()
     if (at) yield* s.walk(a, at)
     a.dir = 'down'
@@ -214,7 +240,7 @@ export function* refresh(s: OfficeSim, a: Actor, p: Placed, what: 'cup' | 'food'
 }
 
 function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
-  const seats = SEATS[p.item]
+  const seats = seatsOf(p.item)
   const slot = seats?.findIndex((_, i) => !s.taken.has(`${p.id}:${i}`)) ?? -1
   if (slot < 0 || !s.claim(a, `${p.id}:${slot}`)) return false
   if (!(yield* s.walkUp(a, () => { const q = s.item(p.id); return q ? s.beside(q, a) : null }))) return false
@@ -223,9 +249,11 @@ function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
   return !!q
 }
 
+const RESTING: Record<string, string> = { massage: 'Getting a massage', hammock: 'Hanging in the hammock', nappod: 'Napping in the pod', swing: 'On the swing', daybed: 'Sitting on the daybed', canopybed: 'Sitting on the canopy bed', rocker: 'Rocking to and fro', nook: 'In the reading nook', throne: 'On the throne' }
+
 function* rest(s: OfficeSim, a: Actor, p: Placed, up = '', arms: Arms | [Arms, Arms] | null = null): Script<boolean> {
   if (!(yield* settleOn(s, a, p))) return false
-  a.up = up || ({ massage: 'Getting a massage', hammock: 'Hanging in the hammock', nappod: 'Napping in the pod' }[p.item] ?? 'Taking it easy')
+  a.up = up || ((RESTING[familyOf(p.item)] ?? RESTING[actOf(p.item)]) || 'Taking it easy')
   a.open = !up
   const pose = arms ?? pick<Arms | [Arms, Arms]>(['down', 'phone', 'book', ['down', 'chin'], 'cup'])
   // The player stays until they move.
@@ -277,8 +305,8 @@ export function* freshAir(s: OfficeSim, a: Actor): Script<boolean> {
   a.up = 'Getting some fresh air'
   // The bigger the building, the less garden
   const f = floorOfTier(s.state.tier)
-  const at = pick([{ x: 25, y: 30 }, { x: 34, y: 30 }, { x: 53, y: 26 }, { x: 57, y: 24 }, { x: 10, y: 22 }, { x: 37, y: 30 }].filter((p) => p.y > f.y + f.h || p.x < f.x - 1 || p.x > f.x + f.w))
-  if (!(yield* s.walk(a, at))) return false
+  const at = pick([{ x: 25, y: 30 }, { x: 34, y: 30 }, { x: 53, y: 26 }, { x: 57, y: 24 }, { x: 10, y: 22 }, { x: 37, y: 30 }].filter((p) => p.y > f.y + f.h || p.x < f.x - 1 || p.x > f.x + f.w).filter((p) => !s.blocked[p.y * 60 + p.x]))
+  if (!at || !(yield* s.walk(a, at))) return false
   a.dir = pick<Dir>(['down', 'left', 'right'])
   a.open = true
   yield* s.hold(a, rand(4, 9), ['down', 'chin'], 0.3)
@@ -311,20 +339,5 @@ export function* filePapers(s: OfficeSim, a: Actor): Script<boolean> {
   // Until the news is back, the desk stays empty.
   yield* s.hold(a, 0.4, 'one')
   a.carry = null
-  return true
-}
-
-export function* stroke(s: OfficeSim, a: Actor): Script<boolean> {
-  const c = s.cat
-  const at = s.next(c, a)
-  if (!at) return false
-  a.up = 'Going to see the cat'
-  if (!(yield* s.walk(a, at)) || Math.hypot(c.x - a.x, c.y - a.y) > 30) return false
-  a.dir = c.x < a.x ? 'left' : 'right'
-  a.up = 'Petting the cat'
-  c.love = s.t + 3.5
-  if (Math.random() < 0.6) s.say(a, pick(['Who’s a good cat?', 'Hello, you', 'Prrr!']), 2.2)
-  yield* s.hold(a, 3, ['one', 'type0'], 2)
-  if (a.kind === 'worker') s.host.did(a.id, { fun: 14, calm: 8 })
   return true
 }

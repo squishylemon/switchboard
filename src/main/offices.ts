@@ -22,6 +22,7 @@ import { SHELLS, trace } from './officeTrace'
 import { dataDir } from './paths'
 import { listSessions } from './sessions'
 import { SERVER, whenBroken, type OutreachAgents } from './outreach/agents'
+import type { DutyWorld, Finished, Person } from './outreach/duty'
 import { isOutside } from './outside'
 import { guardStrangers, strangersIn } from './strangers'
 import { store } from './store'
@@ -78,6 +79,7 @@ export class Offices implements Studio {
     // Those an older version put aside have no file, so nothing else would open them.
     const aside = this.withAside().filter((id) => !existsSync(this.place(id).file)).filter((id) => this.returns(id))
     if (known) {
+      this.openAll()
       if (aside.length) this.tell()
       return
     }
@@ -90,6 +92,17 @@ export class Offices implements Studio {
     main?.flush()
     this.write()
     this.tell()
+  }
+
+  /** Pay and rent run in every studio while Switchboard does, whether anybody looks at it or not. */
+  private openAll(): void {
+    for (const id of Object.keys(this.index.names)) {
+      try {
+        this.peek(id)
+      } catch (e) {
+        log({ kind: 'warn', summary: `Couldn’t open the studio ${id}: ${(e as Error).message}` })
+      }
+    }
   }
 
   /* ---------- Which office ---------- */
@@ -337,6 +350,26 @@ export class Offices implements Studio {
   /** Whether somebody for this works in a project's office. */
   staffed(projectId: string, role: OutreachRole): boolean {
     return !!this.peek(officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId))?.outreach.includes(role)
+  }
+
+  person(projectId: string, role: OutreachRole, not: string[]): Person | 'busy' | null {
+    return this.peek(officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId))?.person(role, not) ?? null
+  }
+
+  /** What their agent is called. */
+  agentOf(projectId: string, worker: string): string | null {
+    return this.peek(officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId))?.agentOf(worker) ?? null
+  }
+
+  finished(projectId: string, since: number): Finished[] {
+    const jobs = this.peek(officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId))?.finished(since) ?? []
+    return jobs.filter((j) => this.world.projectOf(j.sessionId)?.id === projectId).map((j) => ({ who: j.who, title: j.title, at: j.endedAt!, report: j.report, files: j.files.map((f) => f.path) }))
+  }
+
+  outcome(sessionId: string): ReturnType<DutyWorld['outcome']> {
+    const office = this.for(sessionId)
+    const j = office?.outreachJob(sessionId)
+    return j ? { status: j.status, result: j.report, cut: office!.ranOut(sessionId) } : null
   }
 
   allowed(sessionId: string, toolUseId: string): void {

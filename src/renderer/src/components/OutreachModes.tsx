@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Hand, Zap } from 'lucide-react'
 import { CHANNELS } from '../../../shared/channels'
-import { ROLES_OUT, roleKinds, type Connection, type ConsentOffer, type OutreachState, type Role } from '../../../shared/outreach'
+import { ROLES_OUT, roleKinds, seenOption, type Connection, type ConsentOffer, type OutreachState, type Role } from '../../../shared/outreach'
 import { api } from '../api'
 import { useApp } from '../state'
 import { Paused, Problem, ROLE_NAME, isSetUp, nameOf, useCalm, useRun, when } from './outreachParts'
@@ -131,12 +131,33 @@ function RoleMode({ role, state }: { role: Role; state: OutreachState }) {
                 <details className="out-details"><summary>What you agreed to</summary>{[...new Set(covered.map((c) => c.text))].map((t) => <p key={t} className="out-consent">{t}</p>)}</details>
               </>
             ) : <p><strong>No channel is automatic right now, so every draft waits for your approval.</strong> An agreement ends when the account changes, or what’s possible there.</p>}
+            {mine.filter((c) => seenOption(CHANNELS[c.channel]) && covered.some((x) => x.connection === c.id && x.kinds.includes('video'))).map((c) => <Seen key={c.id} project={state.project} c={c} />)}
             {covered.length > 0 && waiting.length > 0 && <p className="muted">{waiting.map((c) => nameOf(c.channel)).join(', ')} could be automatic too, but you haven’t agreed to {waiting.length === 1 ? 'it' : 'them'}.</p>}
             <button className="btn small" onClick={() => setAsking(true)}>{covered.length ? 'Change the channels…' : 'Choose channels…'}</button>
           </div>
         </>
       )}
     </section>
+  )
+}
+
+/** Who can see the videos that go out by themselves on a channel. Only the user says that. */
+function Seen({ project, c }: { project: string; c: Connection }) {
+  const id = useId()
+  const { busy, error, run } = useRun()
+  const choices = seenOption(CHANNELS[c.channel])?.choices ?? []
+  return (
+    <>
+      <div className="out-every">
+        <label htmlFor={id}>Who can see automatic videos on {nameOf(c.channel)}</label>
+        <select id={id} className="input" value={c.videoSeen ?? ''} disabled={busy} aria-describedby={c.videoSeen ? undefined : `${id}-w`} onChange={(e) => { const who = e.target.value; void run(() => api.outreach.videoSeen(project, c.id, who)) }}>
+          {!c.videoSeen && <option value="" disabled>Choose…</option>}
+          {choices.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+        </select>
+      </div>
+      {!c.videoSeen && <p className="field-warn" id={`${id}-w`}>Until you choose, these videos wait for you in the outbox.</p>}
+      <Problem text={error} />
+    </>
   )
 }
 

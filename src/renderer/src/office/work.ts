@@ -1,5 +1,6 @@
 /** At work: from the job board to the desk, what hands do there, and the short breaks in between. */
 import { isWorkTime, type Placed } from '../../../shared/office'
+import { actOf } from '../../../shared/plot'
 import type { Doing } from '../../../shared/tools'
 import { turnTo } from './board'
 import { pick, rand } from './chance'
@@ -162,7 +163,7 @@ export function sourceOf(s: OfficeSim, a: Actor, what: 'food' | 'cup'): Placed |
   let best: Placed | null = null
   let least = Infinity
   for (const p of s.state.items) {
-    if (!(what === 'cup' ? DRINKS : FOOD).includes(p.item) || s.taken.has(`${p.id}:0`)) continue
+    if (!(what === 'cup' ? DRINKS : FOOD).includes(actOf(p.item)) || s.taken.has(`${p.id}:0`)) continue
     const d = Math.abs(p.x * T - a.x) + Math.abs(p.y * T - a.y)
     if (d < least) { least = d; best = p }
   }

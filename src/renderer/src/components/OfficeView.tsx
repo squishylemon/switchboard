@@ -1,9 +1,12 @@
 // The office: the studio as a game. The canvas shows the world (office/sim.ts); everything around it
 // is made here: money and controls on top, the team on the left, panels on the right.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { BUILDINGS, cantPlace, ITEM, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type RoleId, type Worker } from '../../../shared/office'
+import { BUILDINGS, cantPlace, ITEM, LITTLE, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type RoleId, type Worker } from '../../../shared/office'
 import type { TranscriptItem } from '../../../shared/types'
+import { styleOf } from '../../../shared/catalog/search'
+import { noRoomFor } from '../../../shared/plot'
 import { api } from '../api'
+import { patted } from '../office/pets'
 import { OfficeSim, type Hit, type Host } from '../office/sim'
 import { RACKS, rackOf } from '../office/rack'
 import { icon, skin } from '../office/skin'
@@ -16,7 +19,8 @@ import { AnimatedNumber } from './AnimatedNumber'
 import { Guard } from './Guard'
 import { Markdown } from './Markdown'
 import { HirePanel, JobPanel, oops, PersonPanel, type PersonTab } from './OfficePeople'
-import { BoardPanel, BooksPanel, Founding, HandCard, NEWS_ICON, paydayText, ShopPanel, StudioPanel, type Hand, type ShopTab } from './OfficeStudio'
+import { BoardPanel, BooksPanel, Founding, NEWS_ICON, paydayText, StudioPanel } from './OfficeStudio'
+import { bought, HandCard, ShopPanel, shopTab, type Hand, type ShopTab } from './OfficeCatalog'
 import { Btn, Face, Ico, levelColor, lookOf, nameAndRole, titleOf, useNow } from './OfficeUi'
 import { useHome } from './modal'
 import { waitsUntil } from './Continuing'
@@ -132,7 +136,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       if (!game || !s.founded) return
       const you = game.actors.get(YOU)
       game.picked = null
-      if (hit.kind === 'cat') game.cat.love = game.t + 3.5
+      if (hit.kind === 'pet') patted(game, hit.id, YOU)
       else if (hit.kind === 'papers') person(hit.id, 'thoughts')
       else if (hit.kind === 'car') person(hit.id)
       else if (hit.kind === 'tree') openExtra({ kind: 'presents' })
@@ -161,6 +165,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       did: (id, gives) => void api.office.did(office.id, id, gives).catch(() => {}),
       file: (id) => void api.office.papers(office.id, id).catch(() => {}),
       tidy: () => void api.office.tidyDrawer(office.id).catch(() => {}),
+      pat: (id, who) => void api.office.pat(office.id, id, who).catch(() => {}),
       wire: (what) => void api.office.wire(office.id, what).catch(() => {}),
       computer: (id) => {
         const { panel: now, waiting: all } = latest.current
@@ -176,8 +181,11 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
         const h = latest.current.hand
         if (!h) return
         const again = shift.current
-        const done = h.id ? api.office.move(office.id, h.id, x, y, h.turn, h.tint) : api.office.buy(office.id, { item: h.item, x, y, turn: h.turn, tint: h.tint })
-        done.then(() => { if (h.id || !again) setHand(null) }).catch(oops)
+        const was = h.id && latest.current.office.items.find((i) => i.id === h.id)
+        // In another style it's paid first. Without enough in the safe it stays where it was.
+        const styled = was && was.item !== h.item ? api.office.restyle(office.id, was.id, styleOf(h.item)) : Promise.resolve()
+        const done = h.id ? styled.then(() => api.office.move(office.id, h.id!, x, y, h.turn, h.tint)) : api.office.buy(office.id, { item: h.item, x, y, turn: h.turn, tint: h.tint })
+        done.then(() => { if (!h.id) bought(office.id, h); if (h.id || !again) setHand(null) }).catch(oops)
       },
       lift: (id) => {
         const p = latest.current.office.items.find((i) => i.id === id)
@@ -289,7 +297,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     if (!sim) return
     sim.build(building, hand && {
       ...hand,
-      problem: (x, y) => cantPlace({ ...hand, x, y }, latest.current.office.items, latest.current.office.tier, hand.id) ?? (!hand.id && latest.current.office.funds < ITEM[hand.item].price ? 'There isn’t enough in the safe.' : null)
+      problem: (x, y) => cantPlace({ ...hand, x, y }, latest.current.office.items, latest.current.office.tier, hand.id, latest.current.office.lot?.level) ?? (hand.id ? null : noRoomFor(hand.item, latest.current.office.items, latest.current.office.tier, latest.current.office.lot)) ?? (!hand.id && latest.current.office.funds < ITEM[hand.item].price ? 'There isn’t enough in the safe.' : null)
     })
   }, [sim, building, hand])
   const who = panel?.kind === 'person' ? panel.id : null
@@ -391,7 +399,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
                     key={kind}
                     title={label}
                     aria-pressed={panel?.kind === kind}
-                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: 'work' } : kind === 'hire' || kind === 'books' ? { kind } : openProgram(kind)) } }}
+                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: shopTab() } : kind === 'hire' || kind === 'books' ? { kind } : openProgram(kind)) } }}
                   >
                     <Ico name={name} />
                     <span>{label}</span>
@@ -436,7 +444,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
               ) : panel.kind === 'job' ? (
                 <JobPanel key={panel.id} id={panel.id} state={office} live={live} sim={sim} onPerson={person} />
               ) : panel.kind === 'shop' ? (
-                <ShopPanel state={office} tab={panel.tab} hand={hand} onTab={(tab) => setPanel({ kind: 'shop', tab })} onHand={(h) => { if (!h || h.item !== hand?.item) canvas.current?.focus({ preventScroll: true }); setHand(h) }} />
+                <ShopPanel state={office} tab={panel.tab} hand={hand} onTab={(tab) => setPanel({ kind: 'shop', tab })} onHand={setHand} />
               ) : panel.kind === 'hire' ? (
                 <HirePanel key={panel.role} state={office} first={panel.role} onHired={(id) => { close(); useApp.getState().showToast(`${useApp.getState().office?.workers.find((w) => w.id === id)?.name ?? 'Somebody new'} is on the way`, 'info') }} onShop={() => setPanel({ kind: 'shop', tab: 'house' })} />
               ) : panel.kind === 'board' ? (
@@ -565,7 +573,7 @@ function hintFor(s: OfficeState, sim: OfficeSim, now: number): string {
   const left = s.workers.filter((w) => w.owed > 0).length
   if (carry === 'sack') return 'Take the sack to the safe'
   if (carry === 'wages') return left ? `Hand out the pay: ${left} to go` : 'Everybody is paid. Put the rest back in the safe'
-  if (now >= s.payday.next && owed(s) - s.loan > 1000) return 'Payday! Get the wages out of the safe'
+  if (now >= s.payday.next && owed(s) - s.loan >= LITTLE) return 'Payday! Get the wages out of the safe'
   if (sim.atDoor > 0) return 'Tokens are at the door. Bring them to the safe'
   return ''
 }

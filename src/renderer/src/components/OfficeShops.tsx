@@ -2,9 +2,10 @@
 // Whatever is picked shows on the real desk or car first; money only moves with the button below.
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
-  CAR, CAR_MODS, CARS, choiceOf, GEAR, modelOf, modPrice, NO_MODS, NOBODY, PLAIN, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
+  CAR, CAR_MODS, CARS, choiceOf, ELECTRIC_PRICE, GEAR, modelOf, modPrice, NO_MODS, NOBODY, PLAIN, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
   type CarMod, type CarMods, type CarSpec, type OfficeState, type Own, type Piece, type Toy, type Workspace
 } from '../../../shared/office'
+import { isElectric } from '../../../shared/plot'
 import { api } from '../api'
 import { CAR_COLORS, drawCar, drawUnderglow } from '../office/cars'
 import { CAM_H, CAM_W, drawCam, drawChair, drawDesk, drawPiece } from '../office/desk'
@@ -18,8 +19,10 @@ import { Btn, Ico, lookOf, Pic, Sure, wallOf } from './OfficeUi'
 const oops = (e: unknown): void => useApp.getState().showToast((e as Error).message)
 const done = (text: string): void => useApp.getState().showToast(text, 'info')
 
+/** 300k, not 300.0k: prices are round. As `short` in catalogUi. */
+const round = (n: number): string => amountText(n).replace(/\.?0+(?=[kMB])/, '')
 export const Price = ({ n, funds }: { n: number; funds: number }) => (
-  <span className={`o-price ${n > funds ? 'o-bad' : ''}`}>{n ? <><Ico name="coin" scale={0.75} /> {amountText(n)}</> : 'Free'}</span>
+  <span className={`o-price ${n > funds ? 'o-bad' : ''}`}>{n ? <><Ico name="coin" scale={0.75} /> {round(n)}</> : 'Free'}</span>
 )
 
 let cup: HTMLCanvasElement | null = null
@@ -290,7 +293,7 @@ const carPic = (car: CarSpec): HTMLCanvasElement => paint(60, 40, (_, g) => draw
 /** The extras somebody's car has, in words. */
 export function extrasOf(car: CarSpec): string[] {
   const m = car.mods ?? NO_MODS
-  return [...EXTRAS.filter(([k]) => modPrice(k, m[k]) > 0).map(([k]) => CAR_MODS[k].find((x) => x.id === m[k])!.name.toLowerCase()), ...(m.underglow ? ['neon underglow'] : [])]
+  return [...EXTRAS.filter(([k]) => modPrice(k, m[k]) > 0).map(([k]) => CAR_MODS[k].find((x) => x.id === m[k])!.name.toLowerCase()), ...(m.electric ? ['electric motor'] : []), ...(m.underglow ? ['neon underglow'] : [])]
 }
 const named = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] ?? '')
 
@@ -307,8 +310,8 @@ export function CarShop({ state }: { state: OfficeState }) {
   useEffect(() => { setPick(model.id); setColor(car.color % CAR_COLORS.length); setMods(now) }, [JSON.stringify(car), mode])
   const other = mode === 'shop' && pick !== model.id
   const shown: CarSpec = other ? { kind: CAR[pick].kind, model: pick, color, extra: 'none', mods: NO_MODS } : { ...car, model: model.id, color, mods: mode === 'shop' ? now : mods }
-  const changed = (Object.keys(mods) as CarMod[]).filter((k) => mods[k] !== now[k])
-  const priceOf = (k: CarMod, v: CarMods[CarMod]): number => (v === now[k] || (k === 'underglow' && now.underglow) ? 0 : modPrice(k, v as never))
+  const changed = (Object.keys(mods) as (keyof CarMods)[]).filter((k) => mods[k] !== now[k])
+  const priceOf = (k: keyof CarMods, v: CarMods[keyof CarMods]): number => (v === now[k] || (k === 'underglow' && now.underglow) ? 0 : modPrice(k, v as never))
   const cost = other ? CAR[pick].price : mode === 'workshop' ? changed.reduce((n, k) => n + priceOf(k, mods[k]), 0) : 0
   const painted = color !== car.color % CAR_COLORS.length
   const go = async () => {
@@ -362,17 +365,29 @@ export function CarShop({ state }: { state: OfficeState }) {
               </div>
             </section>
           ))}
-          <Colours label={`Neon underglow${now.underglow ? ' (another colour is free)' : ` (${amountText(UNDERGLOW_PRICE)})`}`} value={mods.underglow} all={LIGHTS} none="No underglow" onPick={(v) => { setMods({ ...mods, underglow: v }); if (v) setNight(true) }} />
+          {(now.electric || !isElectric(car)) && (
+            <section>
+              <h3 className="o-text">Motor</h3>
+              {now.electric ? <p className="o-row"><Ico name="check" /> Electric. It plugs in at a charging point.</p> : (
+                <div className="o-row">
+                  <Btn aria-pressed={!!mods.electric} onClick={() => setMods({ ...mods, electric: mods.electric ? now.electric : true })}>Make it electric</Btn>
+                  <Price n={ELECTRIC_PRICE} funds={state.funds} />
+                  <span className="o-dim">No petrol: it plugs in at a charging point.</span>
+                </div>
+              )}
+            </section>
+          )}
+          <Colours label={`Neon underglow${now.underglow ? ' (another colour is free)' : ` (${round(UNDERGLOW_PRICE)})`}`} value={mods.underglow} all={LIGHTS} none="No underglow" onPick={(v) => { setMods({ ...mods, underglow: v }); if (v) setNight(true) }} />
         </>
       )}
       <Till cost={cost} funds={state.funds} note={other ? (lost.length ? `The ${model.name} goes, and so do its ${named(lost)}.` : `The ${model.name} goes.`) : cost ? 'From the studio’s safe.' : changed.length ? 'Taking something off is free. Putting it back costs again.' : undefined}>
         {other ? (
-          <Sure ask={`Swap the ${model.name} for a ${CAR[pick].name}? That’s ${amountText(cost)} tokens${lost.length ? `, and the ${named(lost)} can’t be moved over` : ''}.`} yes={`Buy the ${CAR[pick].name}`} onYes={go} disabled={busy || cost > state.funds}>
-            {(ask) => <Btn look="go" icon="coin" disabled={busy || cost > state.funds} onClick={ask}>Buy for {amountText(cost)}…</Btn>}
+          <Sure ask={`Swap the ${model.name} for a ${CAR[pick].name}? That’s ${round(cost)} tokens${lost.length ? `, and the ${named(lost)} can’t be moved over` : ''}.`} yes={`Buy the ${CAR[pick].name}`} onYes={go} disabled={busy || cost > state.funds}>
+            {(ask) => <Btn look="go" icon="coin" disabled={busy || cost > state.funds} onClick={ask}>Buy for {round(cost)}…</Btn>}
           </Sure>
         ) : (
           <Btn look="go" icon={cost ? 'coin' : undefined} disabled={busy || cost > state.funds || !(painted || (mode === 'workshop' && changed.length))} onClick={go}>
-            {cost ? `Fit it for ${amountText(cost)}` : mode === 'workshop' && changed.length ? 'Change it for free' : painted ? 'Paint it for free' : mode === 'shop' ? 'Pick a car above' : 'Pick something above'}
+            {cost ? `Fit it for ${round(cost)}` : mode === 'workshop' && changed.length ? 'Change it for free' : painted ? 'Paint it for free' : mode === 'shop' ? 'Pick a car above' : 'Pick something above'}
           </Btn>
         )}
       </Till>

@@ -12,6 +12,7 @@ import SettingsModal from './components/Settings'
 import ProjectDialog from './components/ProjectDialog'
 import WhatsNew from './components/WhatsNew'
 import { BypassAsk } from './components/BypassAsk'
+import { FieldMenus } from './components/FieldMenus'
 import { PermissionAlerts } from './components/PermissionCard'
 import { AnimatedNumber } from './components/AnimatedNumber'
 import { LITE } from '../../shared/edition'
@@ -212,6 +213,7 @@ export default function App() {
       {projectDialog && <ProjectDialog />}
       {whatsNew && <WhatsNew />}
       <BypassAsk />
+      <FieldMenus />
       {toast && (
         <div className={`toast ${toast.level}`} role="alert">
           <TriangleAlert size={16} />

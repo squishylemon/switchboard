@@ -2,6 +2,78 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.4.4
+
+### 1,842 new things for the office (not in Lite)
+
+- There are 1,842 new things to buy, in 25 styles from pallet wood to royal. Not everything comes in every style.
+- The shop under **Build** is new. Search it for something like “gothic chair”, or choose one style for everything. You can also show only what you can afford, what fits, what you own or your favourites.
+- New furniture can be changed to another style where it stands. A dearer style costs the difference. For a cheaper one, you get 70% of the difference back.
+- Put eight different things in one style in your studio, and you can hang up that style’s plaque. It’s only for show.
+- **Auto decorate** can buy its new décor in a style you choose.
+- **Build → Building → Photo** takes a picture of the whole place or of what you see right now. What people say and work on isn’t in it.
+- A studio you already have looks as before until you change something.
+
+### The house, the garden and the car park (not in Lite)
+
+- Design the studio’s sign under **Build → Building**. It comes in eight shapes and all 25 styles, for the path, the roof or the road. Choose the lettering, the light and a text of up to 24 characters.
+- The house has eight fronts, from brick to gold. One you’ve paid for stays yours, so you can switch back for free.
+- Furnish the garden with benches, swings, hot tubs, gazebos, fire pits, fences and more. When it’s light and dry, people take some of their breaks there.
+- A tree makes room for what you put in its place, and is back when that goes.
+- The car park has room for carports, charging points, bollards and painted spaces. A bay sign keeps a space for somebody.
+- Choose the car park’s surface, markings and paint, and upgrade it up to three times. The last upgrade has a turntable that shows a car of your choice.
+- You can make your car electric. It then plugs in at a charging point.
+
+### Pets (not in Lite)
+
+- The studio’s cat can have company: rabbits, tortoises, dogs, ducks, robot pups and more cats. Adopt them under **Build → Pets**. How many can live there depends on your building.
+- The cat you have stays. You can now give it a name and another coat.
+- Each kind has its own habits. Cats sleep on warm racks and keyboards, dogs meet people at the door, and robot pups charge at a socket. When the tortoise crosses the car park, cars wait.
+- Click a pet to pat it and see what it’s up to. One pat an hour counts, and ten make a heart. From one heart, it follows you for a while after a pat. From three, it sometimes naps at your desk. At five, there’s a photo of the two of you on the desk.
+- They need nothing, and people walk right through them.
+
+### Marketing and support by themselves (not in Lite)
+
+- The Marketer and the Support specialist now start by themselves while Switchboard is running. **This is on by default** in every project where you’ve hired them and connected a channel, and their work uses tokens of your plan.
+- To turn it off, open **Marketing & support** on the project’s page, then **By themselves**. There’s a switch for each of the two. You also see what ran last and what’s next.
+- What goes out still follows your choice under **Approval**. Drafts wait for you in the **Outbox**, unless you agreed to automatic mode.
+- If you use automatic mode already, agree to it once more after the update, under **Approval**. It now also covers work that starts by itself. Until then, drafts wait for you.
+- Support starts when somebody writes something new, at most every 15 minutes, and answers several messages in one go.
+- The Marketer writes a devlog when there was work on the project: at most one a day, or every two, three or seven days if you prefer. A new version gets its post right away, also when its tag is only on GitHub or another remote, but no more than three posts in 24 hours.
+- Switchboard looks for new messages and changes without Claude, so without a reason to start, no tokens are used. If all your accounts have used 80% or more of a limit, the two wait until there’s room again.
+- This was only tried with stand-ins, not with real accounts on the platforms. Stay with **Hand picked** at first, and read what they write.
+
+### Pictures and videos in posts (not in Lite)
+
+- You now choose who can see automatic videos on YouTube and Mastodon, under **Approval**. Until you’ve chosen, they wait in the **Outbox**, also if you agreed to automatic videos before.
+- Posts on Discord can have up to ten pictures, or nine and a video of up to 20 MB.
+- The Marketer can take pictures of your project’s own pages. On Windows, you can also choose a program under **By themselves**, and they can take pictures of its window. A post with a picture of that window, or of a page from a server on your computer (localhost), always waits for you.
+
+### Pay by time (not in Lite)
+
+- A salary is now for 24 hours, and each payday pays for the time since the last one. With a payday every 5 minutes, that’s 5 minutes’ worth.
+- Everybody earns the same day and night, with work or without. There’s no overtime any more, and working hours only decide when people come in and go home.
+- Pay and rent only run while Switchboard is running, but then in all your studios, also when it’s minimized or in the background. While it’s closed or the computer sleeps, nothing is added.
+- You see what a salary comes to on each payday when you hire somebody, when they ask for a raise and under **Pay**.
+- What you owed before the update stays owed.
+
+### Spelling
+
+- Misspelled words are underlined where you write text, such as in the message box. Right-click one, or press the menu key, for up to five suggestions.
+- If a word is right, choose **Add to dictionary**. On Windows and Linux, Switchboard already knows the names of your projects.
+- Checking happens on your computer, and no text is sent anywhere for it. If Windows or Linux has no dictionary for your language, Switchboard downloads that one file from Google.
+- Turn it off under **Settings → General → Spelling**. On Windows and Linux, you can also choose another language there.
+
+### Small things and fixes
+
+- A right-click in a text field now opens a menu with Cut, Copy, Paste and Select all.
+- This version was only tested on Windows. It hasn’t been tried on macOS and Linux yet.
+
+### Small things in the office (not in Lite)
+
+- When Switchboard brings back a studio from a file that was put aside, things this version doesn’t know no longer stop it.
+- Once you’ve put something new in a studio, stay on 0.4.4. Older versions don’t know the new things, so the studio may not work there.
+
 ## 0.4.3
 
 ### Background tasks

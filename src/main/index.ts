@@ -5,7 +5,7 @@ import { OUTSIDE, toolSummary } from '../shared/tools'
 import { existsSync } from 'node:fs'
 import { connectorLabel, toolLabel } from '../shared/connectors'
 import type { Candidate, NotesAsk } from '../shared/office'
-import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type TaskShell, type Settings } from '../shared/types'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type EditAction, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type TaskShell, type Settings } from '../shared/types'
 import { AccountManager } from './accounts'
 import { endAllProcesses } from './cli'
 import { emit } from './events'
@@ -17,6 +17,7 @@ import semver from 'semver'
 import { Installer, updateClaude } from './installer'
 import { clearMcpConfigFiles } from './mcp'
 import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
+import { endOwnWork, ownText, setOwnWork } from './ownWork'
 import { assignProject, listProjects, removeProject, saveProject } from './projects'
 import { NoOffice } from './noOffice'
 import type { Office } from './office'
@@ -27,6 +28,7 @@ import { OutreachAgents } from './outreach/agents'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { openSplash } from './splash'
+import { applySpelling, edit, learnNames, learnWord, spelling, startSpelling, watchFields } from './spelling'
 import { store } from './store'
 import { shells } from './tasks'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
@@ -34,6 +36,7 @@ import { startDictation, stopDictationHelper } from './dictation'
 import { Updater } from './updater'
 import { Videos } from './video'
 import { VideoShelf } from './video/shelf'
+import { canShootWindows } from './video/shots'
 // electron-vite copies the file into out/ (which is what gets packaged) and resolves this to its path
 // there. Keep it out of resources/: electron-vite treats that as a public dir and leaves files in place.
 import windowIcon from './assets/icon.png?asset'
@@ -115,19 +118,45 @@ function scheduleClaudeUpdates(delay = 20 * 1000): void {
 
 const accounts = new AccountManager(() => claudePath)
 const runner = new SessionRunner(accounts, () => claudePath, () => claudeVer)
-const outreach = LITE ? null : new Outreach({
+const outreach: Outreach | null = LITE ? null : new Outreach({
   sessions: {
     // Locked down by its folder, whatever is set here (see outside.ts).
     start: (project, cwd, text) => runner.send({ sessionId: null, cwd, text, attachments: [], model: store.data.settings.defaultModel, effort: store.data.settings.defaultEffort, permissionMode: 'default', accountId: null, fast: false, projectId: project }),
     stop: (id) => runner.interrupt(id),
     end: (id) => runner.end(id),
     now: (id) => runner.runtime(id)
+  },
+  duty: {
+    person: (project, role, not) => offices?.person(project, role, not) ?? null,
+    finished: (project, since) => offices?.finished(project, since) ?? [],
+    outcome: (id) => offices?.outcome(id) ?? null,
+    room: () => accounts.room(),
+    start: async ({ session, project, role, worker, cwd, account, title, job }) => {
+      const agent = offices?.agentOf(project, worker)
+      if (!agent) throw new Error('They no longer work here.')
+      setOwnWork(session, { role, worker, title, job })
+      try {
+        assignProject(session, project)
+        await runner.send({ sessionId: session, cwd, text: ownText(title, agent), attachments: [], model: store.data.settings.defaultModel, effort: store.data.settings.defaultEffort, permissionMode: 'default', accountId: null, fast: false, projectId: project, office: true }, { own: true, fresh: true, account })
+      } catch (e) {
+        endOwnWork(session)
+        throw e
+      }
+    },
+    stop: (id) => runner.interrupt(id),
+    going: (id) => {
+      const rt = runner.runtime(id)
+      return runner.goesOn(id) || (!!rt && (['starting', 'running', 'waiting'].includes(rt.status) || rt.backgroundTasks > 0))
+    },
+    busy: (id) => ['starting', 'running'].includes(runner.runtime(id)?.status ?? '') && !runner.goesOn(id),
+    asks: (id) => !!runner.runtime(id)?.pending.length
   }
 })
 const videos = LITE ? null : (outreach!.videos = new VideoShelf(new Videos(), outreach!))
-const offices = LITE ? null : new Offices(accounts, () => claudePath, new OutreachAgents(outreach!))
+const offices: Offices | null = LITE ? null : new Offices(accounts, () => claudePath, new OutreachAgents(outreach!))
 runner.office = offices ?? new NoOffice()
 runner.onOutside = (rt) => outreach?.session(rt)
+runner.onOwn = (id) => outreach?.own(id)
 const extensions = new Extensions(accounts, runner, () => claudePath)
 const updater = new Updater()
 accounts.onModels = (m) => {
@@ -252,6 +281,7 @@ function createWindow(show: boolean): void {
       void openPage(win, url, true)
     }
   })
+  watchFields(win.webContents)
   win.on('focus', () => win.flashFrame(false))
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
@@ -329,6 +359,9 @@ function registerOffice(offices: Offices): void {
   on('expand', (o) => o.expand())
   on('arrange', (o, plan: unknown) => o.arrange(plan))
   on('undoArrange', (o) => o.undoArrange())
+  for (const k of ['sign', 'signText', 'front', 'lotLevel', 'lotLook', 'lotShow', 'bay', 'restyle', 'plaque', 'favourite', 'adopt', 'pet', 'pat', 'sellPet'] as const) {
+    on(k, (o, a?: unknown, b?: unknown) => (o.extras[k] as (a?: unknown, b?: unknown) => unknown)(a, b))
+  }
   on('buyGift', (o, present: unknown, to: unknown) => o.buyGift(present, to))
   on('giveGift', (o, gift: unknown) => o.giveGift(gift))
   on('gear', (o, ...a: Parameters<Office['gear']>) => o.gear(...a))
@@ -401,6 +434,16 @@ function registerOutreach(outreach: Outreach, offices: Offices): void {
   on('offer', (o, ...a: Parameters<typeof o.offer>) => o.offer(...a))
   on('mode', (o, ...a: Parameters<typeof o.setMode>) => o.setMode(...a))
   on('resume', (o, id: string) => o.resume(id))
+  on('duty', (o, patch: Parameters<typeof o.setDuty>[0]) => o.setDuty(patch))
+  // The path comes from this window, never from the page: only what the user chose here can be in a picture.
+  on('program', async (o, choose: boolean) => {
+    if (choose !== true) return o.setProgram(null)
+    const win = mainWindow
+    if (!win || !canShootWindows) return
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Which program may the Marketer take pictures of?', buttonLabel: 'Choose', filters: [{ name: 'Programs', extensions: ['exe'] }], properties: ['openFile', 'dontAddToRecent'] })
+    if (!canceled && filePaths[0]) await o.setProgram(filePaths[0])
+  })
+  on('videoSeen', (o, id: string, who: unknown) => o.videoSeen(id, who))
   on('aiNote', (o, id: string, note: boolean) => o.aiNote(id, note === true))
   on('add', (o, draft: Parameters<typeof o.add>[0]) => o.add(draft))
   on('files', (o, id: string) => o.files(id))
@@ -452,6 +495,7 @@ function registerIpc(): void {
     if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
     if (patch.autoUpdateClaude !== undefined && patch.autoUpdateClaude !== before.autoUpdateClaude) scheduleClaudeUpdates()
     if (patch.officeMode && patch.officeMode !== before.officeMode) offices?.modeChanged()
+    if ((patch.spellCheck ?? before.spellCheck) !== before.spellCheck || (patch.spellLanguage ?? before.spellLanguage) !== before.spellLanguage) applySpelling()
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
       runner.emitSessions()
@@ -459,6 +503,8 @@ function registerIpc(): void {
     emit({ type: 'settings', settings: store.data.settings })
     return store.data.settings
   })
+  handle('spelling:get', () => spelling())
+  handle('spelling:names', (names: string[]) => learnNames(Array.isArray(names) ? names : []))
   handle('models:list', () => models)
   handle('update:state', () => updater.get())
   handle('update:check', () => updater.check())
@@ -555,6 +601,8 @@ function registerIpc(): void {
   })
   byUser('tasks:run', (sessionId: string, shell: TaskShell, command: string) => runner.tasks.run(sessionId, shell, command))
   byUser('tasks:change', (id: string, command: string) => runner.tasks.change(id, command))
+  byUser('spelling:learn', (word: string) => learnWord(word))
+  byUser('edit:do', (action: EditAction, word?: string) => edit(mainWindow!.webContents, action, word))
   handle('dialog:folder', async (defaultPath?: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const r = await dialog.showOpenDialog(win, {
@@ -612,6 +660,7 @@ app.whenReady().then(async () => {
   if (!alone) return
   registerIpc()
   serveMedia()
+  startSpelling()
   // A newer version installs before the window opens. The window loads in the meantime, so looking for
   // one takes no extra time. Claude Code has to wait: an update would stop it halfway.
   const updating = updater.atLaunch(openSplash)

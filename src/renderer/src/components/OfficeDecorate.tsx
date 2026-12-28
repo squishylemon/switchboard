@@ -2,6 +2,7 @@
 // shared/arrange.ts, the main process applies what it found, and the sim shows it (preview) and acts it out (movers.ts).
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { arrange, stampOf, type Plan } from '../../../shared/arrange'
+import { STYLES } from '../../../shared/catalog/styles'
 import type { OfficeState } from '../../../shared/office'
 import { api } from '../api'
 import { drawKey, type Sign } from '../office/contractor'
@@ -11,7 +12,7 @@ import { amountText } from '../room/safe'
 import { useApp } from '../state'
 import { oops } from './OfficePeople'
 import { useOffice } from './officePanels'
-import { Btn, Pic, Stepper, Sure } from './OfficeUi'
+import { Btn, Pic, Pick, Stepper, Sure } from './OfficeUi'
 
 /** What can be spent on new décor, as far as the safe goes. */
 const BUDGETS = [0, 0.1, 0.25, 0.5, 1, 2, 5, 10].map((n) => n * 1e6)
@@ -76,11 +77,12 @@ export function DecorateEntry({ state, onOpen }: { state: OfficeState; onOpen: (
 }
 
 /** A layout, shown in the office itself; nothing happens until the player agrees. */
-export function Decorate({ state, onClose }: { state: OfficeState; onClose: () => void }) {
+export function Decorate({ state, first = '', onClose }: { state: OfficeState; /** The style to begin with. */ first?: string; onClose: () => void }) {
   const { sim } = useOffice()
   const [step, setStep] = useState(() => Math.max(0, BUDGETS.filter((n) => n <= state.funds * 0.01).length - 1))
   /** Goes up for another layout. */
   const [seed, setSeed] = useState(() => 1 + Math.floor(Math.random() * 1e6))
+  const [style, setStyle] = useState(first)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [looking, setLooking] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -95,16 +97,17 @@ export function Decorate({ state, onClose }: { state: OfficeState; onClose: () =
     setLooking(true)
     const t = setTimeout(() => {
       const { items, tier } = now.current
-      let p = arrange({ items, tier, budget, seed })
+      const wish = style ? { style } : {}
+      let p = arrange({ items, tier, budget, seed, ...wish })
       // Another seed can lead to the same places, or to how it is now. The budget alone doesn't ask for others.
       const known = (q: Plan) => { const places = stampOf(q.items, tier); return places === q.from || (shown.current.seed !== seed && places === shown.current.places) }
-      for (let i = 1; i < TRIES && known(p); i++) p = arrange({ items, tier, budget, seed: seed + i * 7919 })
+      for (let i = 1; i < TRIES && known(p); i++) p = arrange({ items, tier, budget, seed: seed + i * 7919, ...wish })
       shown.current = { seed, places: stampOf(p.items, tier) }
       setPlan(p)
       setLooking(false)
     }, 40)
     return () => clearTimeout(t)
-  }, [budget, seed])
+  }, [budget, seed, style])
 
   const stamp = useMemo(() => stampOf(state.items, state.tier), [state.items, state.tier])
   const stale = !!plan && plan.from !== stamp
@@ -143,6 +146,15 @@ export function Decorate({ state, onClose }: { state: OfficeState; onClose: () =
       <section>
         <Stepper label={DECORATE.budget.label} value={budget ? fill(DECORATE.budget.upTo, { n: round(budget) }) : DECORATE.budget.none} onStep={(by) => setStep(Math.max(0, Math.min(most, Math.min(step, most) + by)))} />
         <p className="o-dim">{DECORATE.budget.hint}</p>
+        {budget > 0 && (
+          <label className="o-label">
+            {DECORATE.style.label}
+            <Pick value={style} onChange={(e) => setStyle(e.target.value)}>
+              <option value="">{DECORATE.style.any}</option>
+              {STYLES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Pick>
+          </label>
+        )}
       </section>
       {signs.length > 0 && (
         <ul className="o-signs">

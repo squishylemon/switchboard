@@ -1,13 +1,14 @@
 // The Marketing & support window of a project: what waits for approval, what came in, what went out,
 // and the channels it goes through. Everything in it comes from the main process as an OutreachState.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleStop, Clapperboard, History, Inbox, MessageSquareWarning, Play, Plug, Send, SlidersHorizontal, X } from 'lucide-react'
+import { AlarmClock, CircleStop, Clapperboard, History, Inbox, MessageSquareWarning, Play, Plug, Send, SlidersHorizontal, X } from 'lucide-react'
 import type { OutreachState } from '../../../shared/outreach'
 import { api } from '../api'
 import { useApp, waitsIn, type OutreachTab } from '../state'
 import { Guard } from './Guard'
 import { useHome, useModal } from './modal'
 import { Channels } from './OutreachChannels'
+import { DutyPage } from './OutreachDuty'
 import { InboxPage, LogPage } from './OutreachInbox'
 import { Modes } from './OutreachModes'
 import { Outbox } from './OutreachOutbox'
@@ -51,6 +52,7 @@ export default function Outreach() {
     ['inbox', 'Inbox', <Inbox size={15} />, fresh, false],
     ['reports', 'Reports', <MessageSquareWarning size={15} />, waits.reports, true],
     ['log', 'Log', <History size={15} />, 0, false],
+    ['duty', 'By themselves', <AlarmClock size={15} />, 0, false],
     ['modes', 'Approval', <SlidersHorizontal size={15} />, 0, false],
     ['channels', 'Channels', <Plug size={15} />, state?.connections.filter((c) => c.status === 'expired').length ?? 0, true]
   ]
@@ -83,6 +85,7 @@ export default function Outreach() {
               {tab === 'inbox' && <InboxPage state={state} />}
               {tab === 'reports' && <ReportsPage state={state} />}
               {tab === 'log' && <LogPage state={state} />}
+              {tab === 'duty' && <div className="modal-body"><DutyPage state={state} /></div>}
               {tab === 'modes' && <div className="modal-body"><Modes state={state} /></div>}
               {tab === 'channels' && <div className="modal-body"><Channels state={state} /></div>}
             </Guard>

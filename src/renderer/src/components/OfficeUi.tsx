@@ -9,6 +9,7 @@ import { Desktop } from '../office/desktop'
 import { FLOOR_ART, sprite, WALL_ART } from '../office/furniture'
 import { MORE_WALL_TONES } from '../office/furniture-more'
 import { NEON } from '../office/overlay'
+import { Limited } from '../office/limited'
 import { drawPerson, portrait } from '../office/people'
 import { MANAGER_LOOK, type OfficeSim } from '../office/sim'
 import { icon, type IconName } from '../office/skin'
@@ -37,13 +38,10 @@ export function Pic({ img, box, scale = 1, className = '' }: { img: HTMLCanvasEl
 export const Ico = ({ name, scale = 1 }: { name: IconName; scale?: number }) => <Pic img={icon(name)} scale={scale} className="o-ico" />
 
 /** Pictures by what they show, so they aren't painted again for every update from the main process. */
-const pictures = new Map<string, HTMLCanvasElement>()
+const pictures = new Limited<HTMLCanvasElement>(400)
 function picture(key: string, make: () => HTMLCanvasElement): HTMLCanvasElement {
   let c = pictures.get(key)
-  if (!c) {
-    if (pictures.size > 400) pictures.clear()
-    pictures.set(key, (c = make()))
-  }
+  if (!c) pictures.set(key, (c = make()))
   return c
 }
 
@@ -65,15 +63,12 @@ export function CarPic({ car, box }: { car: CarSpec; box: [number, number] }) {
   return <Pic img={img} box={box} />
 }
 
-/** Something from the shop. */
-export function ItemPic({ item, tint, turn, box }: { item: Item; tint: number; turn: number; box: [number, number] }) {
-  const img = picture(`item ${item.id} ${tint} ${turn}`, () => {
-    if (item.id === 'desk') return paint(52, 46, (_, g) => drawDesk(g, 2, 20, { ws: PLAIN, tint, turn, papers: 0, state: 'off', screens: [], writing: false }, 0, 0))
-    if (item.id === 'safe') return paint(SAFE_W, SAFE_H, (_, g) => drawSafe(g, 0, 0, 0, 0))
-    if (item.id === 'neon') return paint(64, 16, (px, g) => { px(0, 0, 64, 16, '#2b2430'); drawText(g, 'NAME', 32 - (textWidth('NAME') >> 1), 5, NEON[tint % NEON.length]) })
-    return sprite({ item: item.id, turn, tint })?.img ?? paint(16, 16, (px) => px(0, 0, 16, 16, '#b9a98c'))
-  })
-  return <Pic img={img} box={box} />
+/** Something from the shop, freshly painted. */
+export function paintItem({ id }: Item, tint: number, turn: number): HTMLCanvasElement {
+  if (id === 'desk') return paint(52, 46, (_, g) => drawDesk(g, 2, 20, { ws: PLAIN, tint, turn, papers: 0, state: 'off', screens: [], writing: false }, 0, 0))
+  if (id === 'safe') return paint(SAFE_W, SAFE_H, (_, g) => drawSafe(g, 0, 0, 0, 0))
+  if (id === 'neon') return paint(64, 16, (px, g) => { px(0, 0, 64, 16, '#2b2430'); drawText(g, 'NAME', 32 - (textWidth('NAME') >> 1), 5, NEON[tint % NEON.length]) })
+  return sprite({ item: id, turn, tint })?.img ?? paint(16, 16, (px) => px(0, 0, 16, 16, '#b9a98c'))
 }
 
 /** A piece of wallpaper or floor. */
