@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Account, AccountUsage, DayStats, Project, Settings } from '../shared/types'
+import type { Account, AccountUsage, DayStats, PermissionMode, Project, Settings } from '../shared/types'
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
 import type { Waiting } from './continuing'
@@ -20,6 +20,8 @@ interface Persisted {
   strangers: Record<string, string[]>
   /** Sessions that work on something from outside: session → its folder (see outside.ts). */
   outside: Record<string, string>
+  /** The permission mode each session was in last, for when it's opened again. */
+  modes: Record<string, PermissionMode>
   usage: Record<string, AccountUsage>
   /** Accounts with a free reset under way: accountId → what is known of it. Nobody can start a second one meanwhile. */
   resetting: Record<string, Resetting>
@@ -72,6 +74,7 @@ const defaults = (): Persisted => ({
   sessionProjects: {},
   strangers: {},
   outside: {},
+  modes: {},
   usage: {},
   resetting: {},
   continuing: {},

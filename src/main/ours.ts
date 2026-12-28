@@ -141,9 +141,12 @@ export function whereTo(tool: string, input: any, cwd: string, folders = [cwd]):
   const data = spelled(dataDir(), '')!
   // Conversations, also those of agents. All accounts have the same ones.
   const records = join(resolve(store.data.settings.sharedDir), 'projects')
-  return places.some((at) => closed(at) || [at.path, at.real].some((p) =>
+  // Claude's own notes about a project are next to the conversations, but nobody else wrote them.
+  const notes = [data, real(data), records, real(records)].map(fold)
+  const isNotes = (p: string): boolean => notes.some((r, i) => within(r, p) && (i < 2 ? /^accounts[\\/][^\\/]+[\\/]projects[\\/][^\\/]+[\\/]memory(?:[\\/]|$)/i : /^[^\\/]+[\\/]memory(?:[\\/]|$)/i).test(relative(r, fold(p))))
+  return places.some((at) => closed(at) || (isNotes(at.path) && isNotes(at.real) ? false : [at.path, at.real].some((p) =>
     [data, real(data)].some((d) => within(p, d) || (tool === 'Grep' && /^accounts[\\/][^\\/]+[\\/]projects(?:[\\/]|$)/i.test(relative(fold(d), fold(p))))) ||
-    (tool === 'Grep' && [records, real(records)].some((r) => within(p, r) || within(r, p))))) ? 'ours' : null
+    (tool === 'Grep' && [records, real(records)].some((r) => within(p, r) || within(r, p)))))) ? 'ours' : null
 }
 
 export const looksIntoOurs = (tool: string, input: any, cwd: string, folders?: string[]): boolean => whereTo(tool, input, cwd, folders) !== null

@@ -220,6 +220,8 @@ export interface SessionSummary {
   accountId: string | null
   /** It works on something from outside, so it's locked down: always permission mode "default", and nothing is allowed for good. */
   outside?: boolean
+  /** The permission mode it was in last. */
+  mode?: PermissionMode
 }
 
 /**

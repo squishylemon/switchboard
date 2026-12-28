@@ -178,7 +178,7 @@ export function listSessions(): SessionSummary[] {
         c = { mtime: st.mtimeMs, size: st.size, summary }
         cache.set(file, c)
       }
-      if (c.summary) out.push({ ...c.summary, accountId: store.data.sessionAccounts[id] ?? null, ...(isOutside(id, c.summary.cwd) ? { outside: true } : {}) })
+      if (c.summary) out.push({ ...c.summary, accountId: store.data.sessionAccounts[id] ?? null, ...(isOutside(id, c.summary.cwd) ? { outside: true } : Object.hasOwn(store.data.modes, id) ? { mode: store.data.modes[id] } : {}) })
     }
   }
   out.sort((a, b) => b.updatedAt - a.updatedAt)

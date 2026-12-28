@@ -52,6 +52,12 @@ What changed in each version. Switchboard shows this after an update, and the no
 ### Fixes
 
 - On Windows, Claude Code and the commands it started could keep running after you closed Switchboard. Now they’re ended, and Claude can finish writing its transcript first. Closing can take 3 to 4 seconds while Claude is working. A program that a PowerShell command starts separately can still stay open.
+- **Bypass permissions** could still ask, for example after the Support specialist had worked in a session. Now it never asks for permission:
+  - Commands on Claude’s memory or Switchboard’s own folder go ahead. Only what strangers wrote to Support stays closed. Claude is told so, and you aren’t asked.
+  - A session keeps its permission mode when you restart Switchboard, and waiting messages follow when you turn bypass on or off.
+  - If Claude Code’s settings forbid bypass, the session says so and nothing is allowed before that’s known.
+  - Work on a stranger’s report still asks about everything.
+  - The command log now says why you were asked.
 
 ## 0.4.2
 

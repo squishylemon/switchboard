@@ -299,10 +299,12 @@ export const useApp = create<State>((set, get) => ({
     const p = get().prefs[key]
     if (p) return p
     const st = get().settings
+    // A session goes on in the mode it was in, also after a restart.
+    const was = get().sessions.find((x) => x.id === key)
     return {
       model: st?.defaultModel ?? 'default',
       effort: st?.defaultEffort ?? 'default',
-      permissionMode: st?.defaultPermissionMode ?? 'default',
+      permissionMode: was?.outside ? 'default' : was?.mode ?? st?.defaultPermissionMode ?? 'default',
       accountId: null,
       fast: false
     }
@@ -351,6 +353,8 @@ export const useApp = create<State>((set, get) => ({
       })
       const title = (text.split('\n')[0] || attachments[0]?.name || 'New session').slice(0, 90)
       if (!id) set(started(sessionId, cwd, title, prefs))
+      // What it runs with now is what the box shows, also when the defaults in Settings change.
+      else if (!get().prefs[id]) set((x) => ({ prefs: { ...x.prefs, [id]: prefs } }))
     } catch (e) {
       s.showToast((e as Error).message)
       throw e

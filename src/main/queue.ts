@@ -3,7 +3,7 @@
 // runner sends it.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Account, Attachment, QueuedMessage, SessionQueue } from '../shared/types'
+import type { Account, Attachment, PermissionMode, QueuedMessage, SessionQueue } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { APART, MARGIN, starts, TOO_LATE } from './continuing'
 import { log } from './log'
@@ -137,6 +137,13 @@ export class MessageQueue {
   remove(sessionId: string, id: string): void {
     if (this.find(sessionId, id)?.state === 'waiting') this.drop(sessionId, id)
     this.poke()
+  }
+
+  /** Bypass was turned on or off: that counts for the ones that wait, too. */
+  bypass(sessionId: string, mode: PermissionMode): void {
+    const those = (this.list[sessionId]?.messages ?? []).filter((m) => m.state === 'waiting' && m.permissionMode !== mode && (mode === 'bypassPermissions' || m.permissionMode === 'bypassPermissions'))
+    for (const m of those) m.permissionMode = mode
+    if (those.length) this.changed(sessionId)
   }
 
   /** While it's being changed, it doesn't go out. */
