@@ -12,6 +12,8 @@ type Format = ChannelInfo['format']
 const TAG = /<(?:[!?]|\/?[a-z])/i
 /** Tags that only shape the text, for channels that take HTML. */
 const PLAIN_TAG = /<\/?(?:p|br|hr|b|i|strong|em|ul|ol|li|h[1-6]|code|pre|blockquote)\s*\/?>/gi
+/** Those that stand inside a word without parting it: evil<b>.com</b> reads as one address. */
+const INSIDE = /<\/?(?:b|i|strong|em|code)\s*\/?>|<a href="[^"<>]*">|<\/a>/gi
 const LINK_TAG = /<a href="([^"<>]*)">|<\/a>/gi
 const VOID = new Set(['br', 'hr', 'img', 'input', 'wbr', 'source', 'area', 'col', 'embed', 'link', 'meta', 'track'])
 /** What an address can end with: every country, and the others that anybody can get. From data.iana.org/TLD, 25 December 2026. */
@@ -172,6 +174,8 @@ export function unusual(text: string, format: Format, pages: string[], to: strin
   let t = text
   if (format === 'html') {
     for (const [, target] of t.matchAll(LINK_TAG)) if (target !== undefined && !own(target, pages)) return AWAY
+    const why = said(t.replace(INSIDE, '').replace(PLAIN_TAG, ' '), pages, to)
+    if (why) return why
     t = t.replace(LINK_TAG, ' ').replace(PLAIN_TAG, ' ')
   }
   if (format !== 'plain' && (TAG.test(t.replace(/<(https:\/\/[^\s<>]+)>/g, ' $1 ')) || /&#?\w+;/.test(t))) return 'There’s HTML in it.'

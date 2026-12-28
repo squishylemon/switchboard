@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  AccountView, AgentRun, AppInfo, Effort, ExtensionsState, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, Project, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AgentRun, AppInfo, Effort, ExtensionsState, InstallState, LogEntry, MainEvent, ModelOption, PermissionMode, Project, QueuedMessage, SessionQueue, SessionRuntime, SessionSummary, Settings, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
 import { APP_NAME, LITE } from '../../shared/edition'
@@ -28,16 +28,6 @@ export interface Draft {
   attachments: PendingAttachment[]
 }
 
-export interface QueuedMessage {
-  id: string
-  text: string
-  attachments: PendingAttachment[]
-  /** Being sent right now (so it isn't sent twice). */
-  sending: boolean
-  /** Written in the office, so it's for the team. */
-  office: boolean
-}
-
 /** Message box keys for sessions that haven't started: on the New session page, and on a project's page. */
 export const NEW_SESSION = '__new'
 export const newInProject = (projectId: string) => `${NEW_SESSION}:${projectId}`
@@ -53,7 +43,8 @@ export type OutreachTab = 'outbox' | 'videos' | 'inbox' | 'reports' | 'log' | 'm
 /** What can't go on without the user: drafts to approve, post or look after, and reports to let through or whose changes wait. */
 export function waitsIn(o: OutreachState | undefined): { drafts: number; reports: number } {
   return {
-    drafts: o?.drafts.filter((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown' || (d.status === 'approved' && d.way === 'hand')).length ?? 0,
+    // A post for many platforms counts once.
+    drafts: new Set(o?.drafts.filter((d) => d.status === 'draft' || d.status === 'failed' || d.status === 'unknown' || (d.status === 'approved' && d.way === 'hand')).map((d) => d.group?.id ?? d.id)).size,
     reports: o?.reports.filter((r) => r.status === 'waiting' || (r.work && (r.work.needsYou || r.work.state === 'ready' || r.work.state === 'none'))).length ?? 0
   }
 }
@@ -70,6 +61,12 @@ function followMode(s: Pick<State, 'prefs' | 'prefsFor' | 'runtimes'>, rt: Sessi
   if (!c && (!rt.mode || rt.mode === before?.mode)) return s.prefs
   const { model, effort, permissionMode, fast } = c || { ...s.prefsFor(rt.sessionId), permissionMode: rt.mode! }
   return { ...s.prefs, [rt.sessionId]: { ...s.prefsFor(rt.sessionId), model, effort, permissionMode, fast } }
+}
+
+function withQueue(s: Pick<State, 'queues' | 'queueWaits'>, id: string, q: SessionQueue | null): Pick<State, 'queues' | 'queueWaits'> {
+  const { [id]: _, ...queues } = s.queues
+  const { [id]: __, ...queueWaits } = s.queueWaits
+  return q ? { queues: { ...queues, [id]: q.messages }, queueWaits: { ...queueWaits, [id]: q.waits } } : { queues, queueWaits }
 }
 
 interface State {
@@ -112,8 +109,12 @@ interface State {
   logs: LogEntry[]
   prefs: Record<string, ComposerPrefs>
   drafts: Record<string, Draft>
-  /** Messages written while Claude was working, per session, sent in order when it finishes. */
+  /** Messages that wait for Claude to finish or for a usage limit, per session. The main process sends them, in order. */
   queues: Record<string, QueuedMessage[]>
+  /** The limits they wait for. */
+  queueWaits: Record<string, SessionQueue['waits']>
+  /** Sessions whose accounts are being asked whether they're still at their limit. '' is a new one. */
+  checkingUsage: Record<string, boolean>
   themes: ThemeFileEntry[]
   /** Plugins and connectors of the folder and account looked at last. */
   extensions: ExtensionsState | null
@@ -149,15 +150,12 @@ interface State {
   prefsFor(key: string): ComposerPrefs
   setPrefs(key: string, patch: Partial<ComposerPrefs>): void
   setDraft(key: string, patch: Partial<Draft>): void
-  /** Send to the open session, or to `target.sessionId` (used for queued messages). */
+  /** Send to the open session, or to `target.sessionId`. If it can't go out yet, it waits in the queue. */
   send(text: string, attachments: PendingAttachment[], target?: { sessionId: string; interject?: boolean; office?: boolean }): Promise<void>
   /** Have Marketing or Support begin in a project, without a message from the user. Opens the new session. */
   startOutreach(project: string, task: OutreachTask): Promise<void>
   /** Hold a message until the session's turn finishes. */
   enqueue(sessionId: string, text: string, attachments: PendingAttachment[]): void
-  removeQueued(sessionId: string, id: string): void
-  /** Send a queued message: `now` puts it into the running turn instead of waiting. */
-  sendQueued(sessionId: string, id: string, now: boolean): Promise<void>
   openSettings(tab?: SettingsTab): void
   closeSettings(): void
   /** Without a page: where something waits, or where to begin. */
@@ -200,6 +198,8 @@ export const useApp = create<State>((set, get) => ({
   prefs: {},
   drafts: {},
   queues: {},
+  queueWaits: {},
+  checkingUsage: {},
   themes: [],
   extensions: null,
   update: null,
@@ -218,8 +218,8 @@ export const useApp = create<State>((set, get) => ({
 
   async init() {
     api.onEvent((ev: MainEvent) => handleEvent(ev))
-    const [info, install, settings, accounts, sessions, projects, models, runtimes, logs, themes, update, offices] = await Promise.all([
-      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.projects(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState(), LITE ? null : api.offices()
+    const [info, install, settings, accounts, sessions, projects, models, runtimes, logs, themes, update, offices, queues] = await Promise.all([
+      api.info(), api.installState(), api.settings(), api.accounts(), api.sessions(), api.projects(), api.models(), api.runtimes(), api.logs(), api.themes(), api.updateState(), LITE ? null : api.offices(), api.queue.all()
     ])
     const rt: Record<string, SessionRuntime> = {}
     const agentRuns: State['agentRuns'] = {}
@@ -229,6 +229,7 @@ export const useApp = create<State>((set, get) => ({
     }
     set({ info, install, settings, accounts, sessions, projects: projects.projects, sessionProjects: projects.assigned, models, themes, update, offices, runtimes: rt, agentRuns, logs: logs.slice(-MAX_LOGS), draftCwd: settings.lastCwd, ready: true })
     for (const r of runtimes) set((s) => ({ prefs: followMode({ ...s, runtimes: {} }, r) }))
+    for (const [id, q] of Object.entries(queues)) set((s) => withQueue(s, id, q))
     loadOutreach()
     // First run: get the CLI installed before anything else, then add accounts.
     if (info.claudePath && !accounts.length) set({ settingsOpen: true, settingsTab: 'accounts' })
@@ -322,28 +323,7 @@ export const useApp = create<State>((set, get) => ({
   },
 
   enqueue(sessionId, text, attachments) {
-    const msg: QueuedMessage = { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, text, attachments, sending: false, office: get().view === 'office' }
-    set((s) => ({ queues: { ...s.queues, [sessionId]: [...(s.queues[sessionId] ?? []), msg] } }))
-  },
-
-  removeQueued(sessionId, id) {
-    set((s) => ({ queues: { ...s.queues, [sessionId]: (s.queues[sessionId] ?? []).filter((m) => m.id !== id) } }))
-  },
-
-  async sendQueued(sessionId, id, now) {
-    const msg = get().queues[sessionId]?.find((m) => m.id === id)
-    if (!msg || msg.sending) return
-    const mark = (sending: boolean) =>
-      set((s) => ({ queues: { ...s.queues, [sessionId]: (s.queues[sessionId] ?? []).map((m) => (m.id === id ? { ...m, sending } : m)) } }))
-    mark(true)
-    try {
-      const rt = get().runtimes[sessionId]
-      const running = !!rt && ['starting', 'running', 'waiting'].includes(rt.status)
-      await get().send(msg.text, msg.attachments, { sessionId, interject: now && running, office: msg.office })
-      get().removeQueued(sessionId, id)
-    } catch {
-      mark(false) // the toast says why; it stays queued
-    }
+    get().send(text, attachments, { sessionId }).catch(() => {}) // the toast says why
   },
 
   async send(text, attachments, target) {
@@ -558,14 +538,20 @@ function handleEvent(ev: MainEvent): void {
         }
       })
       const wasBusy = !!before && ['starting', 'running', 'waiting'].includes(before.status)
-      if (wasBusy && ev.runtime.status === 'idle') {
-        readReplyAloud(ev.runtime.sessionId)
-        // The turn finished: send the next queued message, if any.
-        const next = useApp.getState().queues[ev.runtime.sessionId]?.find((m) => !m.sending)
-        if (next) void useApp.getState().sendQueued(ev.runtime.sessionId, next.id, false)
-      }
+      if (wasBusy && ev.runtime.status === 'idle') readReplyAloud(ev.runtime.sessionId)
       break
     }
+    case 'queue': {
+      set((s) => withQueue(s, ev.sessionId, ev.queue))
+      if (!ev.gone) break
+      // Its first message was taken back before it went out.
+      set((s) => ({ sessions: s.sessions.filter((x) => x.id !== ev.sessionId) }))
+      if (useApp.getState().activeId === ev.sessionId) void useApp.getState().openSession(null)
+      break
+    }
+    case 'checkingUsage':
+      set((s) => ({ checkingUsage: { ...s.checkingUsage, [ev.sessionId]: ev.on } }))
+      break
     case 'log':
       // Many can arrive at once while Claude works: add them in batches.
       newLogs.push(ev.entry)

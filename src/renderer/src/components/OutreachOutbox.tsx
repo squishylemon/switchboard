@@ -1,29 +1,23 @@
 // The outbox: every draft, what it will look like, and what lets it out. A draft goes out exactly as
 // it was on screen when the user approved it: approving hands over the stamp of what's shown.
 import { useMemo, useState, type FormEvent } from 'react'
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { Check, ClipboardCopy, ExternalLink, Image as ImageIcon, LoaderCircle, Pencil, Plus, Trash2, TriangleAlert, X } from 'lucide-react'
+import { Check, LoaderCircle, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
 import { CHANNELS } from '../../../shared/channels'
 import {
   DRAFT_KINDS, DRAFT_LABEL, canApprove, canEdit, lengthOf,
-  type ChannelFiles, type ChannelInfo, type Draft, type DraftFile, type DraftInput, type DraftKind, type OutreachState, type Role
+  type ChannelInfo, type Draft, type DraftFile, type DraftInput, type DraftKind, type OutreachState, type Role
 } from '../../../shared/outreach'
 import { api } from '../api'
 import { useApp } from '../state'
-import { basename } from '../util'
-import { Guard } from './Guard'
-import { tooMuch } from './Markdown'
-import { CaptionsView, FILE_NAME, FileLine, FileView, useFiles, type FileUrls } from './outreachFiles'
+import { useFiles } from './outreachFiles'
+import { GROUP_LABEL, GroupView, NEW_GROUP, NewGroup, groupFlag, groupOf, textsOf, useGroupEdits, type Group } from './OutreachGroup'
+import { Choices, Counter, Files, HandSteps, Looks, OptionField, byYou, pick, statusOf } from './OutreachLooks'
 import { StartTasks } from './OutreachStart'
-import { PageLink, Paused, Problem, ROLE_NAME, Said, SaidText, askToOpen, connectionOf, dropEdit, inputOf, isReady, isSetUp, keepEdit, nameOf, useCalm, useEdits, useRun, when, type Edit, ago } from './outreachParts'
+import { PageLink, Paused, Problem, ROLE_NAME, Said, SaidText, connectionOf, dropEdit, inputOf, isReady, isSetUp, keepEdit, nameOf, useCalm, useEdits, useRun, when, type Edit, ago } from './outreachParts'
 import { visible } from './requests'
 import { ChangeVideo } from './Videos'
 
 const NEW = 'new'
-const pick = (project: string, draft?: string) => useApp.setState({ outreachPage: { project, tab: 'outbox', draft } })
-const byYou = (by: string) => (by === 'you' ? 'you' : by)
-
 const GROUPS: [string, (d: Draft) => boolean][] = [
   ['Did these go out?', (d) => d.status === 'unknown'],
   ['Waiting for you', (d) => d.status === 'draft' || d.status === 'failed'],
@@ -34,21 +28,25 @@ const GROUPS: [string, (d: Draft) => boolean][] = [
 ]
 const SHOWN = 25
 
-const STATUS: Record<Draft['status'], [string, string]> = {
-  draft: ['info', 'Waiting for you'], approved: ['ok', 'Approved'], sending: ['info', 'Going out'], sent: ['ok', 'Out'], failed: ['hot', 'Didn’t go out'], unknown: ['warn', 'Not clear'], rejected: ['muted', 'Rejected']
-}
-const statusOf = (d: Draft): [string, string] => (d.status === 'draft' && d.missing.length ? ['warn', 'Not complete'] : d.status === 'approved' && d.way === 'hand' ? ['info', 'Ready to post'] : STATUS[d.status])
-
 export function Outbox({ state, picked }: { state: OutreachState; picked?: string }) {
   const edits = useEdits((s) => s[state.project])
   const fresh = Object.entries(edits ?? {}).filter(([, e]) => !e.id)
-  const groups = GROUPS.map(([label, has]) => [label, state.drafts.filter(has)] as const).filter(([, l]) => l.length)
-  const id = picked ?? groups[0]?.[1][0]?.id
+  const posts = useGroupEdits((s) => s[state.project])
+  // A post to all platforms is one entry, where its most pressing draft would be.
+  const taken = new Set<string>()
+  const groups = GROUPS.map(([label, has]) => [label, state.drafts.flatMap((d): (Draft | Group)[] => {
+    if (!has(d) || (d.group && taken.has(d.group.id))) return []
+    if (d.group) taken.add(d.group.id)
+    return [groupOf(state.drafts, d.group?.id) ?? d]
+  })] as const).filter(([, l]) => l.length)
+  const first = groups[0]?.[1][0]
+  const id = picked ?? (first && ('drafts' in first ? `group ${first.id}` : first.id))
   const draft = state.drafts.find((d) => d.id === id)
   const edit = id ? edits?.[id] : undefined
+  const group = groupOf(state.drafts, id?.startsWith('group ') ? id.slice(6) : draft?.group?.id)
   const [all, setAll] = useState<Record<string, boolean>>({})
   // Where to go on after this one: the next that waits.
-  const next = state.drafts.find((d) => d.id !== id && (d.status === 'unknown' || d.status === 'failed' || d.status === 'draft' || (d.status === 'approved' && d.way === 'hand')))
+  const next = state.drafts.find((d) => d.id !== id && (!group || d.group?.id !== group.id) && (d.status === 'unknown' || d.status === 'failed' || d.status === 'draft' || (d.status === 'approved' && d.way === 'hand')))
 
   return (
     <div className="out-split">
@@ -56,21 +54,29 @@ export function Outbox({ state, picked }: { state: OutreachState; picked?: strin
         <div className="out-list-head">
           <h2>Outbox</h2>
           <button className="btn small" aria-pressed={id === NEW && !edit} onClick={() => pick(state.project, NEW)}><Plus size={13} /> Write a draft</button>
+          <button className="btn small" aria-pressed={id === NEW_GROUP} onClick={() => pick(state.project, NEW_GROUP)}><Send size={13} /> Post to all platforms</button>
         </div>
         {state.connections.some(isSetUp) && <StartTasks project={state.project} role="marketing" />}
         <div className="out-list-body">
-          {fresh.length > 0 && (
+          {(fresh.length > 0 || posts?.new) && (
             <section aria-label="Not saved yet">
               <h3>Not saved yet</h3>
-              {fresh.map(([key, e]) => <ListRow key={key} on={key === id} onPick={() => pick(state.project, key)} channel={nameOf(e.input.channel)} kind={e.input.kind} text={e.input.title || e.input.body} foot="By you" />)}
+              {posts?.new && <ListRow on={id === NEW_GROUP} onPick={() => pick(state.project, NEW_GROUP)} channel={GROUP_LABEL[posts.new.kind]} what="To all platforms" text={posts.new.title || posts.new.body} foot="By you" />}
+              {fresh.map(([key, e]) => <ListRow key={key} on={key === id} onPick={() => pick(state.project, key)} channel={nameOf(e.input.channel)} what={DRAFT_LABEL[e.input.kind]} text={e.input.title || e.input.body} foot="By you" />)}
             </section>
           )}
           {groups.map(([label, list]) => (
             <section key={label} aria-label={label}>
               <h3>{label} <span className="group-count faint">{list.length}</span></h3>
-              {(all[label] ? list : list.slice(0, SHOWN)).map((d) => (
+              {(all[label] ? list : list.slice(0, SHOWN)).map((d) => 'drafts' in d ? (
                 <ListRow
-                  key={d.id} on={d.id === id} onPick={() => pick(state.project, d.id)} channel={nameOf(d.channel)} kind={d.kind} text={d.title || d.body}
+                  key={d.id} on={group?.id === d.id} onPick={() => pick(state.project, `group ${d.id}`)} channel={GROUP_LABEL[d.kind]} what={d.drafts.length === 1 ? '1 platform' : `${d.drafts.length} platforms`} text={textsOf(state, d).title || textsOf(state, d).body}
+                  foot={`By ${byYou(d.drafts[0].by)}, ${ago(d.drafts[0].createdAt)}`}
+                  flag={posts?.[d.id] || d.drafts.some((x) => edits?.[x.id]) ? 'Unsaved changes' : groupFlag(d)}
+                />
+              ) : (
+                <ListRow
+                  key={d.id} on={d.id === id} onPick={() => pick(state.project, d.id)} channel={nameOf(d.channel)} what={DRAFT_LABEL[d.kind]} text={d.title || d.body}
                   foot={`By ${byYou(d.by)}, ${ago(d.sentAt ?? d.createdAt)}`}
                   flag={edits?.[d.id] ? 'Unsaved changes' : d.status === 'failed' ? 'Didn’t go out' : d.status === 'draft' && d.missing.length ? 'Not complete' : null}
                 />
@@ -81,16 +87,16 @@ export function Outbox({ state, picked }: { state: OutreachState; picked?: strin
         </div>
       </div>
       <div className="out-detail" key={id}>
-        {edit ? <Editor state={state} id={id!} edit={edit} draft={draft} /> : id === NEW ? <NewDraft state={state} /> : draft ? <DraftView state={state} d={draft} next={next?.id} /> : <Empty state={state} />}
+        {edit ? <Editor state={state} id={id!} edit={edit} draft={draft} /> : id === NEW ? <NewDraft state={state} /> : id === NEW_GROUP ? <NewGroup state={state} /> : group ? <GroupView state={state} g={group} open={draft?.id} next={next?.id} /> : draft ? <DraftView state={state} d={draft} next={next?.id} /> : <Empty state={state} />}
       </div>
     </div>
   )
 }
 
-function ListRow({ on, onPick, channel, kind, text, foot, flag }: { on: boolean; onPick(): void; channel: string; kind: DraftKind; text: string; foot: string; flag?: string | null }) {
+function ListRow({ on, onPick, channel, what, text, foot, flag }: { on: boolean; onPick(): void; channel: string; what: string; text: string; foot: string; flag?: string | null }) {
   return (
     <button className={`out-item ${on ? 'on' : ''}`} aria-current={on ? 'true' : undefined} onClick={onPick}>
-      <span className="out-item-top"><b>{channel}</b> <span>{DRAFT_LABEL[kind]}</span></span>
+      <span className="out-item-top"><b>{channel}</b> <span>{what}</span></span>
       <span className="out-item-text">{visible(text.split('\n').find((l) => l.trim()) ?? '') || 'No text yet'}</span>
       <span className="out-item-foot">{foot}{flag && <em>{flag}</em>}</span>
     </button>
@@ -107,6 +113,7 @@ function Empty({ state }: { state: OutreachState }) {
         <div className="out-actions">
           {!some && <button className="btn primary" onClick={() => useApp.getState().openOutreach(state.project, 'channels')}>Connect a channel</button>}
           <button className="btn" onClick={() => pick(state.project, NEW)}>Write a draft yourself</button>
+          <button className="btn" onClick={() => pick(state.project, NEW_GROUP)}>Post to all platforms</button>
         </div>
       </div>
     </div>
@@ -234,103 +241,6 @@ function DraftView({ state, d, next }: { state: OutreachState; d: Draft; next?: 
   )
 }
 
-/** Things in a Markdown text that its preview leaves out: addresses defined on a line of their own, titles of links, comments. */
-const UNSHOWN = /^ {0,3}\[[^\]]+\]:|\]\([^)\s]+\s+["'(]|<!--/m
-const LINKS: Components = {
-  a: ({ href, children }) => (href ? <span className="out-href"><button className="link-btn" onClick={() => askToOpen(href)}>{children}</button> <code>{visible(href)}</code></span> : <>{children}</>),
-  // Nothing from outside is loaded.
-  img: ({ src, alt }) => <span className="out-remote"><ImageIcon size={14} /> Picture{alt ? `: ${visible(alt)}` : ''} <code>{visible(String(src ?? ''))}</code></span>
-}
-const PLUGINS = [remarkGfm]
-/** Whether the preview drops the address of a link or picture, such as javascript: or steam:, so that it looks like plain words. */
-function dropsAddress(body: string): boolean {
-  let drops = false
-  try {
-    // The same parser as the preview, so nothing is hidden from this that it finds.
-    ReactMarkdown({ children: body, remarkPlugins: PLUGINS, urlTransform: (url) => { if (defaultUrlTransform(url) !== url) drops = true; return '' } })
-  } catch {
-    return true
-  }
-  return drops
-}
-
-/** How the post will look, or its text exactly as it goes out. */
-function Looks({ d, info, account, place, urls }: { d: Draft; info?: ChannelInfo; account: string | null; place: string | null; urls: FileUrls }) {
-  const markdown = info?.format === 'markdown' && !tooMuch(d.body)
-  const hidden = visible(d.body) !== d.body || visible(d.title ?? '') !== (d.title ?? '')
-  const unshown = useMemo(() => markdown && (UNSHOWN.test(d.body) || dropsAddress(d.body)), [markdown, d.body])
-  const [exact, setExact] = useState(!markdown && info?.format !== 'plain' || hidden || unshown)
-  const text = <div className="out-text" dir="auto">{visible(d.body)}</div>
-  const video = d.files.find((f) => f.role === 'video')
-  const thumb = d.files.find((f) => f.role === 'thumbnail')
-  const captions = d.files.find((f) => f.role === 'captions')
-  const images = d.files.filter((f) => f.role === 'image')
-  const who = account ?? 'You'
-  const view = (f: DraftFile) => <FileView key={f.path} f={f} url={urls?.[d.files.indexOf(f)]} out={d.status === 'sent'} />
-  return (
-    <section aria-label="How it looks">
-      <div className="out-looks-head">
-        <h3>{exact ? 'Exactly what goes out' : 'How it looks'}</h3>
-        {info?.format !== 'plain' && (
-          <div className="seg small" role="group" aria-label="Show">
-            <button aria-pressed={!exact} disabled={!markdown} title={markdown ? undefined : 'This text can only be shown as it is'} onClick={() => setExact(false)}>Preview</button>
-            <button aria-pressed={exact} onClick={() => setExact(true)}>Exact text</button>
-          </div>
-        )}
-      </div>
-      {hidden && <p className="field-warn"><TriangleAlert size={14} /> There are characters in it that nobody can see. They’re shown as codes, such as \u200b.</p>}
-      {unshown && <p className="field-warn"><TriangleAlert size={14} /> The preview doesn’t show everything in this text. The exact text does.</p>}
-      <article className="out-card">
-        {d.kind === 'video' && video && view(video)}
-        {d.kind !== 'video' && <div className="out-card-who"><span className="out-face" aria-hidden>{who.replace(/^[@u/]+/, '')[0]?.toUpperCase()}</span><b>{who}</b>{place && <span className="faint">{place}</span>}</div>}
-        {d.title && <h4>{visible(d.title)}</h4>}
-        {exact || !markdown ? text : <Guard on={d.body} fallback={() => text}><div className="md"><ReactMarkdown remarkPlugins={PLUGINS} components={LINKS}>{d.body}</ReactMarkdown></div></Guard>}
-        {images.length > 0 && <div className="out-files">{images.map(view)}</div>}
-      </article>
-      {thumb && view(thumb)}
-      {captions && <CaptionsView f={captions} url={urls?.[d.files.indexOf(captions)]} out={d.status === 'sent'} />}
-      {d.shown && <><h3>Everything people read in the video</h3>{visible(d.shown) !== d.shown && <p className="field-warn"><TriangleAlert size={14} /> There are characters in it that nobody can see. They’re shown as codes, such as \u200b.</p>}<div className="out-card out-text" dir="auto">{visible(d.shown)}</div></>}
-    </section>
-  )
-}
-
-function Choices({ d, info }: { d: DraftInput; info?: ChannelInfo }) {
-  const list = info?.options?.filter((o) => o.kinds.includes(d.kind)) ?? []
-  if (!list.length) return null
-  return (
-    <dl className="out-facts" aria-label="Options">
-      {list.map((o) => {
-        const v = d.options[o.key]
-        return <div key={o.key}><dt>{o.label}</dt><dd>{!v ? <span className={o.optional ? 'faint' : 'out-unset'}>Not set</span> : o.type === 'switch' ? (v === 'yes' ? 'Yes' : 'No') : o.choices?.find((c) => c.value === v)?.label ?? visible(v)}</dd></div>
-      })}
-    </dl>
-  )
-}
-
-/** Approved, and the user posts it: one step after the other. */
-function HandSteps({ d, info, project }: { d: Draft; info?: ChannelInfo; project: string }) {
-  const [copied, setCopied] = useState<string | null>(null)
-  const { busy, error, run } = useRun()
-  // What isn't in the page's address already has to be set there.
-  const set = info?.options?.filter((o) => o.kinds.includes(d.kind) && d.options[o.key] && !info.submitUrl?.includes(`{${o.key}}`)) ?? []
-  const copy = (what: 'title' | 'text') => run(() => api.outreach.hand(project, d.id, what)).then((ok) => ok && setCopied(what))
-  return (
-    <section className="out-hand" aria-label="Post it yourself">
-      <h3>Post it yourself</h3>
-      <ol className="out-steps">
-        {info?.submitUrl && <li><button className="btn small" disabled={busy} onClick={() => run(() => api.outreach.hand(project, d.id, 'page'))}><ExternalLink size={13} /> Open the page</button></li>}
-        {set.length > 0 && <li>Set this there:<Choices d={d} info={{ ...info!, options: set }} /></li>}
-        {d.title && <li><button className="btn small" disabled={busy} onClick={() => copy('title')}>{copied === 'title' ? <Check size={13} /> : <ClipboardCopy size={13} />} {copied === 'title' ? 'Title copied' : 'Copy the title'}</button></li>}
-        <li><button className="btn small" disabled={busy} onClick={() => copy('text')}>{copied === 'text' ? <Check size={13} /> : <ClipboardCopy size={13} />} {copied === 'text' ? 'Text copied' : 'Copy the text'}</button></li>
-        <li><button className="btn small primary" disabled={busy} onClick={() => run(() => api.outreach.posted(project, d.id))}>I posted it</button></li>
-      </ol>
-      {!!info?.checklist?.length && <details className="out-details"><summary>What to look out for on {info.name}</summary><ul className="out-steps">{info.checklist.map((s) => <li key={s}>{s}</li>)}</ul></details>}
-      <span className="visually-hidden" role="status">{copied && `${copied === 'title' ? 'Title' : 'Text'} copied`}</span>
-      <Problem text={error} />
-    </section>
-  )
-}
-
 /* ---------- Writing ---------- */
 
 /** What can be written there without answering somebody. */
@@ -373,16 +283,6 @@ function NewDraft({ state }: { state: OutreachState }) {
       {info.can[chosen].note && <p className="hint">{info.can[chosen].note}</p>}
       <div className="out-actions"><button className="btn primary">Start writing</button></div>
     </form>
-  )
-}
-
-function Counter({ text, max, info, id, ours }: { text: string; max: number; info: ChannelInfo; id: string; ours?: boolean }) {
-  const n = lengthOf(text, info)
-  const left = max - n
-  return (
-    <span id={id} className={`out-count ${left < 0 ? 'over' : left <= max * 0.1 ? 'near' : ''}`}>
-      {n.toLocaleString()} of {max.toLocaleString()}{info.counts === 'bytes' ? ' bytes' : ''}{ours && ' (Switchboard’s own limit)'}{left < 0 && `, ${(-left).toLocaleString()} too many`}
-    </span>
   )
 }
 
@@ -445,21 +345,7 @@ function Editor({ state, id, edit, draft }: { state: OutreachState; id: string; 
             {!!max.body && <Counter id="out-body-n" text={input.body} max={max.body} info={info} ours={max.ours} />}
           </div>
         </div>
-        {info.options?.filter((o) => o.kinds.includes(input.kind)).map((o) => {
-          const v = input.options[o.key] ?? ''
-          const set = (value: string) => change({ options: { ...input.options, [o.key]: value } })
-          const label = `${o.label}${o.optional ? ' (optional)' : ''}`
-          const choices = o.type === 'switch' ? [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] : o.choices ?? []
-          return (
-            <div className="field" key={o.key} role={o.type === 'text' ? undefined : 'group'} aria-labelledby={`out-o-${o.key}`}>
-              <label id={`out-o-${o.key}`} htmlFor={o.type === 'text' || choices.length > 4 ? `out-i-${o.key}` : undefined}>{label}</label>
-              {o.type === 'text' ? <input id={`out-i-${o.key}`} className="input" value={v} onChange={(e) => set(e.target.value)} />
-                : choices.length > 4 ? <select id={`out-i-${o.key}`} className="select" value={v} onChange={(e) => set(e.target.value)}><option value="">Choose…</option>{choices.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}</select>
-                  : <div className="seg out-start">{choices.map((x) => <button type="button" key={x.value} aria-pressed={v === x.value} onClick={() => set(v === x.value && o.optional ? '' : x.value)}>{x.label}</button>)}</div>}
-              {o.help && <p className="hint">{o.help}</p>}
-            </div>
-          )
-        })}
+        {info.options?.filter((o) => o.kinds.includes(input.kind)).map((o) => <OptionField key={o.key} o={o} value={input.options[o.key] ?? ''} onChange={(v) => change({ options: { ...input.options, [o.key]: v } })} />)}
         {info.files?.filter((f) => f.kind === input.kind).map((rule) => (
           <Files key={rule.role} rule={rule} files={input.files} onChange={(files) => change({ files })} />
         ))}
@@ -474,37 +360,5 @@ function Editor({ state, id, edit, draft }: { state: OutreachState; id: string; 
         </div>
       </footer>
     </form>
-  )
-}
-
-const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${Math.round(bytes / 1024 ** 3)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`)
-function Files({ rule, files, onChange }: { rule: ChannelFiles; files: DraftFile[]; onChange(files: DraftFile[]): void }) {
-  const [error, setError] = useState<string | null>(null)
-  const mine = files.filter((f) => f.role === rule.role)
-  const name = FILE_NAME[rule.role]
-  const choose = async () => {
-    setError(null)
-    const path = await api.pickFile().catch((e: Error) => { setError(e.message); return null })
-    if (!path) return
-    if (!rule.types.includes(path.split('.').pop()!.toLowerCase())) return setError(`That kind of file can’t be used here. Choose one of these: ${rule.types.join(', ')}.`)
-    if (mine.some((f) => f.path === path)) return
-    // The only one there can be is replaced.
-    onChange([...(rule.max === 1 ? files.filter((f) => f.role !== rule.role) : files), { role: rule.role, path }])
-  }
-  return (
-    <div className="field" role="group" aria-label={name}>
-      <span className="field-label">{rule.max > 1 ? `${name}s` : name}{rule.min === 0 && ' (optional)'}</span>
-      {mine.map((f) => (
-        <div key={f.path} className="out-files">
-          <FileLine f={f}><button type="button" className="icon-btn" aria-label={`Remove ${basename(f.path)}`} title="Remove" onClick={() => onChange(files.filter((x) => x !== f))}><X size={14} /></button></FileLine>
-          {f.role === 'image' && (
-            <input className="input" aria-label={`Description of ${basename(f.path)}`} placeholder="What’s in the picture, for people who can’t see it" value={f.alt ?? ''} onChange={(e) => onChange(files.map((x) => (x === f ? { ...x, alt: e.target.value } : x)))} />
-          )}
-        </div>
-      ))}
-      {(mine.length < rule.max || rule.max === 1) && <button type="button" className="btn small out-start" onClick={choose}>{mine.length && rule.max === 1 ? 'Choose another…' : `Add ${rule.role === 'image' ? 'a picture' : `a ${rule.role}`}…`}</button>}
-      <p className="hint">{rule.types.join(', ')}, up to {size(rule.bytes)}{rule.max > 1 && `, ${rule.max} at most`}</p>
-      {error && <p className="field-error" role="alert">{error}</p>}
-    </div>
   )
 }

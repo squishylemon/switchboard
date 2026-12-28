@@ -12,6 +12,7 @@ export default {
   id: 'itchio',
   name: 'itch.io',
   group: 'games',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. itch.io has no way for apps to write a devlog, so you post it yourself: Switchboard has the text ready and opens your posts there.',

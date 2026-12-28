@@ -394,6 +394,8 @@ export const DECORATE = {
   same: 'No better layout found, so everything stays where it is.',
   /** Agreed. By then it's done and paid for; the movers only act it out. */
   coming: 'Agreed. Heave & Niece are on their way.',
+  /** While they work, nothing is bought or moved by hand. */
+  wait: { title: 'Heave & Niece are still at work', text: 'You can place things when they’re done' },
   undo: {
     button: 'Undo auto decorate…',
     ask: 'Put everything back to where it was?',
@@ -587,10 +589,14 @@ export const CHAT = {
   raise: ['Hi Claude, do you have a minute? I’d like to talk about my pay.', 'Could we talk about a raise? I was thinking of {n}.', 'I’d like to ask for a raise, to {n}. When would suit you?', 'Quick question, not about work: how about {n} for me?', 'I’ve been thinking about my pay. Would {n} be possible?', 'May I come over to your desk? It’s about a raise.', 'Dear Claude, I practised this in the mirror: I’d like a raise.', 'Is this a good time to ask for {n}? If not, when is?']
 }
 
-/** Claude sends the player to their computer, where a question from {name} waits. */
+/** Claude sends the player to their computer, where a question or a request from {name} waits. */
 export const POINT = {
   /** {name} asks something about their job. */
   worker: ['{name} has a question for you', 'Your computer. It’s {name}', 'Could you answer {name}?', '{name} is waiting for you', 'It’s on your screen. From {name}', '{name} needs an answer', 'There’s a question from {name}', '{name} asked you something'],
   /** Claude itself asks. */
-  own: ['I have a question for you', 'It’s on your computer', 'Could you check your screen?', 'I need your answer on this one', 'Your computer has a question', 'I can’t decide this one for you', 'Quick question, over there', 'Your desk, when you can']
+  own: ['I have a question for you', 'It’s on your computer', 'Could you check your screen?', 'I need your answer on this one', 'Your computer has a question', 'I can’t decide this one for you', 'Quick question, over there', 'Your desk, when you can'],
+  /** {name} needs a permission. */
+  workerAllow: ['{name} needs your okay', '{name} is waiting for a yes or no', 'Is it okay what {name} wants to do?', '{name} has a request for you', 'It’s on your computer. From {name}'],
+  /** Claude itself needs one. */
+  ownAllow: ['I need your okay for something', 'May I? It’s on your computer', 'I can’t do this without your yes', 'There’s a request on your screen', 'Could you allow something for me?']
 }

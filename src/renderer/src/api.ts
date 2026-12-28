@@ -1,11 +1,11 @@
 import type { Plan } from '../../shared/arrange'
 import type { Gift } from '../../shared/gifts'
-import type { Answer, Candidate, CarMods, CarSpec, Feedback, Hours, Item, Job, Live, LookSpec, NetEntry, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
+import type { Answer, Candidate, CarMods, CarSpec, Feedback, FiledNote, Hours, Item, Job, Live, LookSpec, NetEntry, NotesAsk, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
 import type { Problem } from '../../shared/storyboard'
 import type { VideoBoard, VideoEntry, VideoPicture, VideoProgress, VideoResult } from '../../shared/video'
-import type { ChannelId, ConsentOffer, DraftInput, Mode, OutreachState, OutreachTask, ReportDiff, Role } from '../../shared/outreach'
+import type { ChannelId, ConsentOffer, DraftFile, DraftInput, GroupKind, GroupText, Mode, OutreachState, OutreachTask, ReportDiff, Role } from '../../shared/outreach'
 import type {
-  AccountView, AppInfo, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionRuntime, SessionSummary, Settings, SlashCommand, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AppInfo, BackgroundTask, ConnectorInput, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionQueue, SessionRuntime, SessionSummary, Settings, SlashCommand, TaskShell, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -50,6 +50,16 @@ export const api = {
   sessions: () => call<SessionSummary[]>('sessions:list'),
   load: (id: string) => call<TranscriptItem[]>('sessions:load', id),
   loadAgent: (id: string, toolUseId: string) => call<TranscriptItem[]>('sessions:loadAgent', id, toolUseId),
+  tasks: () => call<BackgroundTask[]>('tasks:list'),
+  /** The end of what it wrote. */
+  taskOutput: (id: string) => call<string>('tasks:output', id),
+  stopTask: (id: string) => call<void>('tasks:stop', id),
+  /** The shells for a command in this session; none when it's locked down. */
+  taskShells: (sessionId: string) => call<TaskShell[]>('tasks:shells', sessionId),
+  /** Run what the user typed, in the session's folder. Gives the new task's id. */
+  runTask: (sessionId: string, shell: TaskShell, command: string) => call<string>('tasks:run', sessionId, shell, command),
+  /** Stop a command and run the user's changed one. */
+  changeTask: (id: string, command: string) => call<string>('tasks:change', id, command),
   stopAgent: (id: string, toolUseId: string) => call<void>('sessions:stopAgent', id, toolUseId),
   send: (req: SendRequest) => call<string>('sessions:send', req),
   interrupt: (id: string) => call<void>('sessions:interrupt', id),
@@ -60,6 +70,20 @@ export const api = {
   cancelContinue: (sessionId: string) => call<void>('sessions:cancelContinue', sessionId),
   permission: (sessionId: string, requestId: string, decision: PermissionDecision) => call<void>('sessions:permission', sessionId, requestId, decision),
   runtimes: () => call<SessionRuntime[]>('sessions:runtimes'),
+  /** Messages that wait, by session. `send` puts them there when they can't go out yet; changes come as `queue` events. */
+  queue: {
+    all: () => call<Record<string, SessionQueue>>('queue:list'),
+    edit: (sessionId: string, id: string, text: string) => call<void>('queue:edit', sessionId, id, text),
+    /** The user is changing it, so it mustn't go out. */
+    editing: (id: string, on: boolean) => call<void>('queue:editing', id, on),
+    /** One place up (-1) or down (1). */
+    move: (sessionId: string, id: string, delta: number) => call<void>('queue:move', sessionId, id, delta),
+    remove: (sessionId: string, id: string) => call<void>('queue:remove', sessionId, id),
+    /** Into the turn that's running, or without waiting any longer. */
+    send: (sessionId: string, id: string) => call<void>('queue:send', sessionId, id),
+    pause: (sessionId: string) => call<void>('queue:pause', sessionId),
+    resume: (sessionId: string) => call<void>('queue:resume', sessionId)
+  },
 
   projects: () => call<ProjectList>('projects:list'),
   /** Add a project (id null) or change one. */
@@ -135,6 +159,9 @@ export const api = {
     thoughts: (office: string, id: string) => call<Thought[]>('office:thoughts', office, id),
     /** Clear the papers off somebody's desk. */
     papers: (office: string, id: string) => call<void>('office:papers', office, id),
+    /** What's in the drawer with everybody's notes, or among the older ones. `total`: how many fit what's asked. */
+    drawer: (office: string, ask: NotesAsk) => call<{ list: FiledNote[]; total: number }>('office:drawer', office, ask),
+    tidyDrawer: (office: string) => call<void>('office:tidyDrawer', office),
     /** A job with its whole brief and report. */
     job: (office: string, id: string) => call<Job | null>('office:job', office, id),
     did: (office: string, id: string, gives: NonNullable<Item['gives']>) => call<void>('office:did', office, id, gives),
@@ -197,6 +224,18 @@ export const api = {
     start: (project: string, task: OutreachTask, how: Pick<SendRequest, 'cwd' | 'model' | 'effort' | 'permissionMode' | 'accountId' | 'fast'>) => call<string>('outreach:start', project, task, how),
     /** `stamp`: Draft.stamp of what the user is looking at. */
     approve: (project: string, id: string, stamp: string) => call<void>('outreach:approve', project, id, stamp),
+    /** A post by the user for the channels they ticked, in Markdown. Gives the group's id. Nothing is saved when one of them can't take it; the error says which, a line each. */
+    addGroup: (project: string, post: GroupText & { kind: GroupKind; channels: ChannelId[]; files?: DraftFile[] }) => call<string>('outreach:addGroup', project, post),
+    /**
+     * One post for many channels (Draft.group). `stamps`: Draft.stamp by the draft's id, of the ones with status 'draft' the
+     * user says yes to. All of these are approved, or none when a stamp is out of date. One that isn't given goes on
+     * waiting. To try a failed one again, use `approve`.
+     */
+    approveGroup: (project: string, group: string, stamps: Record<string, string>) => call<void>('outreach:approveGroup', project, group, stamps),
+    /** Take one channel out of it: its draft is rejected. Editing that draft brings it back. */
+    leaveOut: (project: string, id: string) => call<void>('outreach:leaveOut', project, id),
+    /** Another text for all of it that still waits, in Markdown (now: OutreachState.groups). What isn't given stays. None is changed when it doesn't fit a channel. */
+    editGroup: (project: string, group: string, text: { title?: string; body: string; short?: string }) => call<void>('outreach:editGroup', project, group, text),
     reject: (project: string, id: string, reason: string) => call<void>('outreach:reject', project, id, reason),
     remove: (project: string, id: string) => call<void>('outreach:remove', project, id),
     /** An approved draft by hand: copy its title or text, or open the page to post it on. */

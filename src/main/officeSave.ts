@@ -3,7 +3,7 @@ import type { Arranged } from '../shared/arrange'
 import type { Gift } from '../shared/gifts'
 import { LEGENDS } from '../shared/legends'
 import {
-  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, NINE_TO_FIVE, NO_MODS, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
+  bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, NINE_TO_FIVE, NO_MODS, NOTES, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
   type CarSpec, type Job, type Manager, type OfficeState, type Own, type Placed, type RepoEdit, type Worker
 } from '../shared/office'
 
@@ -45,7 +45,7 @@ const OLD_SCALE = 50
 export const hourOf = (t: number): number => Math.floor(t / HOUR) * HOUR
 
 const pebble = (color: number): CarSpec => ({ kind: 'hatch', color, extra: 'none', model: 'pebble', mods: NO_MODS })
-const newManager = (): Manager => ({ feedback: [], papers: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, paid: 0, wish: { ...CLAUDES_DESK, toys: [] }, bought: ['mug'], car: pebble(5), pay: null, kept: [], shelf: [], garage: [], boughtAt: 0, carAt: 0 })
+const newManager = (): Manager => ({ feedback: [], papers: 0, filed: 0, thoughts: 0, tokens: 0, jobs: 0, savings: 0, rate: managerRate({ jobs: 0 }), owed: 0, paid: 0, wish: { ...CLAUDES_DESK, toys: [] }, bought: ['mug'], car: pebble(5), pay: null, kept: [], shelf: [], garage: [], boughtAt: 0, carAt: 0 })
 
 export function fresh(now: number): Saved {
   return {
@@ -68,7 +68,7 @@ function wholeWorker(w: Worker, old: boolean): Worker {
     ...w,
     car: wholeCar(w.car ?? firstCar(dice(seed))),
     wish: { ...rollWorkspace(seed, w.role, w.traits ?? []), ...w.wish },
-    raise: w.raise ?? null, askedAt: w.askedAt ?? 0, askedWon: w.askedWon ?? 0, morale: w.morale ?? null, awards: (w.awards ?? []).slice(-MAX_AWARDS), won: w.won ?? 0,
+    raise: w.raise ?? null, askedAt: w.askedAt ?? 0, askedWon: w.askedWon ?? 0, morale: w.morale ?? null, awards: (w.awards ?? []).slice(-MAX_AWARDS), won: w.won ?? 0, filed: w.filed ?? 0,
     // What they've worked with wasn't written down: a guess from the files they changed.
     range: w.range ?? Array.from({ length: Math.min(6, Math.floor((w.files ?? 0) / 8)) }, (_, i) => `before ${i + 1}`)
   }
@@ -111,8 +111,14 @@ function together(raw: any): Pick<Saved, 'items' | 'notes' | 'bonds' | 'chat' | 
   }
 }
 
-/** What every studio has, once there's room for it: a network rack, and a desk for the player. */
-export const withBasics = (items: Saved['items'], tier: number): Saved['items'] => withDesk(withRack(items, tier), tier)
+/** What every studio has, once there's room for it: a network rack, a desk for the player, and the cabinet for everybody's notes. */
+export const withBasics = (items: Saved['items'], tier: number): Saved['items'] => withNotes(withDesk(withRack(items, tier), tier), tier)
+
+function withNotes(items: Saved['items'], tier: number): Saved['items'] {
+  if (!items.length || items.some((i) => i.id === NOTES)) return items
+  const at = findSpot('cabinet', items, tier)
+  return at ? [...items, { id: NOTES, item: 'cabinet', ...at, turn: 0, tint: 0 }] : items
+}
 
 function withRack(items: Saved['items'], tier: number): Saved['items'] {
   if (!items.length || items.some((i) => i.item === 'network')) return items

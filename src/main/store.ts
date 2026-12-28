@@ -4,6 +4,7 @@ import type { Account, AccountUsage, DayStats, Project, Settings } from '../shar
 import { dataDir, defaultSharedDir } from './paths'
 import { homedir } from 'node:os'
 import type { Waiting } from './continuing'
+import type { StoredQueue } from './queue'
 import type { Resetting } from './accounts'
 
 interface Persisted {
@@ -24,6 +25,8 @@ interface Persisted {
   resetting: Record<string, Resetting>
   /** Sessions that wait for a usage limit to reset. */
   continuing: Record<string, Waiting>
+  /** Messages that wait for their turn, by session (see queue.ts). */
+  queues: Record<string, StoredQueue>
   /** accountId → YYYY-MM-DD → stats */
   stats: Record<string, Record<string, DayStats>>
   rr: number
@@ -57,6 +60,7 @@ const defaults = (): Persisted => ({
     themeDark: 'builtin:dark',
     voice: { speakReplies: false, voiceName: '', rate: 1 },
     keepAwake: true,
+    keepAwakeWaiting: false,
     updateChannel: 'stable',
     autoUpdate: true,
     autoUpdateClaude: true,
@@ -71,6 +75,7 @@ const defaults = (): Persisted => ({
   usage: {},
   resetting: {},
   continuing: {},
+  queues: {},
   stats: {},
   rr: 0,
   ui: { background: '#181818', titleBar: { color: '#181818', symbolColor: '#e8e8e8' } }
@@ -108,7 +113,10 @@ class Store {
         } as Persisted
         if (file === this.file) this.keep(file, copy)
         // Those may have gone on since the copy was made, or been called off.
-        else this.data.continuing = {}
+        else {
+          this.data.continuing = {}
+          for (const q of Object.values(this.data.queues)) for (const m of q.messages) m.held ??= 'unsure'
+        }
         break
       } catch (e) {
         console.error(`${file} unreadable`, e)

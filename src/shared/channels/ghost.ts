@@ -12,6 +12,7 @@ export default {
   id: 'ghost',
   name: 'Ghost',
   group: 'blog',
+  devlog: true,
   signIn: 'token',
   fields: [
     { key: 'site', label: 'API URL', help: 'Next to the key in Ghost. Starts with https', secret: false },

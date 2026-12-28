@@ -22,6 +22,7 @@ export default {
   ai: { how: 'none' },
   max: { post: { title: 100, body: 5_000, ours: true } },
   format: 'plain',
+  needsPicture: true,
   rules: 'Tell the story of the work: what was asked for, what was decided and why, and how it turned out. Name everybody who worked on it and the tools, also AI tools. The length limits here are Switchboard’s own.',
   checklist: [
     'Only add work you made yourself, or were part of.',

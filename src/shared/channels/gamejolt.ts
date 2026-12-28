@@ -9,6 +9,7 @@ export default {
   id: 'gamejolt',
   name: 'Game Jolt',
   group: 'games',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. You post there yourself: Switchboard has the text ready and opens Game Jolt’s start page, because the address of its form isn’t confirmed.',

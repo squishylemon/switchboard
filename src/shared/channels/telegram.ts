@@ -14,6 +14,7 @@ export default {
   id: 'telegram',
   name: 'Telegram',
   group: 'chat',
+  devlog: true,
   signIn: 'token',
   fields: [
     { key: 'channel', label: 'Channel', help: 'Like @yourchannel. A private channel has a number instead, which starts with -100', secret: false },

@@ -1,5 +1,5 @@
 /** Using what stands in the office, the way it's meant to be used. */
-import { ITEM, type Item, type Placed } from '../../../shared/office'
+import { DRAWER_FULL, drawerHas, ITEM, NOTES, type Item, type Placed } from '../../../shared/office'
 import type { Dir } from '../room/art'
 import { turnTo } from './board'
 import { pick, rand, type Stand } from './chance'
@@ -286,18 +286,31 @@ export function* freshAir(s: OfficeSim, a: Actor): Script<boolean> {
   return true
 }
 
-/** Papers from the desk into the filing cabinet. The report keeps them. */
-export function* filePapers(s: OfficeSim, a: Actor, cabinet: Placed): Script<boolean> {
+/** The cabinet with everybody's notes, while something still goes in. */
+export const drawerWithRoom = (s: OfficeSim): Placed | undefined => (drawerHas(s.state) < DRAWER_FULL ? s.item(NOTES) : undefined)
+
+/** Whether their job left papers on their desk that can go in the drawer now. */
+export const leftPapers = (s: OfficeSim, a: Actor): boolean => s.papersOf(a.id) > 0 && s.t >= a.fileAt && !s.taken.has(`${NOTES}:0`) && !!s.deskOf(a.id) && !!drawerWithRoom(s)
+
+/** Papers from the desk into the drawer with everybody's notes. Their report keeps them. */
+export function* filePapers(s: OfficeSim, a: Actor): Script<boolean> {
+  // When something comes up, or there's no way through, they lie on the desk again until next time.
+  a.fileAt = s.t + 20
   const p = s.deskOf(a.id)
   if (!p || !(yield* s.walk(a, () => s.deskTile(a.id)))) return false
   a.up = 'Filing the papers'
   a.dir = p.turn ? 'down' : 'up'
   yield* s.hold(a, 1, 'type0')
   a.carry = 'papers'
-  if (!(yield* goTo(s, a, cabinet))) return false
+  // Somebody else may have been faster.
+  for (const end = s.t + 15; s.taken.has(`${NOTES}:0`) && s.t < end;) yield
+  const cabinet = drawerWithRoom(s)
+  if (!cabinet || !(yield* goTo(s, a, cabinet))) return false
   yield* s.hold(a, 1.4, 'one')
-  a.carry = null
   s.host.file(a.id)
+  // Until the news is back, the desk stays empty.
+  yield* s.hold(a, 0.4, 'one')
+  a.carry = null
   return true
 }
 

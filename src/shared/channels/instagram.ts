@@ -27,6 +27,7 @@ export default {
   ai: { how: 'field', option: 'ai' },
   max: { post: { body: 2_200 } },
   format: 'plain',
+  needsPicture: true,
   options: [{ key: 'ai', label: 'The picture, video or sound is realistic and was made or changed a lot with AI', help: 'Then Meta requires you to say so when you post', kinds: ['post'], type: 'switch' }],
   rules: 'This is the caption under a picture or video, so start with what makes people look twice, and don’t describe what they see anyway. 30 hashtags and 20 mentions at most, but a few that really fit are better.',
   checklist: [

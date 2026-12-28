@@ -1,6 +1,6 @@
 /** The office in motion: people, cars, money, the camera and the mouse. What people decide to do is in life.ts. */
 import {
-  floorOf, ITEM, isWorkTime, MANAGER, NOBODY, PLAIN, roleName, safeFull, sideways, sizeOf, workspaceOf, type CarSpec, type Item, type Live, type LookSpec, type OfficeState, type Placed, type Worker, type Workspace
+  DRAWER_FULL, drawerHas, floorOf, ITEM, isWorkTime, MANAGER, NOBODY, NOTES, PLAIN, roleName, safeFull, sideways, sizeOf, workspaceOf, type CarSpec, type Item, type Live, type LookSpec, type OfficeState, type Placed, type Worker, type Workspace
 } from '../../../shared/office'
 import { stampOf, type Plan } from '../../../shared/arrange'
 import type { Season } from '../../../shared/season'
@@ -12,7 +12,7 @@ import { drawChair, drawDesk, drawPapers, namePlate, pileSizes } from './desk'
 import { drawDevice } from './devices'
 import { sprite } from './furniture'
 import { newBoard, noticeBoard, seeSide, sideOf, tendBoard, TURN, turning, type Page, type Side } from './board'
-import { bossLife, orderTo, payRound, toComputer } from './boss'
+import { AT_COMPUTER, bossLife, orderTo, payRound, toComputer } from './boss'
 import { pick, type Stand } from './chance'
 import { changesOf, drawDust, drawHanging, drawHaul, drawMover, drawPreview, drawSparkle, DUST, MOVERS, pictureOf, SPARKLE, type Changes, type Extra } from './contractor'
 import { lifeOf, managerLife, workerLife } from './life'
@@ -23,7 +23,7 @@ import { catLife, traffic } from './street'
 import { drawAward, drawBoard, drawCard, drawerArea, drawIcon, drawLive, iconSize, lampOf, neonSize, type Icon, type Scene } from './overlay'
 import { nothing, notice, type Errand } from './errands'
 import { decorate, decorBox, decorFoot, drawDecor, giftBox, giftText, isTree, nameOf, seasonNow, tendGifts, tendVisit, underTree, waiting, type Decor, type Visit } from './festive'
-import { begin, shine, type Crew, type Show } from './movers'
+import { begin, follow, goOn, leave, shine, type Crew, type Show } from './movers'
 import { away, drawCable, drawTraffic, layOut, netOf, plug, undone, type Cable } from './network'
 import { addYard, compose, drawTree, drawYard, fallingAt, makeYard, tendGround, tendOutside, wetAt, type FirmId, type Job, type Lying, type Yard } from './outdoors'
 import { drawBeacon, drawRain, drawVehicle, drawWalker, drawWorker, vehicleLamps, type VehicleKind, type Walker } from './outside'
@@ -91,6 +91,8 @@ export interface Actor {
   thoughtAt: number
   /** When they may next fetch something while they work. */
   breakAt: number
+  /** When they may next try to carry papers to the drawer with everybody's notes. */
+  fileAt: number
   /** When they may next be sad at the board, and whether somebody has cheered them up. */
   weptAt: number
   cheered: boolean
@@ -153,11 +155,13 @@ export interface Host {
   bills(): void
   did(id: string, gives: NonNullable<Item['gives']>): void
   file(id: string): void
+  /** The player tidied the drawer with everybody's notes. */
+  tidy(): void
   /** Two people who work here talked, or did something together. */
   talked(a: string, b: string, o: { points: number; fact?: { id: string; teller: string }; used?: string }): void
   /** The router, the switch or a desk (its item's id) was plugged in. */
   wire(what: string): void
-  /** The player got to their computer, where a question waits: the id given to `ask`. */
+  /** The player got to their computer, where something waits: the id given to `ask`. */
   computer(question: string): void
   /** Building: put down what's in hand, or pick something up. */
   place(x: number, y: number): void
@@ -239,8 +243,8 @@ export class OfficeSim {
   wiredAt = new Map<string, number>()
   /** A cable that stays lit, by whose it is, while something about it is shown. */
   picked: string | null = null
-  /** A question for the player at their computer. */
-  asked: { id: string; from: string; seen: boolean } | null = null
+  /** A question or a request for the player at their computer. */
+  asked: { id: string; from: string; what: 'question' | 'request'; seen: boolean } | null = null
   /** What the office is dressed up for, what stands around for it, when somebody next mentions it, and the children at the door. */
   season: Season | null = null
   decor: Decor[] = []
@@ -326,10 +330,12 @@ export class OfficeSim {
   constructor(private canvas: HTMLCanvasElement, public host: Host, public still: boolean, public state: OfficeState, public live: Record<string, Live>) {
     this.ctx = canvas.getContext('2d')!
     this.g = this.buf.getContext('2d')!
-    this.scene = { t: 0, now: new Date(), dark: 0, season: null, name: '', cards: [], award: null, drawer: 0, used: new Set(), held: new Set(), busy: 0, applause: 0, still, flip: 0, print: null, net: { router: false, switch: false, step: 0, ports: [] } }
+    this.scene = { t: 0, now: new Date(), dark: 0, season: null, name: '', cards: [], award: null, drawer: 0, used: new Set(), held: new Set(), busy: 0, applause: 0, still, flip: 0, print: null, net: { router: false, switch: false, step: 0, ports: [] }, notes: 0 }
     this.real = state
     this.update(state, live)
     this.settle()
+    this.acting = goOn(this, state)
+    if (this.acting) this.refresh()
   }
 
   /* ---------- What's true ---------- */
@@ -341,9 +347,9 @@ export class OfficeSim {
     const was = this.real
     const season = seasonNow()
     this.real = state
-    // Agreed on just now: it's done already, and gets acted out. Anything else that changes the layout ends that.
+    // Agreed on just now: it's done already, and gets acted out. Whatever else moves something ends that.
     if (this.started && state.id === was.id && state.arranged && state.arranged.at !== was.arranged?.at) this.acting = begin(this, was.items, state)
-    else if (this.acting && (season !== this.season || state.id !== was.id || stampOf(state.items, state.tier) !== this.acting.stamp)) this.acting = null
+    else if (this.acting && (season !== this.season || state.id !== was.id || !follow(this.acting, state))) this.acting = null
     const { acting: show } = this
     if (show) state = { ...state, items: show.items }
     this.state = state
@@ -409,7 +415,7 @@ export class OfficeSim {
     notice(this, !this.started)
     noticeBoard(this, !this.started)
     this.scene = {
-      ...this.scene, season: this.season, name: state.name, busy: Object.values(live).filter((l) => l.working).length,
+      ...this.scene, season: this.season, name: state.name, busy: Object.values(live).filter((l) => l.working).length, notes: drawerHas(state) / DRAWER_FULL,
       applause: state.workers.reduce((n, w) => n + w.feedback.filter((f) => f.kind === 'applause').length, 0)
     }
   }
@@ -443,7 +449,7 @@ export class OfficeSim {
       const seed = [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 9973, 7)
       a = {
         id, kind, name, look, x: DOOR.x, y: DOOR.y - 20, dir: 'down', stride: 0, moving: false, arms: 'down', face: 'plain', sitting: false, low: false, seat: null, near: null, stand: null, z: null, where: kind === 'worker' ? 'home' : 'here', script: null, carry: null,
-        up: '', open: false, mate: null, say: null, working: false, fresh: this.started && kind === 'worker', gone: false, thoughtAt: this.liveOf(id).thoughtAt, breakAt: 0, weptAt: 30 + (seed % 200), cheered: false, pace: 0.9 + (seed % 21) / 100, seed
+        up: '', open: false, mate: null, say: null, working: false, fresh: this.started && kind === 'worker', gone: false, thoughtAt: this.liveOf(id).thoughtAt, breakAt: 0, fileAt: 0, weptAt: 30 + (seed % 200), cheered: false, pace: 0.9 + (seed % 21) / 100, seed
       }
       this.actors.set(id, a)
       if (this.started && kind === 'worker') a.script = workerLife(this, a)
@@ -611,15 +617,17 @@ export class OfficeSim {
   }
 
   /**
-   * A question waits for the player (null: not any more). Claude tells them, and in auto mode they go to
+   * A question or a request waits for the player (null: not any more). Claude tells them, and in auto mode they go to
    * their computer; Host.computer says when they're there. Only the character moves: nothing waits for it.
    */
-  ask(q: { id: string; from: string } | null): void {
+  ask(q: { id: string; from: string; what: 'question' | 'request' } | null): void {
     if (q?.id === this.asked?.id) return
-    this.asked = q && { ...q, seen: false }
-    if (!q) return
     const you = this.actors.get(YOU)!
-    this.point(q.from)
+    // The next one, while they still sit at it: they just go on (toComputer).
+    const there = !!this.asked?.seen && you.up === AT_COMPUTER
+    this.asked = q && { ...q, seen: false }
+    if (!q || there) return
+    this.point(q.from, q.what)
     this.say(you, '', 3, 'bang')
     if (this.auto && !you.carry) { this.safeDoor = 0; this.run(you, bossLife(this, you)) }
   }
@@ -630,11 +638,11 @@ export class OfficeSim {
     this.told(you, toComputer(this, you))
   }
 
-  /** Claude says who has a question. */
-  private point(from: string): void {
+  /** Claude says who has a question, or needs a permission. */
+  private point(from: string, what: 'question' | 'request'): void {
     const m = this.actors.get(MANAGER)
     const w = this.workerOf(from)
-    if (m) this.say(m, fill(pick(w ? POINT.worker : POINT.own), { name: w?.name }), 4)
+    if (m) this.say(m, fill(pick(what === 'request' ? (w ? POINT.workerAllow : POINT.ownAllow) : w ? POINT.worker : POINT.own), { name: w?.name }), 4)
   }
 
   /** The nearest tile somebody can stand on. */
@@ -1076,8 +1084,6 @@ export class OfficeSim {
   }
 
   build(on: boolean, ghost: Ghost | null): void {
-    // Whoever moves things themselves doesn't wait for the movers.
-    if (ghost) this.finish()
     if (this.building && !on) { this.tryOn('wall', null); this.tryOn('floor', null) }
     if (ghost?.item !== this.ghost?.item) this.remark = null
     this.building = on
@@ -1196,8 +1202,10 @@ export class OfficeSim {
     if (!d || d.moved) return
     const p = this.toWorld(x, y)
     if (this.planned) return
-    if (!this.ghost && this.hitAt(p)?.hit.kind === 'movers') { this.finish(); return }
+    if (this.hitAt(p)?.hit.kind === 'movers') { this.finish(); return }
     if (this.building) {
+      // One after the other: the mouse says so (see hover).
+      if (this.acting) return
       if (this.ghost) { const t = this.ghostTile(p); this.host.place(t.x, t.y); return }
       const it = this.hitAt(p)
       if (it?.hit.kind === 'item') this.host.lift(it.hit.id)
@@ -1304,7 +1312,7 @@ export class OfficeSim {
       const d = Math.hypot(Math.max(p.x * T - you.x, 0, you.x - (p.x + w) * T), Math.max(top - you.y, 0, you.y - 6 - bottom))
       const owner = p.worker ? this.workerOf(p.worker) : null
       const wires = p.item === 'network' ? undone(this) : null
-      const text = wires ? (wires === 'router' || wires === 'switch' ? `Set up the ${wires}` : 'Lay a cable') : p.item === 'network' ? 'Look at the network rack' : p.item === 'desk' && p.worker === YOU ? (this.asked ? 'Answer the question' : 'Sit down at your desk') : p.item === 'safe' ? (you.carry === 'sack' ? 'Put it in the safe' : pay ? 'Put the wages back' : 'Open the safe') : p.item === 'manager' ? 'Look at Claude’s desk' : owner ? `Look at ${owner.name}’s desk` : it.gives || p.item === 'board' || p.item === 'plant' ? it.name : ''
+      const text = wires ? (wires === 'router' || wires === 'switch' ? `Set up the ${wires}` : 'Lay a cable') : p.item === 'network' ? 'Look at the network rack' : p.item === 'desk' && p.worker === YOU ? (this.asked ? (this.asked.what === 'request' ? 'Answer the request' : 'Answer the question') : 'Use your computer') : p.item === 'safe' ? (you.carry === 'sack' ? 'Put it in the safe' : pay ? 'Put the wages back' : 'Open the safe') : p.item === 'manager' ? 'Look at Claude’s desk' : owner ? `Look at ${owner.name}’s desk` : p.id === NOTES ? 'Look through the notes' : it.gives || p.item === 'board' || p.item === 'plant' ? it.name : ''
       if (text) offer({ kind: 'item', id: p.id }, text, { x: (p.x + w / 2) * T, y: wall ? top - 34 : p.y * T - (h > 1 ? 14 : 22) }, d + 4 + (it.gives || p.item === 'safe' ? 0 : 3), 20)
     }
     return best
@@ -1322,8 +1330,10 @@ export class OfficeSim {
     }
     if (r.hit.kind === 'item') {
       const p = this.state.items.find((x) => x.id === (r.hit as { id: string }).id)
-      if ((p?.worker && p.worker !== YOU) || p?.item === 'manager' || p?.item === 'board' || (p?.item === 'network' && !undone(this))) { this.openHit(r.hit); return }
+      if ((p?.worker && p.worker !== YOU) || p?.item === 'manager' || p?.item === 'board' || p?.id === NOTES || (p?.item === 'network' && !undone(this))) { this.openHit(r.hit); return }
     }
+    // Their own computer is on as soon as they turn to it. With something waiting, once they sit there.
+    if (r.hit.kind === 'item' && !this.asked && this.item(r.hit.id)?.worker === YOU) this.host.open(r.hit)
     this.send(r.hit)
   }
 
@@ -1360,6 +1370,7 @@ export class OfficeSim {
 
   stop(): void {
     cancelAnimationFrame(this.raf)
+    leave(this)
   }
 
   private busyNow(): boolean {
@@ -1691,7 +1702,8 @@ export class OfficeSim {
       const here = a?.where === 'here'
       const seated = this.seated(id)
       const ws = this.workspace(id)
-      const papers = this.papersOf(id)
+      // Not those they're just carrying to the drawer.
+      const papers = a?.carry === 'papers' && id !== YOU ? 0 : this.papersOf(id)
       // Real work shows up here even while whoever does it is still on the way.
       const state = !id ? 'off' : l.working || (id === YOU && seated && this.asked) ? 'on' : here ? 'rest' : 'off'
       const view = { ws, tint: p.tint, turn: p.turn, papers, state, screens: l.screens, writing: seated && l.working && l.doing === 'think' } as const
@@ -1972,7 +1984,16 @@ export class OfficeSim {
     const { g } = this
     if (!this.mouse || this.drag?.moved) { this.hot = null; this.setTip(null); this.canvas.style.cursor = this.drag?.moved ? 'grabbing' : ''; return }
     const p = this.toWorld(this.mouse.x, this.mouse.y)
-    if (this.ghost) {
+    if (this.building && this.acting) {
+      const on = this.hitAt(p)?.hit
+      if (on ? on.kind !== 'movers' : this.ghost) {
+        this.hot = null
+        this.canvas.style.cursor = 'not-allowed'
+        this.setTip({ x: this.mouse.x, y: this.mouse.y, ...DECORATE.wait })
+        return
+      }
+    }
+    if (this.ghost && !this.acting) {
       const t = this.ghostTile(p)
       const problem = this.ghost.problem(t.x, t.y)
       this.canvas.style.cursor = problem ? 'not-allowed' : 'copy'
@@ -2030,9 +2051,10 @@ export class OfficeSim {
     if (p.item === 'safe') return { title: `${amountText(this.state.funds)} tokens in the safe`, text: coinsOutside(this.state.funds, safeFull(this.state)) ? 'It’s overloaded' : '' }
     const owner = p.worker ? this.workerOf(p.worker) : null
     if (owner) return { title: `${owner.name}’s desk`, text: this.building ? 'Click to move it' : workspaceOf(owner).motto && `“${workspaceOf(owner).motto}”` }
-    if (p.worker === YOU) return { title: 'Your desk', text: this.building ? 'Click to move it' : this.asked ? 'A question waits here' : '' }
+    if (p.worker === YOU) return { title: 'Your desk', text: this.building ? 'Click to move it' : this.asked ? `A ${this.asked.what} waits here` : 'Click to use your computer' }
     if (p.item === 'network') { const next = undone(this); return { title: it.name, text: this.building ? 'Click to move it' : next ? (this.auto ? 'You’re still setting it up' : next === 'router' || next === 'switch' ? `Click to set up the ${next}` : 'Click to lay the next cable') : 'Click to see who’s plugged in' } }
     if (p.item === 'board' && !this.building && sideOf(this) === 'awards') { const b = this.board.pinned; const w = b && this.workerOf(b.id); if (w) return { title: `Employee of the hour: ${w.name}`, text: `${b.won} ${b.won === 1 ? 'award' : 'awards'} so far` } }
+    if (p.id === NOTES) { const n = drawerHas(this.state); return { title: 'Everybody’s notes', text: this.building ? 'Click to move it' : !n ? 'Nothing in the drawer' : n >= DRAWER_FULL ? `Overflowing with ${n} notes. ${this.auto ? 'You’ll tidy it soon' : 'Click to tidy it'}` : `${n} ${n === 1 ? 'note' : 'notes'}. Click to read them` } }
     if (p.item === 'manager') return { title: 'Claude’s desk', text: 'Jobs get planned and handed out here' }
     return { title: it.name, text: this.building ? 'Click to move it' : p.item === 'desk' ? 'Free for a new hire' : it.note ?? '' }
   }

@@ -2,6 +2,57 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.4.3
+
+### Background tasks
+
+- A new panel lists the commands and agents that run in the background, in all sessions. Once there is something in it, a button in the top bar opens it.
+- Look at the output of each one, or stop it.
+- You can also edit a command and run it again, or run commands of your own. Switchboard runs those, not Claude.
+
+### Messages at a usage limit
+
+- When an account is at its limit, Switchboard checks its usage again before it holds a message back. If you’ve used a reset somewhere else, the message goes out right away, or after about a minute if the usage was only just checked.
+- Otherwise your messages wait above the message box and go out in order once the limit has reset. You can edit, move or remove them until then, or click **Try now**.
+- Each one goes out when Claude and its agents are through with the one before. **Stop** pauses them until you click **Resume**.
+- They’re still there after a restart. If Claude was working when Switchboard closed, they wait until you click **Resume**.
+- When Anthropic’s servers are busy, the messages wait too. Switchboard tries again by itself, less and less often, for up to 12 hours.
+- This needs **Continue by itself after a limit**, which is on by default.
+- New next to it: **Keep this computer awake while messages wait**. It’s off by default.
+
+### Free limit resets
+
+- Pressing Enter too early can no longer use up a reset when your account already trusts a folder above the one Switchboard opens. Switchboard doesn’t open Claude Code then, and sends you to claude.ai for the reset.
+
+### Your computer in the office (not in Lite)
+
+- You now have a computer of your own in the office, with **Files**, **Chat**, **Requests**, **Studio** and **Jobs**.
+- When Claude or somebody in the team needs your okay, you answer under **Requests**.
+- Drag the left edge of a panel to make it wider.
+- In the chat, the mouse wheel now scrolls through the row of people.
+
+### The studio (not in Lite)
+
+- Notes from finished jobs go into a notes drawer with room for 300. **Tidy the drawer** moves them to **Older**, and nothing is thrown away.
+- The movers keep working while **Build** is open.
+- Files changed by a command now count for whoever ran it, but only when it’s certain who that was.
+- Claude looks for a small job for everybody whose skill fits your request. Whoever has no fitting job stays free.
+
+### Marketing and support (not in Lite)
+
+- In automatic mode, a text with invisible characters now waits for you. Before, only the captions of videos were checked for them.
+- A post about a new version now goes to all your connected platforms at once, and a devlog to all of them that suit devlogs. You see it on one card and send it with one button.
+  - Every platform gets the same text, or a shorter version where the limit is short. You can leave a platform out, or change the text for only one.
+  - If it fails on one platform, it still goes out on the others.
+  - Where you post yourself, the text is ready to copy once you approve it.
+  - GitHub gets a new version as a release. It needs the version’s tag, which has to be on GitHub already.
+  - In automatic mode, the whole post waits for you if one of its platforms needs your approval. The daily limits still apply, so it may go out later on some platforms.
+  - This hasn’t been tried with real platforms yet, so check your first posts there.
+
+### Fixes
+
+- On Windows, Claude Code and the commands it started could keep running after you closed Switchboard. Now they’re ended, and Claude can finish writing its transcript first. Closing can take 3 to 4 seconds while Claude is working. A program that a PowerShell command starts separately can still stay open.
+
 ## 0.4.2
 
 ### Bypass permissions

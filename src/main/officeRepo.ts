@@ -1,7 +1,7 @@
 // The studio's work, told the way a code host would: its folders, who changed which file, and a
-// "commit" for everything a job changed. It's Switchboard's own record of the edits it saw. Commands
-// that change files aren't in it. Git is only asked which files there are; nothing here changes a
-// repository.
+// "commit" for everything a job changed. It's Switchboard's own record of the edits it saw, and of the
+// files that surely only one person's command can have changed (see officeTrace.ts). Git is only asked
+// which files there are; nothing here changes a repository.
 //
 // The window can ask for the text of a file, so what it may see is decided here: files in the folders
 // the studio's sessions work in, by their real path, and never ones that hold keys or passwords.
@@ -112,7 +112,7 @@ export function nothing(): string {
  * Ask git something. The folder's own settings can name programs for it to run, so those are off: the
  * file monitor, hooks, a pager, and fetching what a partial clone left out.
  */
-function git(cwd: string, folders: string[], args: string[]): Promise<string | null> {
+export function git(cwd: string, folders: string[], args: string[]): Promise<string | null> {
   const file = gitFor([cwd, ...folders])
   if (!file) return Promise.resolve(null)
   const safe = ['--no-pager', '-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nothing()}`]
@@ -123,7 +123,7 @@ function git(cwd: string, folders: string[], args: string[]): Promise<string | n
 const SKIP = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.next', '.cache', '.idea', '.vs', 'Library', 'AppData'])
 
 /** The files of a folder that isn't a repository: not too many, and not too deep. */
-async function walk(root: string): Promise<{ files: string[]; more: boolean }> {
+export async function walk(root: string): Promise<{ files: string[]; more: boolean }> {
   const files: string[] = []
   let dirs = ['']
   let more = false
@@ -146,7 +146,7 @@ async function walk(root: string): Promise<{ files: string[]; more: boolean }> {
 }
 
 /** Without what's in folders that are links to somewhere else: on Windows, git goes into those. */
-async function staying(root: string, files: string[]): Promise<string[]> {
+export async function staying(root: string, files: string[]): Promise<string[]> {
   const dirOf = (f: string) => f.slice(0, Math.max(0, f.lastIndexOf('/')))
   const real = await realpath(root).catch(() => root)
   const dirs = [...new Set(files.map(dirOf))].filter(Boolean)

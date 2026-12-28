@@ -10,7 +10,7 @@ import { invite, pals } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
 import { driveIn, driveOff } from './street'
 import { chat } from './talk'
-import { call, filePapers, freshAir, refresh, stroke, use, wander } from './use'
+import { call, filePapers, freshAir, leftPapers, refresh, stroke, use, wander } from './use'
 import { atDesk, DRINKS, FOOD, needOf, sourceOf, work } from './work'
 
 /** Hours that start in the evening have no morning. */
@@ -61,6 +61,7 @@ export function* workerLife(s: OfficeSim, a: Actor): Script {
     if (!w) continue
     const errand = nextErrand(s, a)
     if (errand) { yield* errand.go(s, a); s.release(a); continue }
+    if (leftPapers(s, a)) { yield* filePapers(s, a); s.release(a); continue }
     const late = Date.now() - w.lastWorkAt
     // After a job outside their hours they wait a moment, in case there's another one.
     if (!isWorkTime(s.state, Date.now()) && late > 20_000) {
@@ -78,6 +79,8 @@ export function* managerLife(s: OfficeSim, a: Actor): Script {
   for (;;) {
     yield
     if (a.working) { yield* work(s, a); continue }
+    // Not while the others are still at what Claude gave them.
+    if (!s.scene.busy && leftPapers(s, a)) { yield* filePapers(s, a); s.release(a); continue }
     if (Math.random() < 0.72) { yield* atDesk(s, a, rand(14, 36)); s.release(a) } else yield* idle(s, a)
   }
 }
@@ -134,9 +137,6 @@ export function* idle(s: OfficeSim, a: Actor): Script {
   offer(0.9, free('window', 'picture', 'poster', 'whiteboard', 'board', 'aquarium', 'trophies', 'statue', 'globe', 'server', 'fountain', 'printer3d', 'easel', 'fireplace', 'fireplace', 'armour', 'shelf', 'pennants', 'hologram', 'gong', 'tree', 'dino', 'flag', 'balloons', 'worldmap', 'neonart', 'worldclocks', 'mosswall'))
   offer(has('plants') ? 2.4 : 0.6, free('plant', 'palm', 'cactus', 'planter', 'bonsai'))
   offer(has('books') ? 2.4 : 0.6, free('books'))
-  const papers = s.papersOf(a.id)
-  const cabinet = free('cabinet')
-  if (cabinet && papers > (has('messy') ? 30 : has('neat') ? 4 : 12) && a.kind !== 'you') add(2.5, () => filePapers(s, a, cabinet))
   add(has('cats') ? 1.8 : 0.5, () => stroke(s, a))
   const pal = pals(s, a)
   if (pal.length) add((has('social') ? 3.4 : has('quiet') ? 0.7 : 1.9) * (n.fun < 50 ? 1.4 : 1), () => chat(s, a, Math.random() < 0.6 ? pal[0] : pick(pal)))

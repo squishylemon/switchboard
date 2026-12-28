@@ -213,7 +213,9 @@ export function DeskCam({ sim, id, width, label }: { sim: OfficeSim; id: string;
     return () => cancelAnimationFrame(frame)
   }, [sim, id])
   const dpr = window.devicePixelRatio || 1
-  const k = Math.max(1, Math.floor((width * dpr) / CAM_W)) / dpr
+  // In a wide panel it leaves room for what's below it.
+  const room = Math.max(620, ((window.innerHeight * 0.45) * CAM_W) / CAM_H)
+  const k = Math.max(1, Math.floor((Math.min(width, room) * dpr) / CAM_W)) / dpr
   return <canvas ref={ref} width={CAM_W} height={CAM_H} className="o-pic o-cam" style={{ width: CAM_W * k, height: CAM_H * k }} role="img" aria-label={label} />
 }
 

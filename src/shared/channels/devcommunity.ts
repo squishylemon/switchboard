@@ -20,6 +20,7 @@ export default {
   id: 'devcommunity',
   name: 'DEV',
   group: 'blog',
+  devlog: true,
   signIn: 'token',
   fields: [{ key: 'token', label: 'API key', help: 'From the settings of your DEV account', secret: true }],
   setup: /* @__PURE__ */ [

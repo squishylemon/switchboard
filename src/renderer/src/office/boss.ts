@@ -1,5 +1,5 @@
 /** The player: what they do by themselves, and what they're told to do. */
-import { MANAGER, owed, type Placed } from '../../../shared/office'
+import { DRAWER_FULL, drawerHas, MANAGER, NOTES, owed, type Placed } from '../../../shared/office'
 import { amountText } from '../room/safe'
 import { awardWaits, pinUp, turnTo } from './board'
 import { pick, rand } from './chance'
@@ -8,7 +8,7 @@ import { idle, lifeOf } from './life'
 import { YOU as MINE } from './lines'
 import { plugIn, setUp, undone } from './network'
 import type { Actor, Hit, OfficeSim, Script } from './sim'
-import { goTo, stroke, use } from './use'
+import { drawerWithRoom, goTo, stroke, use } from './use'
 import { SEATS, spot, T, YOU, type Point } from './world'
 
 const due = (s: OfficeSim): boolean => Date.now() >= s.state.payday.next && owed(s.state) - s.state.loan > 1000
@@ -23,6 +23,7 @@ export function* bossLife(s: OfficeSim, a: Actor): Script {
     if (s.atDoor > 0) { yield* bringIn(s, a); s.release(a); continue }
     if (due(s)) { yield* payRound(s, a); s.release(a); continue }
     if (undone(s)) { yield* plugIn(s, a); s.release(a); continue }
+    if (overflows(s) && s.t >= a.fileAt) { yield* sortNotes(s, a); s.release(a); continue }
     const piles = untidy(s)
     if (piles.length && (piles[0].n > 18 || Math.random() < 0.4)) { yield* tidy(s, a, piles.slice(0, 3).map((p) => p.id)); s.release(a); continue }
     const busy = [...s.actors.values()].filter((m) => (m.kind === 'worker' || m.kind === 'manager') && m.where === 'here' && m.working && m.sitting)
@@ -33,15 +34,36 @@ export function* bossLife(s: OfficeSim, a: Actor): Script {
 
 /** Desks with papers worth filing, the highest pile first. */
 function untidy(s: OfficeSim): { id: string; n: number }[] {
-  if (!s.items('cabinet').length) return []
+  if (!drawerWithRoom(s)) return []
   return [MANAGER, ...s.state.workers.map((w) => w.id)].map((id) => ({ id, n: s.deskOf(id) ? s.papersOf(id) : 0 })).filter((p) => p.n > 6).sort((x, y) => y.n - x.n)
 }
 
-/** From desk to desk for the papers, and into the cabinet with them. */
+const overflows = (s: OfficeSim): boolean => !!s.item(NOTES) && drawerHas(s.state) >= DRAWER_FULL && !s.taken.has(`${NOTES}:0`)
+
+/** Go through the overflowing drawer, and put what's in it with the older notes. */
+function* sortNotes(s: OfficeSim, a: Actor): Script {
+  a.fileAt = s.t + 20
+  a.up = 'Tidying the notes drawer'
+  const p = s.item(NOTES)
+  if (!p || !(yield* goTo(s, a, p))) return
+  a.up = 'Tidying the notes drawer'
+  s.say(a, pick(MINE.papers), 2.4)
+  a.low = true
+  yield* s.hold(a, 2.4, ['type0', 'type1'], 3)
+  a.low = false
+  a.carry = 'papers'
+  yield* s.hold(a, 1.6, ['one', 'type0'], 2)
+  s.host.tidy()
+  a.carry = null
+  yield* s.hold(a, 0.6, 'type0')
+}
+
+/** From desk to desk for the papers, and into the drawer with them. */
 function* tidy(s: OfficeSim, a: Actor, ids: string[]): Script {
   a.up = 'Tidying up papers'
   let some = false
   for (const id of ids) {
+    if (!drawerWithRoom(s)) break
     if (!(yield* s.walkUp(a, () => { const d = s.deskTile(id); return d && s.next(spot(d.x, d.y), a) }))) continue
     if (Math.random() < 0.6) s.say(a, pick(MINE.papers), 2.4)
     // Whatever lies on the floor first
@@ -53,14 +75,17 @@ function* tidy(s: OfficeSim, a: Actor, ids: string[]): Script {
     some = true
     yield* s.hold(a, 0.3)
   }
-  const cabinet = s.items('cabinet').find((p) => !s.taken.has(`${p.id}:0`))
+  const cabinet = s.item(NOTES)
   if (!some || !cabinet || !(yield* goTo(s, a, cabinet))) return
   yield* s.hold(a, 1.5, 'one')
   a.carry = null
   yield* s.hold(a, 0.6, 'type0')
 }
 
-/** To their own computer, where a question waits. Without a desk of their own, Claude's has to do. */
+/** What the player is up to there, also for sim.ask. */
+export const AT_COMPUTER = 'At the computer'
+
+/** To their own computer, where a question or a request waits. Without a desk of their own, Claude's has to do. */
 export function* toComputer(s: OfficeSim, a: Actor): Script {
   const q = s.asked
   if (!q) return
@@ -68,13 +93,17 @@ export function* toComputer(s: OfficeSim, a: Actor): Script {
   a.up = 'Going to the computer'
   const mine = s.deskOf(YOU)
   const at = mine ? yield* s.walk(a, () => s.deskTile(YOU), true) : yield* s.walkUp(a, () => { const d = s.deskTile(MANAGER); return d && s.next(spot(d.x, d.y), a) }, true)
-  // Even if there's no way through, the question gets asked.
+  // Even if there's no way through, it gets asked.
   if (s.asked !== q) return
   const p = s.deskOf(YOU)
   if (at && p) s.sitAt(a, p)
-  a.up = 'At the computer'
+  a.up = AT_COMPUTER
   s.host.computer(q.id)
-  while (s.asked === q) { a.arms = Math.floor(s.t * 0.7) % 3 ? 'mouse0' : 'chin'; yield }
+  // What comes next shows up on the same screen.
+  for (let now = q; s.asked; yield) {
+    if (s.asked !== now) { now = s.asked; now.seen = true; s.host.computer(now.id) }
+    a.arms = Math.floor(s.t * 0.7) % 3 ? 'mouse0' : 'chin'
+  }
   yield* s.hold(a, 1.4)
 }
 

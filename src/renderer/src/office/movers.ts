@@ -1,7 +1,7 @@
 /**
  * Heave & Niece carry out a new layout. By then it's applied and saved: this only decides what the office shows on the way
  * from the old one to the new one. While `sim.acting` is there the sim takes the furniture from it instead of from the
- * state, and anything that comes up (`sim.finish()`, another change to the layout) just drops it. The pictures are in contractor.ts.
+ * state, and anything that comes up (`sim.finish()`, something moved in another way) just drops it. The pictures are in contractor.ts.
  */
 import { stampOf } from '../../../shared/arrange'
 import { floorOf, ITEM, sizeOf, type OfficeState, type Placed } from '../../../shared/office'
@@ -57,9 +57,9 @@ export function begin(s: OfficeSim, before: Placed[], state: OfficeState): Show 
   const fresh = new Set<string>()
   for (const p of state.items) {
     const was = old.get(p.id)
-    if (!was || !ITEM[p.item]) { if (!ITEM[p.item]) items.push(p); else { todo.set(p.id, p); fresh.add(p.id) } continue }
+    if (!was || !ITEM[p.item]) { if (!ITEM[p.item]) items.push(p); else { todo.set(p.id, { ...p }); fresh.add(p.id) } continue }
     items.push({ ...was })
-    if (was.x !== p.x || was.y !== p.y || was.turn !== p.turn) todo.set(p.id, p)
+    if (was.x !== p.x || was.y !== p.y || was.turn !== p.turn) todo.set(p.id, { ...p })
   }
   if (!todo.size) return null
   if (s.still) { shine(s, [...todo.values()]); return null }
@@ -70,6 +70,48 @@ export function begin(s: OfficeSim, before: Placed[], state: OfficeState): Show 
   s.cars = s.cars.filter((c) => c.id !== VAN)
   s.street(visit(s, show))
   return show
+}
+
+/**
+ * Somebody was hired or let go meanwhile, or got something new: they go on, and what's new is simply there. False when
+ * something they carry out was moved or is gone.
+ */
+export function follow(show: Show, state: OfficeState): boolean {
+  const stamp = stampOf(state.items, state.tier)
+  if (stamp === show.stamp) return true
+  if (stamp.split('|')[0] !== show.stamp.split('|')[0]) return false
+  const there = new Map([...show.items.map((p) => [p.id, p] as const), ...show.todo])
+  const now = new Map(state.items.map((p) => [p.id, p]))
+  for (const [id, p] of there) {
+    const q = now.get(id)
+    if (!q || q.x !== p.x || q.y !== p.y || q.turn !== p.turn) return false
+  }
+  for (const p of [...show.items, ...show.todo.values()]) {
+    const { tint, worker } = now.get(p.id)!
+    p.tint = tint
+    if (worker) p.worker = worker
+    else delete p.worker
+  }
+  show.items = [...show.items, ...state.items.filter((p) => !there.has(p.id)).map((p) => ({ ...p }))]
+  show.stamp = stamp
+  return true
+}
+
+/** How far they got in an office nobody looks at any more, by its id. */
+const unfinished = new Map<string, { items: Placed[]; stamp: string }>()
+
+/** The view closes. */
+export function leave(s: OfficeSim): void {
+  const { acting: show } = s
+  if (show) unfinished.set(s.state.id, { items: show.items.map((p) => ({ ...p, x: Math.round(p.x), y: Math.round(p.y) })), stamp: show.stamp })
+  else unfinished.delete(s.state.id)
+}
+
+/** The view is back: they come again and do the rest, unless the layout is another one by now. */
+export function goOn(s: OfficeSim, state: OfficeState): Show | null {
+  const was = unfinished.get(state.id)
+  unfinished.delete(state.id)
+  return was && was.stamp === stampOf(state.items, state.tier) ? begin(s, was.items, state) : null
 }
 
 /** Glints over what's new or somewhere else. */

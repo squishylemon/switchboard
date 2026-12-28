@@ -52,6 +52,8 @@ Sign in to as many Claude accounts as you like. A new session goes to the one wi
 
 When an account hits its limit in the middle of a job, the next one takes over and finishes it. If there's no other account, Claude continues by itself once the limit has reset.
 
+Messages you send in the meantime wait above the message box. They go out in order after the reset, also if you restarted Switchboard. Until then you can edit, move or remove them.
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/limit.webp" alt="A session in which the account Work hit its usage limit after four files. A notice says that it continues on Personal, which then finishes the upgrade guide."></td>
@@ -102,6 +104,10 @@ Claude Code's questions come to you in the app, and as a desktop notification wh
     <td align="center"><b>Choose what goes ahead</b> without asking</td>
   </tr>
 </table>
+
+### See what runs in the background
+
+As soon as Claude leaves a command or an agent running in the background, a button for it shows in the top bar. It opens a list of everything in the background, in all sessions. You can read their output, stop them, edit a command and run it again, or run commands of your own.
 
 ### Keep work together in projects
 
@@ -306,7 +312,7 @@ The building button at the top of a session opens its studio. The first time, yo
 
 Each project has its own studio, and so does each session without a project. To use one for everything, choose **One for everything** under **Settings → General → Offices**. Switching keeps every studio.
 
-**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data, security, marketing or support. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it gives what you send from this view to as few people with a fitting skill as it needs, and checks the reports. It only splits work into parts that are really independent, or when you ask for it. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
+**Everybody has one main skill:** programming, interfaces, 2D art, 3D art, game design, writing, sound, testing, research, builds, data, security, marketing or support. Each worker is a Claude Code agent with their own model and effort level if you like. Claude is the manager: it looks for a useful job for everybody whose skill fits what you send from this view, and checks the reports. The jobs are small and each has its own files, which keeps the tokens per person low. A small request stays with one person, and whoever has no fitting job stays free. When it tries to edit files or run commands itself, Switchboard tells it to hand that out instead.
 
 A session you wrote to from the office stays with the studio when you look at it as a conversation or a room. The **Studio** button under the message box takes it away again.
 
@@ -318,8 +324,8 @@ A session you wrote to from the office stays with the studio when you look at it
 - The job board has a card for each job that's going on, up to 15. Somebody puts the finished ones in the drawer under it, and turns the board over when there's a new award on its back. Click the board or the drawer for more.
 - Without work they get a coffee, play, chat or wander about. Outside working hours they drive home, and they come back when there's a job. Zoom out to see the road and the parking spaces.
 - They design their own desk, from the monitors to the mouse mat, and save up for it piece by piece. After that they save for a better car.
-- **Files** shows what the team changed and who did it. Files that only you or a command changed have no author, and files that usually hold passwords or keys aren't shown.
-- **Chat** opens Hallway, the team's chat, on your own monitor. Read what they tell Claude, and answer its questions there. Everybody has a portfolio.
+- **Files** shows what the team changed and who did it. Files changed by a command count for whoever ran it, when that's certain. Other files have no author, and files that usually hold passwords or keys aren't shown.
+- **Chat** opens Hallway, the team's chat, on your own computer. **Files**, **Requests**, **Studio** and **Jobs** are there too. Read what they tell Claude, and answer its questions there. Everybody has a portfolio.
 - Click a network cable to see what its owner uses the network for, or the rack to see every port. The rack grows with your team. Its lights follow the tools and commands the agents use, not all the traffic on your network.
 
 **Feedback reaches the agent.** Applaud and it carries on that way. Criticise, say what should change, and it changes course. During a job your words arrive at the agent's next step. Afterwards they stay in the worker's file and come with every new job, and you can have a finished job fixed right away.
@@ -360,6 +366,10 @@ The connections to the platforms were only tested against local test servers, no
 Each project has its own accounts. Click **Marketing & support** on the project's page, then **Channels**, to connect one. Every channel says what it needs and where to get it. Connecting one doesn't publish anything.
 
 To start one of them, choose **Write a devlog about the latest work**, **Make a devlog video** or **Write about the latest release** in the **Outbox**, or **Draft replies to new comments** in the **Inbox**. That opens a new conversation in the project. If nobody has the skill yet, there's a button to hire somebody.
+
+A post about a new version goes to all your connected platforms at once, and a devlog to all that suit devlogs. It’s one card in the **Outbox** with one button. Every platform gets the same text, or a shorter version where the limit is short. You can leave a platform out or change the text for only one, and if one fails, the others still go out. Where you post yourself, the text is ready to copy once you approve it. GitHub gets a new version as a release, which needs its tag. To write one yourself, click **Post to all platforms**.
+
+In automatic mode, the whole post waits for you if one of its platforms needs your approval. The limits still apply, so a platform may follow later.
 
 #### You choose what needs your approval
 

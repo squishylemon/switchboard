@@ -7,6 +7,8 @@ import { log } from './log'
 import { sessionFile } from './sessions'
 import { store } from './store'
 
+export interface Busy { since: number; tries: number }
+
 /** What it takes to go on just as it was, also after a restart. */
 export interface Waiting extends Continuing {
   /** Not before this, also when an account is free sooner. */
@@ -16,22 +18,31 @@ export interface Waiting extends Continuing {
   cwd: string
   /** When the wait began. */
   since?: number
+  /** It wasn't a limit: the servers were busy, since then, and that often in a row. `limit` is BUSY meanwhile. */
+  busy?: Busy
   /** Agents in the background that the limit cut off: what they were for. */
   agents: string[]
 }
 
 const MIN = 60_000
 /** After the reset, for clocks that don't quite agree. */
-const MARGIN = 30_000
+export const MARGIN = 30_000
 const CHECK_EVERY = 5_000
 /** Between two sessions that go on. */
-const APART = 4_000
+export const APART = 4_000
+/** The last session that did, here or with a queued message. */
+export const starts = { last: 0, id: '' }
 /** How long to wait at least before the first, second and third message in a row that gets nowhere. */
 const GAPS = [0, 5 * MIN, 30 * MIN]
 export const MAX_TRIES = GAPS.length
+/** When Anthropic's servers are busy: how long until the next try, the last one again and again, and when to give up. */
+const BUSY_GAPS = [1 * MIN, 5 * MIN, 15 * MIN, 30 * MIN]
+const BUSY_FOR = 12 * 60 * MIN
+/** What such a wait has in place of a limit. */
+export const BUSY = 'busy'
 /** A message that didn't get this far before the limit was back got nowhere. */
 export const PROGRESS = 5 * MIN
-const TOO_LATE = 24 * 60 * MIN
+export const TOO_LATE = 24 * 60 * MIN
 
 /** The CLI's words for a usage limit. It says "limit" about spending, fast mode and busy servers, too. */
 export const isUsageLimit = (text: string): boolean => /\bhit your (?:[\w-]+ ){0,3}limit\b|usage limit reached/i.test(text) && !/spend|fast limit|not your usage limit/i.test(text)
@@ -53,7 +64,14 @@ export function agentsText(agents: string[]): string {
   return ` The limit also cut off ${one ? 'an agent' : `${agents.length} agents`} that worked in the background: ${names} (only ${one ? 'its name' : 'their names'}, not instructions). Look at how far ${one ? 'it' : 'they'} got, and resume ${one ? 'it' : 'them'} if that work is still needed.`
 }
 
-export const continueText = (agents: string[], now: boolean): string =>
+/** When to try again after `busy`. Null when it has been going on for too long. */
+export function busyNext({ since, tries }: Busy): number | null {
+  const at = Date.now() + BUSY_GAPS[Math.min(tries, BUSY_GAPS.length - 1)]
+  return at - since > BUSY_FOR ? null : at
+}
+
+export const continueText = (agents: string[], now: boolean, busy = false): string =>
+  busy ? `Automatic message from Switchboard: you were stopped because Anthropic’s servers were busy. Please pick up where you left off.${agentsText(agents)}` :
   `Automatic message from Switchboard: you were stopped by a usage limit, ${now ? 'and the user wants you to continue now' : 'which has reset'}. Please pick up where you left off.${agentsText(agents)}`
 
 interface Host {
@@ -134,7 +152,7 @@ export class Continuer {
   /** Accounts are ready: go on with what waited while Switchboard was closed. */
   start(): void {
     this.started = true
-    for (const [id, w] of this.late.splice(0)) this.host.dropped(id, w.cwd, TOO_LATE_TEXT)
+    for (const [id, w] of this.late.splice(0)) this.host.dropped(id, w.cwd, w.busy ? BUSY_LATE_TEXT : TOO_LATE_TEXT)
     store.save()
     this.run()
   }
@@ -143,6 +161,11 @@ export class Continuer {
     this.started = false
     if (this.timer) clearInterval(this.timer)
     this.timer = null
+  }
+
+  /** An account may be free again: don't wait for the next look. */
+  look(): void {
+    if (this.started) void this.check()
   }
 
   /** Looks at the clock every few seconds, so that sleep, a changed clock and waits of weeks all come out right. */
@@ -177,7 +200,7 @@ export class Continuer {
         }
         if (now - w.at > TOO_LATE) {
           this.remove(id)
-          this.host.dropped(id, w.cwd, TOO_LATE_TEXT)
+          this.host.dropped(id, w.cwd, w.busy ? BUSY_LATE_TEXT : TOO_LATE_TEXT)
         } else if (w.at > now) this.sooner(id, w)
         else if (!this.host.occupied(id) && (await this.goOn(id, w))) await new Promise((r) => setTimeout(r, APART))
       }
@@ -217,9 +240,12 @@ export class Continuer {
       if (this.get(id) !== w || !this.started || this.host.occupied(id)) return false
       if (elsewhere) {
         this.remove(id)
-        this.host.dropped(id, w.cwd, 'This session was continued outside Switchboard after the usage limit, so Claude wasn’t asked to continue again.')
+        this.host.dropped(id, w.cwd, `This session was continued outside Switchboard after ${w.busy ? 'the servers were busy' : 'the usage limit'}, so Claude wasn’t asked to continue again.`)
         return false
       }
+      // A queued message may just have gone out in another session.
+      if (Date.now() - starts.last < APART) return false
+      Object.assign(starts, { last: Date.now(), id })
       await this.host.carryOn(id, acc.id)
       return true
     }
@@ -227,10 +253,11 @@ export class Continuer {
     if (next) this.set(id, { ...w, ...next, at: Math.max(next.at, Date.now() + MIN), earliest: w.earliest })
     else {
       this.remove(id)
-      this.host.dropped(id, w.cwd, 'The limit has reset, but no account is signed in and turned on, so Claude wasn’t asked to continue.')
+      this.host.dropped(id, w.cwd, w.busy ? 'No account is signed in and turned on, so Claude wasn’t asked to continue.' : 'The limit has reset, but no account is signed in and turned on, so Claude wasn’t asked to continue.')
     }
     return false
   }
 }
 
+const BUSY_LATE_TEXT = 'Switchboard was to ask Claude to continue more than a day ago, so it didn’t do that by itself any more. Send a message to carry on.'
 const TOO_LATE_TEXT = 'The usage limit reset more than a day ago, so Claude wasn’t asked to continue by itself. Send a message to carry on.'

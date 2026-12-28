@@ -1,6 +1,6 @@
 // The office: the studio as a game. The canvas shows the world (office/sim.ts); everything around it
 // is made here: money and controls on top, the team on the left, panels on the right.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { BUILDINGS, cantPlace, ITEM, MANAGER, NOBODY, owed, turned, type Live, type OfficeState, type RoleId, type Worker } from '../../../shared/office'
 import type { TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
@@ -20,6 +20,8 @@ import { BoardPanel, BooksPanel, Founding, HandCard, NEWS_ICON, paydayText, Shop
 import { Btn, Face, Ico, levelColor, lookOf, nameAndRole, titleOf, useNow } from './OfficeUi'
 import { useHome } from './modal'
 import { waitsUntil } from './Continuing'
+import { isQuestion, useOfficeDesk, useWaiting } from './answering'
+import { askerOf, CallSign, Computer, type Program } from './OfficeComputer'
 import { EXTRAS, OfficeContext, RACK, type Extra, type ExtraProps } from './officePanels'
 import '../office/office.css'
 
@@ -28,10 +30,25 @@ type Panel =
   | { kind: 'job'; id: string; back: Panel | null }
   | { kind: 'shop'; tab: ShopTab }
   | { kind: 'hire'; role?: RoleId }
-  | { kind: 'board' | 'books' | 'studio' }
+  /** `pc`: the jobs on the player's computer, not the board on the wall. */
+  | { kind: 'board'; pc?: true }
+  | { kind: 'books' | 'studio' }
   | Extra
 
-const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio', teams: EXTRAS.teams.title, network: EXTRAS.network.title, repo: EXTRAS.repo.title, portfolio: EXTRAS.portfolio.title, presents: EXTRAS.presents.title }
+/** The program that shows it on the player's computer. Null for its desktop, undefined for what isn't on there. */
+const programOf = (p: Panel | null): Program | null | undefined =>
+  !p ? undefined : p.kind === 'job' ? programOf(p.back) : p.kind === 'board' ? (p.pc ? 'board' : undefined) : p.kind === 'desktop' ? null : p.kind === 'repo' || p.kind === 'teams' || p.kind === 'requests' || p.kind === 'studio' ? p.kind : undefined
+const openProgram = (p: Program): Panel => (p === 'board' ? { kind: p, pc: true } : p === 'teams' || p === 'requests' ? { kind: p, id: '' } : { kind: p })
+
+/** How wide a panel is, and what it always leaves of the office. */
+const PANEL = 392
+const LEAVES = 80
+/** Wide enough for the desk at twice the size. "Larger" goes here first, then as far as there's room. */
+const LARGE = 684
+const WIDTH_KEY = 'office-panel-width'
+const storedWidth = (): number => { const n = Number(localStorage.getItem(WIDTH_KEY)); return n >= PANEL && n < 10_000 ? n : PANEL }
+
+const TITLES = { person: '', job: 'Job', shop: 'Shop', hire: 'Hire somebody', board: 'Job board', books: 'The books', studio: 'Your studio', desktop: EXTRAS.desktop.title, requests: EXTRAS.requests.title, teams: EXTRAS.teams.title, network: EXTRAS.network.title, repo: EXTRAS.repo.title, portfolio: EXTRAS.portfolio.title, presents: EXTRAS.presents.title, notes: EXTRAS.notes.title }
 const TOOLS = [['build', 'shop', 'Build'], ['hire', 'hire', 'Hire'], ['jobs', 'board', 'Jobs'], ['books', 'books', 'Books'], ['papers', 'repo', 'Files'], ['talk', 'teams', 'Chat'], ['settings', 'studio', 'Studio']] as const
 const NO_ITEMS: TranscriptItem[] = []
 
@@ -65,9 +82,18 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   const [zoom, setZoom] = useState({ zoom: 3, min: 1, max: 8 })
   const [panel, setPanel] = useState<Panel | null>(null)
   const [hand, setHand] = useState<Hand | null>(null)
-  const [wide, setWide] = useState(false)
-  const latest = useRef({ office, live, hand, panel, sim: null as OfficeSim | null })
-  latest.current = { office, live, hand, panel, sim }
+  /** What the player chose. How wide it is depends on the room as well. */
+  const [chosen, setChosen] = useState(storedWidth)
+  /** The width before "Larger". */
+  const [before, setBefore] = useState<number | null>(null)
+  const setWidth = useCallback((n: number, keep = true) => { setChosen(n); if (keep) localStorage.setItem(WIDTH_KEY, String(Math.round(n))) }, [])
+  const mineKey = [...new Set([...(sessionId ? [sessionId] : []), ...office.sessions])].join('\n')
+  /** The conversations whose questions and requests come to this office. */
+  const mine = useMemo(() => mineKey.split('\n').filter(Boolean), [mineKey])
+  const waiting = useWaiting(mine)
+  const requests = useMemo(() => waiting.filter((r) => !isQuestion(r)), [waiting])
+  const latest = useRef({ office, live, hand, panel, waiting, sim: null as OfficeSim | null })
+  latest.current = { office, live, hand, panel, waiting, sim }
   const shift = useRef(false)
   // The keyboard goes along into a panel, from page to page, and back to the button that opened it.
   const side = useRef<HTMLElement>(null)
@@ -83,8 +109,21 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     else if (p.kind === 'network') { if (p.id === YOU || p.id === RACK) setPanel({ kind: 'studio' }); else if (p.id) person(p.id) }
     else if (p.kind === 'portfolio') person(p.id, 'jobs')
     else if (p.kind === 'repo') { setHand(null); setPanel({ kind: 'board' }) }
-    // The question's card in the chat is there either way.
   }, [person])
+  /** What was open when the player went to answer a request; it comes back afterwards. */
+  const earlier = useRef<Panel | null>(null)
+  const openRequest = useCallback((id: string) => {
+    const now = latest.current.panel
+    if (now?.kind !== 'requests') earlier.current = now
+    openExtra({ kind: 'requests', id })
+  }, [openExtra])
+  /** The player's computer: with what waits there, or its desktop. */
+  const openComputer = useCallback(() => {
+    const first = latest.current.waiting[0]
+    if (first && isQuestion(first)) openExtra({ kind: 'teams', id: first.requestId })
+    else if (first) openRequest(first.requestId)
+    else openExtra({ kind: 'desktop' })
+  }, [openExtra, openRequest])
   const reach = useMemo(() => ({ sim, open: openExtra }), [sim, openExtra])
 
   useEffect(() => {
@@ -105,9 +144,10 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
         else if (you?.carry !== 'wages' || !s.workers.find((w) => w.id === hit.id)?.owed) person(hit.id)
       } else if (hit.kind === 'item') {
         const p = s.items.find((i) => i.id === hit.id)
-        if (p?.item === 'desk') { if (p.worker === YOU) setPanel({ kind: 'studio' }); else if (p.worker) person(p.worker); else setPanel({ kind: 'hire' }) }
+        if (p?.item === 'desk') { if (p.worker === YOU) openComputer(); else if (p.worker) person(p.worker); else setPanel({ kind: 'hire' }) }
         else if (p?.item === 'manager') person(MANAGER)
         else if (p?.item === 'board') setPanel({ kind: 'board' })
+        else if (p?.item === 'cabinet') openExtra({ kind: 'notes' })
         else if (p?.item === 'network') openExtra({ kind: 'network', id: RACK })
         else if (p?.item === 'safe' && s.control === 'auto') setPanel({ kind: 'books' })
       }
@@ -120,9 +160,17 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       bills: () => void api.office.bills(office.id).catch(oops),
       did: (id, gives) => void api.office.did(office.id, id, gives).catch(() => {}),
       file: (id) => void api.office.papers(office.id, id).catch(() => {}),
+      tidy: () => void api.office.tidyDrawer(office.id).catch(() => {}),
       wire: (what) => void api.office.wire(office.id, what).catch(() => {}),
-      // Whoever has it open already sees the question come in.
-      computer: (id) => { if (latest.current.panel?.kind !== 'teams') openExtra({ kind: 'teams', id }) },
+      computer: (id) => {
+        const { panel: now, waiting: all } = latest.current
+        const it = all.find((r) => r.requestId === id)
+        // Whoever has it open already sees it come in, and nobody is torn away from another answer.
+        if (!it || now?.kind === 'requests') return
+        if (isQuestion(it)) { if (now?.kind !== 'teams') openExtra({ kind: 'teams', id }) }
+        // Requests come often. They don't push away what the player is reading: the sign is there.
+        else if (!now || now.kind === 'desktop') openRequest(id)
+      },
       talked: (a, b, o) => void api.office.talked(office.id, a, b, o).catch(() => {}),
       place: (x, y) => {
         const h = latest.current.hand
@@ -182,20 +230,22 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
       s.stop()
       api.office.watch(office.id, false).catch(() => {})
     }
-  }, [person, openExtra, office.id])
+  }, [person, openExtra, openRequest, openComputer, office.id])
 
   useEffect(() => sim?.update(office, live), [sim, office, live])
 
   const grown = useGrowth(office, sim)
 
-  // A question from Claude, or from one of the workers: the character is told, and goes to the computer.
-  const question = useApp((s) => {
-    for (const id in s.runtimes) if (id === sessionId || office.sessions.includes(id)) { const q = s.runtimes[id].pending.find((r) => r.toolName === 'AskUserQuestion' || r.elicit); if (q) return q }
-    return null
-  })
+  // A question or a request from Claude, or from one of the workers: the character is told, and goes to the computer.
+  const question = waiting.find(isQuestion) ?? null
+  const first = waiting[0]
   useEffect(() => {
-    sim?.ask(question && { id: question.requestId, from: (question.agent && latest.current.office.jobs.findLast((j) => j.agentId === question.agent)?.worker) || MANAGER })
-  }, [sim, question?.requestId])
+    sim?.ask(first ? { id: first.requestId, from: askerOf(first, latest.current.office), what: isQuestion(first) ? 'question' : 'request' } : null)
+  }, [sim, first?.requestId])
+  // From here on, requests are answered in the office and not on their card. Without it (still loading, not founded, broken) the card is back.
+  const ready = !!sim && started
+  useLayoutEffect(() => { useOfficeDesk.setState({ sessions: ready ? mine : null }) }, [ready, mine])
+  useLayoutEffect(() => () => useOfficeDesk.setState({ sessions: null }), [])
 
   // Everybody is through or stopped, and a limit has to reset before Claude goes on.
   const limit = useApp((s) => {
@@ -217,12 +267,21 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   // Panels
   const building = panel?.kind === 'shop'
   const extra = panel && panel.kind in EXTRAS ? (panel as Extra) : null
-  const canWiden = (panel?.kind === 'person' && !['about', 'pay', 'presents'].includes(panel.tab)) || !!(extra && EXTRAS[extra.kind].wide)
-  // Wide enough for the desk at twice the size
-  const panelWidth = Math.min(size.w, wide && canWiden ? 684 : 392)
+  const least = Math.min(size.w, PANEL)
+  const most = Math.max(least, Math.min(size.w, LARGE), size.w - LEAVES)
+  const panelWidth = Math.max(least, Math.min(most, chosen))
+  const larger = before !== null || (panelWidth >= most - 8 && most > least)
+  const enlarge = () => {
+    if (larger) { setWidth(before ?? PANEL); setBefore(null); return }
+    setBefore(panelWidth)
+    setWidth(panelWidth < LARGE - 24 ? Math.min(most, LARGE) : most)
+  }
+  const program = programOf(panel)
   // With little room, the panel makes way for the spot where the furniture should go.
-  const placing = !!hand && size.w < 900
+  const placing = !!hand && (size.w < 900 || size.w - panelWidth < 500)
   const shown = placing ? null : panel
+  /** Whether there's room for the row of tools beside the panel. */
+  const beside = !shown || size.w - panelWidth > 290
   useEffect(() => {
     if (sim && size.w) sim.insets(coveredBy(size.w, shown && panelWidth))
   }, [sim, size, !shown, panelWidth])
@@ -243,6 +302,18 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
     if (document.activeElement?.closest('.o-panel')) canvas.current?.focus({ preventScroll: true })
     close()
   }, [panel, question?.requestId, close])
+  // Nor does the last request: a moment later, what was there before is back. The next one may come right away.
+  useEffect(() => {
+    if (panel?.kind !== 'requests' || !panel.id || requests.length) return
+    const t = setTimeout(() => {
+      const back = earlier.current
+      earlier.current = null
+      if (back) { setPanel(back); return }
+      if (document.activeElement?.closest('.o-panel')) canvas.current?.focus({ preventScroll: true })
+      close()
+    }, 1800)
+    return () => clearTimeout(t)
+  }, [panel, requests.length, close])
   // Somebody who was let go has no panel any more.
   useEffect(() => { if (who && who !== MANAGER && !office.workers.some((w) => w.id === who)) close() }, [who, office.workers, close])
 
@@ -280,6 +351,8 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
   const tight = size.w < 620
   const style = { ...skin(), '--px': `${px}px`, '--px2': `${(dots + 1) / size.dpr}px`, '--panel': `${shown ? panelWidth : 0}px`, '--coin': `url(${icon('coin').toDataURL()})` } as CSSProperties
 
+  const sign = requests.length > 0 && panel?.kind !== 'requests' && <CallSign state={office} requests={requests} onOpen={() => openRequest(requests[0].requestId)} />
+
   return (
     <OfficeContext.Provider value={reach}>
     <div className={`office ${tight ? 'tight' : size.w < 900 ? 'snug' : ''} ${shown ? 'with-panel' : ''}`} ref={wrap} style={style} onKeyDown={onKeyDown} onKeyUp={(e) => { shift.current = e.shiftKey; sim?.key(e.code, false) }} onFocus={(e) => { if (!side.current?.contains(e.target)) from.current = e.target.title }}>
@@ -308,8 +381,9 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
           <TopBar office={office} sim={sim} zoom={zoom} onBooks={() => setPanel(panel?.kind === 'books' ? null : { kind: 'books' })} />
           <Team office={office} live={live} doing={doing} limit={limit} open={who} onOpen={(id) => (who === id ? close() : person(id))} />
           <NewsFeed office={office} grown={grown} />
-          {placing ? <div className="o-bottom"><HandCard state={office} hand={hand} onHand={setHand} /></div> : (!shown || size.w - panelWidth > 290) && (
+          {placing ? <div className="o-bottom">{sign}<HandCard state={office} hand={hand} onHand={setHand} /></div> : beside && (
             <div className="o-bottom">
+              {sign}
               {answer.open && <Reply text={answer.text} onClose={() => answer.show(false)} />}
               <nav className="o-tools" aria-label="Studio" ref={tools}>
                 {TOOLS.map(([name, kind, label]) => (
@@ -317,7 +391,7 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
                     key={kind}
                     title={label}
                     aria-pressed={panel?.kind === kind}
-                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: 'work' } : kind === 'teams' ? { kind, id: '' } : { kind }) } }}
+                    onClick={() => { if (panel?.kind === kind) close(); else { setHand(null); setPanel(kind === 'shop' ? { kind, tab: 'work' } : kind === 'hire' || kind === 'books' ? { kind } : openProgram(kind)) } }}
                   >
                     <Ico name={name} />
                     <span>{label}</span>
@@ -342,13 +416,16 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
           )}
           {panel && !placing && (
             <aside className="o-panel" ref={side} tabIndex={-1} style={{ width: panelWidth }} aria-label={panel.kind === 'person' ? titleOf(panel.id, office) : TITLES[panel.kind]}>
+              {most > least && <Grip width={panelWidth} least={least} most={most} onWidth={(n, done) => { setBefore(null); setWidth(n, done) }} />}
               <header>
                 {panel.kind === 'job' && panel.back && <Btn icon="left" aria-label="Back" title="Back" onClick={() => setPanel(panel.back)} />}
+                {program && !(panel.kind === 'job' && panel.back) && <Btn icon="left" aria-label="Back to the desktop" title="Back to the desktop" onClick={() => setPanel({ kind: 'desktop' })} />}
                 <span className="o-text">{TITLES[panel.kind]}</span>
                 {panel.kind === 'studio' && <Btn onClick={() => openExtra({ kind: 'network', id: RACK })}>Network rack</Btn>}
-                {canWiden && !tight && <Btn icon={wide ? 'minus' : 'zoomin'} aria-pressed={wide} aria-label="Larger" title={wide ? 'Smaller' : 'Larger, to read what’s on the monitors'} onClick={() => setWide(!wide)} />}
+                {!tight && most > least && <Btn icon={larger ? 'minus' : 'zoomin'} aria-pressed={larger} aria-label="Larger" title={larger ? 'Smaller' : 'Larger. You can also drag the panel’s left edge'} onClick={enlarge} />}
                 <Btn icon="close" aria-label="Close" title="Close (Esc)" onClick={close} />
               </header>
+              <OnComputer on={program} state={office} sim={sim} waiting={waiting} onOpen={(p) => setPanel(p === undefined ? { kind: 'desktop' } : openProgram(p))}>
               <Guard key={panelKey(panel)} on={panel} fallback={(again) => <p className="o-scroll o-broken" role="status"><span>This page can’t be shown right now.</span> <Btn onClick={again}>Try again</Btn></p>}>
               {panel.kind === 'person' ? (
                 <PersonPanel
@@ -367,17 +444,49 @@ function Studio({ office, sessionId }: { office: OfficeState; sessionId: string 
               ) : panel.kind === 'books' ? (
                 <BooksPanel state={office} onPay={() => { sim.payEveryone(); close() }} />
               ) : extra ? (
-                <ExtraPanel panel={extra} state={office} live={live} sim={sim} width={panelWidth - Math.ceil(14 * px) - 36} onOpen={openExtra} onPerson={person} onJob={(id) => setPanel({ kind: 'job', id, back: panel })} onClose={close} />
+                <ExtraPanel panel={extra} state={office} live={live} sim={sim} width={panelWidth - Math.ceil(14 * px) - 36} waiting={waiting} onProgram={(p) => setPanel(openProgram(p))} onOpen={openExtra} onPerson={person} onJob={(id) => setPanel({ kind: 'job', id, back: panel })} onClose={close} />
               ) : (
                 <StudioPanel state={office} />
               )}
               </Guard>
+              </OnComputer>
+              {!beside && panel.kind !== 'requests' && sign}
             </aside>
           )}
         </>
       )}
     </div>
     </OfficeContext.Provider>
+  )
+}
+
+/** Around what's on the player's computer: the monitor with its taskbar. */
+function OnComputer({ on, onOpen, children, ...rest }: { on: Program | null | undefined; state: OfficeState; sim: OfficeSim; waiting: ExtraProps<'desktop'>['waiting']; /** Without a program: the desktop. */ onOpen: (p?: Program) => void; children: ReactNode }) {
+  return on === undefined ? <>{children}</> : <Computer on={on} onProgram={onOpen} onDesktop={() => onOpen()} {...rest}>{children}</Computer>
+}
+
+/** The panel's left edge: dragging it, or the arrow keys, make the panel wider. */
+function Grip({ width, least, most, onWidth }: { width: number; least: number; most: number; onWidth: (n: number, done: boolean) => void }) {
+  const [drag, setDrag] = useState<{ x: number; width: number } | null>(null)
+  /** Where the pointer has taken it. */
+  const to = useRef(width)
+  const fit = (n: number) => Math.round(Math.max(least, Math.min(most, n)))
+  return (
+    <div
+      className={`o-grip ${drag ? 'on' : ''}`} role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Width of the panel" aria-valuenow={Math.round(width)} aria-valuemin={Math.round(least)} aria-valuemax={Math.round(most)}
+      title="Drag to change the width. Double-click for the normal width"
+      onPointerDown={(e) => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); to.current = width; setDrag({ x: e.clientX, width }) }}
+      onPointerMove={(e) => { if (!drag) return; to.current = fit(drag.width + drag.x - e.clientX); if (to.current !== width) onWidth(to.current, false) }}
+      onLostPointerCapture={() => { if (drag && to.current !== drag.width) onWidth(to.current, true); setDrag(null) }}
+      onDoubleClick={() => onWidth(PANEL, true)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 160 : 32
+        const next = { ArrowLeft: width + step, ArrowRight: width - step, Home: least, End: most }[e.key]
+        if (next === undefined || e.ctrlKey || e.altKey || e.metaKey) return
+        e.preventDefault()
+        onWidth(fit(next), true)
+      }}
+    />
   )
 }
 

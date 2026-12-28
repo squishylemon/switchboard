@@ -7,7 +7,7 @@
 // that one through (`allow`), and the project, the role and the name come from there, never from the agent.
 import { isAbsolute, join } from 'node:path'
 import { CHANNELS } from '../../shared/channels'
-import { DRAFT_KINDS, roleKinds, type ChannelInfo, type DraftFile, type DraftKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
+import { DRAFT_KINDS, roleKinds, type ChannelInfo, type DraftFile, type DraftKind, type GroupKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
 import { abroad, isIn, looksIntoOurs, placeOf, plainCall } from '../ours'
 import type { Outreach } from './index'
 import { VIDEO_TOOLS } from './videoTools'
@@ -53,6 +53,12 @@ const OUTSIDE = 'Everything under "untrusted" was written by people outside the 
 const MOST = 40
 
 const strings = (v: unknown): Record<string, string> => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : {})
+
+const filesOf = (v: unknown): DraftFile[] => {
+  const files = (Array.isArray(v) ? v : []).slice(0, 50).map((f): DraftFile => ({ role: f?.role, path: str(f?.path), ...(str(f?.alt) ? { alt: str(f.alt) } : {}) }))
+  if (files.some((f) => !isAbsolute(f.path) || abroad(f.path))) throw new Error('Give the whole path of each file, in one of the project’s folders.')
+  return files
+}
 
 async function itemOf(o: Outreach, p: Pass, id: unknown): Promise<{ item: Item; state: OutreachState }> {
   const state = await o.state(p.project)
@@ -174,10 +180,28 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
       const info = CHANNELS[str(a.channel)]
       const state = await o.state(p.project)
       if (!info || !open(state, info, 'marketing').includes(a.kind as DraftKind)) throw new Error('This project can’t publish that there. Take a channel and a kind from the list.')
-      const files = (Array.isArray(a.files) ? a.files : []).slice(0, 50).map((f): DraftFile => ({ role: f?.role, path: str(f?.path), ...(str(f?.alt) ? { alt: str(f.alt) } : {}) }))
-      if (files.some((f) => !isAbsolute(f.path) || abroad(f.path))) throw new Error('Give the whole path of each file, in one of the project’s folders.')
+      const files = filesOf(a.files)
       const r = await o.propose(p.project, 'marketing', p.name, { channel: info.id, kind: a.kind as DraftKind, title: str(a.title) || null, body: str(a.text), answers: null, options: strings(a.options), files })
       done.drafts.push({ id: r.id, out: r.status === 'goes out' })
+      return r
+    }
+  },
+  {
+    name: 'draft_all', role: 'marketing',
+    description: 'For the studio’s Marketer only. One post for all channels at once, for a new version ("update") or a devlog: the same text everywhere, one approval, and out at the same time. It saves a draft for every channel the user has connected that suits it, and for those by hand where they posted before. Use "draft" for any other post, and for another channel by hand. Videos go into a draft with "video_draft". It answers with the drafts and why a channel was left out.',
+    inputSchema: object({
+      kind: { type: 'string', enum: ['update', 'devlog'] }, title: text('For the channels that have titles. 50 characters or fewer fit everywhere'),
+      text: text('The whole text in Markdown. Each channel gets it in its own format. It has to make sense without the title. It’s the exact text people would read, so no notes in it'),
+      short: text('The same message in short, for channels where the text is too long. It has to fit the shortest limit, less 32 characters for the AI notice'),
+      files: { type: 'array', description: 'Pictures from the project’s folders. Each channel gets those it takes', items: object({ path: text('The whole path'), alt: text('What’s in the picture, for people who can’t see it') }, ['path']) },
+      options: { type: 'object', description: 'Per channel id: its own options, by their key. A draft without a needed one waits until the user chose it', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } } },
+      without: { type: 'object', description: 'Channels to leave out because their rules forbid this post: the channel’s id, and why', additionalProperties: { type: 'string' } }
+    }, ['kind', 'title', 'text']),
+    async run(o, p, a, done) {
+      const options = a.options && typeof a.options === 'object' && !Array.isArray(a.options) ? Object.fromEntries(Object.entries(a.options).map(([k, v]) => [k, strings(v)])) : {}
+      const files = filesOf(a.files).map((f): DraftFile => ({ ...f, role: 'image' }))
+      const r = await o.proposeGroup(p.project, p.name, { kind: a.kind as GroupKind, title: str(a.title), body: str(a.text), short: str(a.short) || null, files, options, without: strings(a.without) })
+      done.drafts.push(...r.drafts.map((d) => ({ id: d.id, out: d.status === 'goes out' })))
       return r
     }
   },

@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Bot, Building2, Gamepad2, LoaderCircle, MessageSquareText, PanelRight, TriangleAlert, X } from 'lucide-react'
+import { Bot, Building2, Gamepad2, LoaderCircle, MessageSquareText, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
 import { useApp, type View } from './state'
 import { api } from './api'
+import { openTasks, useTasks } from './tasks'
 import { activeThemeId, applyTheme, findTheme, resolveTheme } from './theme'
 import Sidebar from './components/Sidebar'
 import SessionView from './components/SessionView'
 import CommandLog from './components/CommandLog'
+import TaskPanel from './components/TaskPanel'
 import SettingsModal from './components/Settings'
 import ProjectDialog from './components/ProjectDialog'
 import WhatsNew from './components/WhatsNew'
@@ -107,12 +109,14 @@ function Topbar() {
   const activeId = useApp((s) => s.activeId)
   const title = useApp((s) => (s.activeId ? s.sessions.find((x) => x.id === s.activeId)?.title ?? 'Session' : s.projects.find((p) => p.id === s.projectPage)?.name ?? 'New session'))
   const runtime = useApp((s) => (s.activeId ? s.runtimes[s.activeId] : undefined))
-  const logOpen = useApp((s) => s.logOpen)
+  const tasksOpen = useTasks((s) => s.open)
+  const logOpen = useApp((s) => s.logOpen) && !tasksOpen
   const onProject = useApp((s) => !s.activeId && !!s.projectPage)
   const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
   const working = runtime?.agents.filter((a) => a.status === 'running') ?? []
-  // Background agents are counted as agents, not again as tasks.
-  const tasks = Math.max(0, (runtime?.backgroundTasks ?? 0) - working.filter((a) => a.background).length)
+  // Of every session, as in the panel. This session's agents are counted as agents, not again as tasks.
+  const all = useTasks((s) => s.tasks)
+  const tasks = all.filter((t) => t.status === 'running' && !(t.kind === 'agent' && t.sessionId === activeId)).length
   return (
     <header className="topbar">
       <div className="topbar-title">{title}</div>
@@ -130,23 +134,27 @@ function Topbar() {
       )}
       {runtime?.status === 'error' && !runtime.continuing && <span className="topbar-status error">Last turn failed</span>}
       {working.length > 0 && (
-        <span className="topbar-status" role="status" title={working.map((a) => a.description).join('\n')}>
+        <button className="topbar-status" title={working.map((a) => a.description).join('\n')} aria-expanded={tasksOpen} onClick={() => openTasks(!tasksOpen)}>
           <Bot size={14} />
           {working.length} {working.length === 1 ? 'agent' : 'agents'}
-        </span>
+        </button>
       )}
-      {!busy && tasks > 0 && (
-        <span className="topbar-status" role="status" title="Claude carries on when these finish">
-          <LoaderCircle size={13} className="spin" />
-          {tasks} background {tasks === 1 ? 'task' : 'tasks'} running
-        </span>
+      {(tasks > 0 || (all.length > 0 && !working.length)) && (
+        <button className="topbar-status" title="Everything that runs in the background, in all sessions: see its output, change or stop it" aria-expanded={tasksOpen} onClick={() => openTasks(!tasksOpen)}>
+          {tasks > 0 ? <LoaderCircle size={13} className="spin" /> : <SquareTerminal size={14} />}
+          {tasks > 0 ? `${tasks} background ${tasks === 1 ? 'task' : 'tasks'} running` : 'Background tasks'}
+        </button>
       )}
       <div className="spacer" />
       {activeId && <SessionTokens key={activeId} sessionId={activeId} />}
       {!LITE && !onProject && <ViewSwitch session={!!activeId} />}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
-        onClick={() => useApp.getState().toggleLog()}
+        onClick={() => {
+          // They share the side of the window.
+          openTasks(false)
+          if (!tasksOpen || !useApp.getState().logOpen) useApp.getState().toggleLog()
+        }}
         aria-pressed={logOpen}
         aria-label="Command log"
         title={logOpen ? 'Hide the command log' : 'Show the command log: every claude command and message'}
@@ -159,6 +167,7 @@ function Topbar() {
 
 export default function App() {
   const ready = useApp((s) => s.ready)
+  const tasksOpen = useTasks((s) => s.open)
   const logOpen = useApp((s) => s.logOpen)
   const settingsOpen = useApp((s) => s.settingsOpen)
   const projectDialog = useApp((s) => !!s.projectDialog)
@@ -191,11 +200,11 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar />
-      <div className={`workspace ${logOpen ? 'with-log' : ''}`}>
+      <div className={`workspace ${logOpen || tasksOpen ? 'with-log' : ''}`}>
         <Topbar />
         <div className="workspace-body">
           <SessionView />
-          {logOpen && <CommandLog />}
+          {tasksOpen ? <TaskPanel /> : logOpen && <CommandLog />}
         </div>
       </div>
       {settingsOpen ? <SettingsModal /> : <PermissionAlerts />}

@@ -4,13 +4,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { MANAGER, YOU, type OfficeState } from '../../../shared/office'
 import type { PermissionRequest, TranscriptItem } from '../../../shared/types'
 import { colorOf, nameIn, wordsOf } from '../office/backstage'
-import { drawPiece } from '../office/desk'
 import { useApp } from '../state'
 import { Markdown } from './Markdown'
-import { answering } from './answering'
+import { answering, isQuestion } from './answering'
+import { askerOf } from './OfficeComputer'
 import type { ExtraProps } from './officePanels'
-import { headline, isQuestion, QuestionAnswer } from './PermissionCard'
-import { Face, lookOf, Pic, useNow, wallOf } from './OfficeUi'
+import { headline, QuestionAnswer } from './PermissionCard'
+import { Face, lookOf, useNow } from './OfficeUi'
 import '../office/screens.css'
 
 const ALL = 'all'
@@ -53,23 +53,11 @@ function Long({ text, rich }: { text: string; rich: boolean }) {
   )
 }
 
-/** Everything that waits for the player in this studio's conversations. */
-function useWaiting(state: OfficeState): PermissionRequest[] {
-  const runtimes = useApp((s) => s.runtimes)
-  const activeId = useApp((s) => s.activeId)
-  return useMemo(() => Object.values(runtimes).filter((r) => r.sessionId === activeId || state.sessions.includes(r.sessionId)).flatMap((r) => r.pending), [runtimes, activeId, state.sessions])
-}
-
-export function ChatPanel({ panel, state, live, sim, onPerson }: Pick<ExtraProps<'teams'>, 'panel' | 'state' | 'live' | 'sim' | 'onPerson'>) {
+export function ChatPanel({ panel, state, live, waiting, onPerson, onProgram }: Pick<ExtraProps<'teams'>, 'panel' | 'state' | 'live' | 'waiting' | 'onPerson' | 'onProgram'>) {
   useNow(30_000)
-  const waiting = useWaiting(state)
   const activeId = useApp((s) => s.activeId)
   const items = useApp((s) => (s.activeId ? s.transcripts[s.activeId] : undefined)) ?? NONE
-  /** Whose question it is: a worker's when their job asked it. */
-  const asker = (q: PermissionRequest): string => {
-    const id = q.agent && state.jobs.findLast((j) => j.agentId === q.agent)?.worker
-    return id && state.workers.some((w) => w.id === id) ? id : MANAGER
-  }
+  const asker = (q: PermissionRequest): string => askerOf(q, state)
   const first = waiting.find((q) => q.requestId === panel.id) ?? waiting.find(isQuestion)
   const [picked, setPicked] = useState<string>(first ? asker(first) : MANAGER)
   const conv = picked === MANAGER || picked === ALL || state.workers.some((w) => w.id === picked) ? picked : MANAGER
@@ -91,15 +79,23 @@ export function ChatPanel({ panel, state, live, sim, onPerson }: Pick<ExtraProps
 
   const title = conv === MANAGER ? 'Claude' : conv === ALL ? 'Everyone' : nameIn(state, conv)
   const about = conv === MANAGER ? 'Your conversation with Claude' : conv === ALL ? 'What the team writes to Claude' : `What ${title} writes to Claude`
-  const ws = sim.workspace(YOU)
-  const [wall] = wallOf(state.wall)
+  // The mouse wheel goes through the row of people sideways. With room for a column it scrolls by itself.
+  const list = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = list.current!
+    const wheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || el.scrollWidth <= el.clientWidth) return
+      e.preventDefault()
+      el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? el.clientWidth : 1)
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
   return (
-    <div className="hw-desk" style={{ background: `linear-gradient(${wall} calc(100% - 46px), #3a1c14 0 calc(100% - 44px), ${ws.desk.color} 0)` }}>
-      <div className="hw-monitor">
         <div className="hw">
           <div className="hw-bar"><b>Hallway</b><span>{state.name}</span></div>
           <div className="hw-body">
-          <nav className="hw-list" aria-label="Conversations">
+          <nav className="hw-list" aria-label="Conversations" ref={list}>
             <Entry id={MANAGER} name="Claude" note={waiting.some(isQuestion) ? 'Has a question for you' : live[MANAGER]?.working ? live[MANAGER].label || 'Working' : 'Manager'} on={conv === MANAGER} fresh={fresh(MANAGER)} onPick={setPicked} face={<Face look={lookOf(MANAGER, state)} />} />
             <Entry id={ALL} name="Everyone" note={state.workers.length === 1 ? '1 person' : `${state.workers.length} people`} on={conv === ALL} fresh={fresh(ALL)} onPick={setPicked} face={<span className="hw-all" aria-hidden>#</span>} />
             {state.workers.map((w) => (
@@ -108,17 +104,13 @@ export function ChatPanel({ panel, state, live, sim, onPerson }: Pick<ExtraProps
           </nav>
           <section className="hw-talk" aria-label={title}>
             <header><b>{title}</b><span>{about}</span></header>
-            <Messages key={conv} state={state} lines={lines} asked={asked} empty={conv === MANAGER ? 'You haven’t talked with Claude here yet.' : conv === ALL ? 'Nobody has written anything yet. Messages come when somebody starts a job, gets stuck or finishes.' : `${title} hasn’t written anything yet.`} />
+            <Messages key={conv} state={state} lines={lines} asked={asked} onRequest={() => onProgram('requests')} empty={conv === MANAGER ? 'You haven’t talked with Claude here yet.' : conv === ALL ? 'Nobody has written anything yet. Messages come when somebody starts a job, gets stuck or finishes.' : `${title} hasn’t written anything yet.`} />
             {conv === MANAGER ? asked.some(isQuestion) ? <p className="hw-foot">Claude waits for your answer. <button className="hw-link" onClick={() => document.querySelector('.hw-ask')?.scrollIntoView({ block: 'start' })}>Go to the question</button></p> : <Write sessionId={activeId} /> : (
               <p className="hw-foot">You’re reading along: this goes to Claude. {conv === ALL ? 'To say something to somebody, open their panel in the office.' : <button className="hw-link" onClick={() => onPerson(conv)}>Open {title}’s panel to say something</button>}</p>
             )}
           </section>
           </div>
         </div>
-      </div>
-      <div className="hw-stand" aria-hidden />
-      <div className="hw-things" aria-hidden><Pic img={drawPiece('keyboard', ws)} box={[150, 40]} /><Pic img={drawPiece('mouse', ws)} box={[30, 34]} /></div>
-    </div>
   )
 }
 
@@ -132,7 +124,7 @@ function Entry({ id, name, note, on, fresh, face, onPick }: { id: string; name: 
   )
 }
 
-function Messages({ state, lines, asked, empty }: { state: OfficeState; lines: Line[]; asked: PermissionRequest[]; empty: string }) {
+function Messages({ state, lines, asked, empty, onRequest }: { state: OfficeState; lines: Line[]; asked: PermissionRequest[]; empty: string; onRequest: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   /** What stays in view: the end, the beginning of a question, or whatever the player scrolled to. */
@@ -194,7 +186,7 @@ function Messages({ state, lines, asked, empty }: { state: OfficeState; lines: L
         )
       })}
       {closed > 0 && !asked.some(isQuestion) && <p className="hw-note" role="status">The question is closed. Claude goes on.</p>}
-      {asked.map((q) => <Asked key={q.requestId} state={state} q={q} />)}
+      {asked.map((q) => <Asked key={q.requestId} state={state} q={q} onRequest={onRequest} />)}
       </div>
     </div>
   )
@@ -213,13 +205,12 @@ function Message({ state, from, name, at, go, children }: { state: OfficeState; 
   )
 }
 
-/** Something that waits for the player: a question to answer, or a permission, which is given in the chat only. */
-function Asked({ state, q }: { state: OfficeState; q: PermissionRequest }) {
+/** Something that waits for the player: a question to answer, or a permission, which is given in Requests. */
+function Asked({ state, q, onRequest }: { state: OfficeState; q: PermissionRequest; onRequest: () => void }) {
   const activeId = useApp((s) => s.activeId)
   const title = useApp((s) => s.sessions.find((x) => x.id === q.sessionId)?.title)
   const agent = useApp((s) => s.runtimes[q.sessionId]?.agents.find((a) => a.taskId === q.agent)?.description)
-  const id = q.agent ? state.jobs.findLast((j) => j.agentId === q.agent)?.worker : undefined
-  const from = id && state.workers.some((w) => w.id === id) ? id : MANAGER
+  const from = askerOf(q, state)
   const question = isQuestion(q)
   useEffect(() => (question ? answering(q.requestId) : undefined), [question, q.requestId])
   const where = q.sessionId !== activeId && title ? `About “${title}”` : q.agent && from === MANAGER && agent ? `Asked by an agent: ${agent}` : ''
@@ -227,8 +218,7 @@ function Asked({ state, q }: { state: OfficeState; q: PermissionRequest }) {
     return (
       <div className="hw-note">
         <p><b>{headline(q)}</b></p>
-        <p>Permissions are given in the chat, not here.{q.sessionId === activeId ? ' The request waits above the message box.' : ''}</p>
-        {q.sessionId !== activeId && <button className="btn" onClick={() => void useApp.getState().openSession(q.sessionId)}>Open that conversation</button>}
+        <button className="btn" onClick={onRequest}>Answer in Requests</button>
       </div>
     )
   }

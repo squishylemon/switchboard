@@ -10,6 +10,7 @@ export default {
   id: 'indiehackers',
   name: 'Indie Hackers',
   group: 'community',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. You post there yourself: Switchboard has the text ready and opens the start page of Indie Hackers, because the address of its form isn’t confirmed.',

@@ -159,6 +159,11 @@ export class Outreach {
     return this.at(project).propose(by, { ...input, role }, shown)
   }
 
+  /** One post for many channels, by the Marketer. */
+  proposeGroup(project: string, by: string, input: Parameters<ProjectOutreach['proposeGroup']>[1]): ReturnType<ProjectOutreach['proposeGroup']> {
+    return this.at(project).proposeGroup(by, input)
+  }
+
   /** Write a report about a problem. It waits for the user, unless they agreed to automatic ones. */
   report(project: string, by: string, input: ReportInput): ReturnType<ProjectOutreach['report']> {
     return this.at(project).report(by, input)

@@ -170,6 +170,8 @@ export interface Settings {
   voice: VoiceSettings
   /** Stop the computer sleeping while a session is working. */
   keepAwake: boolean
+  /** Also while a message or a session waits for something, such as a usage limit. */
+  keepAwakeWaiting: boolean
   /** stable: tagged releases only. nightly: the newest build of main, released or not. */
   updateChannel: UpdateChannel
   /** Check for updates every few hours and download them in the background, and install one before the window opens. */
@@ -432,10 +434,35 @@ export interface Continuing extends Omit<SessionPrefs, 'accountId'> {
   /** When the message goes out. */
   at: number
   accountId: string
-  /** The limit, in the CLI's words: five_hour, seven_day… */
+  /** The limit, in the CLI's words: five_hour, seven_day… Or 'busy': Anthropic's servers have no room. */
   limit: string
   /** How often the message went out already and the limit was still there. */
   tries: number
+}
+
+/** A message that waits for its turn. What was picked for it stays as it was when it was sent off. */
+export interface QueuedMessage extends SessionPrefs {
+  id: string
+  text: string
+  /** The names of its attachments. */
+  files: string[]
+  /** When it was sent off. */
+  at: number
+  state: 'waiting' | 'sending'
+  /**
+   * Why it doesn't go out by itself any more, until the user says so: they pressed Stop or Pause, the turn before
+   * it failed, going on after a limit is turned off, the limit reset too long ago, Switchboard was closed in
+   * the middle of the turn before, or while this one was being sent.
+   */
+  held: 'stopped' | 'failed' | 'off' | 'late' | 'closed' | 'unsure' | null
+  /** Why it can't go out. Unless it's held, it's tried again. */
+  problem: string | null
+}
+
+export interface SessionQueue {
+  messages: QueuedMessage[]
+  /** The usage limit the next one waits for: when it goes out, on which account, and the limit in the CLI's words. */
+  waits: { at: number; accountId: string; limit: string } | null
 }
 
 export interface SessionRuntime {
@@ -458,6 +485,28 @@ export interface SessionRuntime {
   backgroundTasks: number
   /** Waiting for a usage limit to reset. */
   continuing: Continuing | null
+}
+
+export type TaskShell = 'bash' | 'powershell'
+
+/** Something that runs in the background, in any session. */
+export interface BackgroundTask {
+  id: string
+  /** The user started it in the panel; the others are Claude's. */
+  own: boolean
+  kind: 'shell' | 'agent'
+  sessionId: string
+  /** The session's folder, where a command of the user runs. */
+  cwd: string
+  /** Its session works on something from outside: nothing can be started there. */
+  outside: boolean
+  title: string
+  /** Null for an agent, and for a command Switchboard didn't see start. */
+  command: string | null
+  shell: TaskShell | null
+  startedAt: number
+  endedAt: number | null
+  status: 'running' | 'completed' | 'failed' | 'stopped'
 }
 
 export interface LogEntry {
@@ -559,7 +608,12 @@ export type MainEvent =
   /** Final token counts for an assistant message, which arrive after its content. */
   | { type: 'usage'; sessionId: string; messageId: string; usage: TokenUsage }
   | { type: 'runtime'; runtime: SessionRuntime }
+  /** A session's waiting messages, null when there are none left. `gone`: it never began, so now there's no session either. */
+  | { type: 'queue'; sessionId: string; queue: SessionQueue | null; gone: boolean }
+  /** Before a message goes out, Switchboard looks whether accounts are still at their limit. '' for a new session. */
+  | { type: 'checkingUsage'; sessionId: string; on: boolean }
   | { type: 'log'; entry: LogEntry }
+  | { type: 'tasks'; tasks: BackgroundTask[] }
   | { type: 'settings'; settings: Settings }
   | { type: 'models'; models: ModelOption[] }
   | { type: 'themes'; themes: ThemeFileEntry[] }

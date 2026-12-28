@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DRAFT, MAIN, OFFICE_ID, officeOf, type OfficeList, type OfficeMode } from '../shared/office'
-import { projectFinder } from '../shared/projects'
+import { folderKey, projectFinder } from '../shared/projects'
 import type { Role as OutreachRole } from '../shared/outreach'
 import type { AgentRun, SessionRuntime, TranscriptItem } from '../shared/types'
 import type { AccountManager } from './accounts'
@@ -18,6 +18,7 @@ import { log } from './log'
 import { Office, type OfficePlace, type OfficeWorld } from './office'
 import { exchange, keptAs, officesAside, retire, studiosAside, type Aside } from './officeFiles'
 import { GUARDED, type Studio, type Team } from './officeTeam'
+import { SHELLS, trace } from './officeTrace'
 import { dataDir } from './paths'
 import { listSessions } from './sessions'
 import { SERVER, whenBroken, type OutreachAgents } from './outreach/agents'
@@ -310,6 +311,23 @@ export class Offices implements Studio {
     return answer
   }
 
+  before(sessionId: string, id: string, input: any): Promise<void> | null {
+    if (id !== 'before' || !SHELLS.has(String(input?.tool_name)) || !input.tool_use_id || !this.for(sessionId)?.has(sessionId)) return null
+    const cwd = this.cwdOf(sessionId)
+    // An agent with a git worktree of its own works in there.
+    const own = /^.*[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/.exec(String(input.cwd ?? ''))?.[0]
+    const folder = own && folderKey(own).startsWith(folderKey(cwd) + '/') ? own : cwd
+    return folder ? trace.before(String(input.tool_use_id), folder, String(input.tool_input?.command ?? '')) : null
+  }
+
+  command(id: string, sessionId: string, on: boolean): void {
+    trace.background(id, on, sessionId, id.startsWith('own-') ? this.cwdOf(sessionId) : '')
+  }
+
+  gone(sessionId: string): void {
+    trace.gone(sessionId)
+  }
+
   broken = whenBroken
 
   tools(sessionId: string, server: string, message: any): Promise<Record<string, unknown>> | null {
@@ -322,6 +340,7 @@ export class Offices implements Studio {
   }
 
   allowed(sessionId: string, toolUseId: string): void {
+    trace.allowed(toolUseId)
     this.for(sessionId)?.allowed(sessionId, toolUseId)
   }
 
@@ -334,6 +353,11 @@ export class Offices implements Studio {
   }
 
   item(sessionId: string, item: TranscriptItem, agent?: string): void {
+    // Whoever's call it is: it could change the same files as somebody else's.
+    for (const b of item.blocks) {
+      if (b.kind === 'tool_use') trace.begin(b.id, `${sessionId}/${agent ?? ''}`, sessionId, this.cwdOf(sessionId), b.name, b.input)
+      else if (b.kind === 'tool_result') trace.end(b.toolUseId)
+    }
     this.for(sessionId)?.item(sessionId, item, agent)
   }
 
@@ -343,6 +367,7 @@ export class Offices implements Studio {
 
   runtime(rt: SessionRuntime): void {
     const id = rt.sessionId
+    for (const p of rt.pending) if (p.toolUseId) trace.hold(p.toolUseId)
     if (rt.outside) return
     const busy = ['starting', 'running', 'waiting'].includes(rt.status) || rt.backgroundTasks > 0
     if (busy && !this.bound.has(id)) this.bound.set(id, this.of(id))

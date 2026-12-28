@@ -4,6 +4,7 @@ export default {
   id: 'discord',
   name: 'Discord',
   group: 'chat',
+  devlog: true,
   signIn: 'webhook',
   perRole: true,
   fields: [{ key: 'webhook', label: 'Webhook address', help: 'Whoever has it can post in that channel, so it’s kept like a password', secret: true }],

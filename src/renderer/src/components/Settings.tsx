@@ -679,7 +679,16 @@ function GeneralTab() {
           Continue by itself after a limit
         </label>
         <div className="hint" id="auto-continue-hint">
-          When the 5-hour or weekly limit has reset, Switchboard sends Claude a message to continue, as if you had. That uses your plan. Your computer has to be awake and Switchboard open; if not, Claude continues once they are again, unless the limit reset more than a day ago.
+          When the 5-hour or weekly limit has reset, Switchboard sends Claude a message to continue, as if you had. Messages you send while every account is at its limit wait, and go out one after another after that. When Anthropic’s servers are busy, Switchboard tries again for up to 12 hours. All of this uses your plan. Your computer has to be awake and Switchboard open; if not, it goes on once they are again, unless the limit reset more than a day ago. With this off, nothing goes out by itself after either: a message you send at a limit stays in the message box, and queued ones wait until you resume them.
+        </div>
+      </div>
+      <div className="check-more">
+        <label className="check">
+          <input type="checkbox" checked={settings.keepAwakeWaiting} aria-describedby="awake-waiting-hint" onChange={(e) => save({ keepAwakeWaiting: e.target.checked })} />
+          Keep this computer awake while messages wait
+        </label>
+        <div className="hint" id="awake-waiting-hint">
+          Also while Claude is working or about to continue. The screen can still turn off. It doesn’t stop the computer from sleeping when you close a laptop or put it to sleep yourself.
         </div>
       </div>
 

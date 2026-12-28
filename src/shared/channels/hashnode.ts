@@ -18,6 +18,7 @@ export default {
   id: 'hashnode',
   name: 'Hashnode',
   group: 'blog',
+  devlog: true,
   signIn: 'token',
   fields: [
     { key: 'blog', label: 'Address of the blog', help: 'Like yourname.hashnode.dev', secret: false },

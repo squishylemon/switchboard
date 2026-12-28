@@ -74,7 +74,7 @@ export const ITEMS: Item[] = [
   { id: 'manager', name: 'Manager’s desk', kind: 'work', price: 0, w: 4, h: 2, fixed: true, note: 'Claude plans here and hands out the jobs.' },
   { id: 'board', name: 'Job board', kind: 'work', price: 80 * K, w: 3, h: 1, note: 'Shows who has which job.' },
   { id: 'books', name: 'Bookshelf', kind: 'work', price: 100 * K, w: 2, h: 1, tints: 3, gives: { calm: 25 } },
-  { id: 'cabinet', name: 'Filing cabinet', kind: 'work', price: 60 * K, w: 1, h: 1, tints: 3, note: 'Finished papers go in here.' },
+  { id: 'cabinet', name: 'Filing cabinet', kind: 'work', price: 60 * K, w: 1, h: 1, tints: 3, note: 'Room for more papers.' },
   { id: 'printer', name: 'Printer', kind: 'work', price: 80 * K, w: 1, h: 1 },
   { id: 'server', name: 'Server rack', kind: 'work', price: 600 * K, w: 1, h: 1, note: 'Blinks faster the more tokens go through.' },
   { id: 'network', name: 'Network rack', kind: 'work', price: 0, w: 1, h: 1, fixed: true, note: 'The router and the switch. Every desk has a cable to it.' },
@@ -595,6 +595,8 @@ export interface Worker {
   workMs: number
   /** Papers on the desk that haven't been filed. */
   papers: number
+  /** How many from before those are in the notes drawer. What's older still was tidied away. */
+  filed: number
   lastWorkAt: number
   /** 0 to 100. Hunger and thirst grow; energy and fun go down. */
   hunger: number
@@ -648,6 +650,25 @@ export interface Thought {
   job: string
   /** What they did right after. */
   then: string
+}
+
+/** The filing cabinet with everybody's notes: every studio has it, under this id. It can be moved, but not sold. */
+export const NOTES = 'notes'
+/** From this many notes on the drawer overflows, and new ones stay on the desks: about ten long jobs. */
+export const DRAWER_FULL = 300
+/** How many notes are in the drawer. */
+export const drawerHas = (o: { workers: Pick<Worker, 'filed'>[]; manager: Pick<Worker, 'filed'> }): number => o.workers.reduce((n, w) => n + w.filed, o.manager.filed)
+
+/** A thought in the drawer, with whose it is. */
+export interface FiledNote extends Thought {
+  who: string
+}
+/** What to look for in the drawer. `older`: among what was tidied away. `who` and `find` can be empty. */
+export interface NotesAsk {
+  older: boolean
+  who: string
+  find: string
+  most: number
 }
 
 /** Something open on a monitor. */
@@ -1036,7 +1057,7 @@ export interface Own {
   car: CarSpec
 }
 
-export interface Manager extends Own, Pick<Worker, 'feedback' | 'papers' | 'thoughts' | 'tokens' | 'jobs' | 'savings' | 'rate' | 'owed' | 'paid'> {
+export interface Manager extends Own, Pick<Worker, 'feedback' | 'papers' | 'filed' | 'thoughts' | 'tokens' | 'jobs' | 'savings' | 'rate' | 'owed' | 'paid'> {
   /** The day rate the player chose; null: it grows with the work (managerRate). */
   pay: number | null
   /** What the player picked for them before Claude chose alone. Claude doesn't swap it for something else. */

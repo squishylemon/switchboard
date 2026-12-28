@@ -1,6 +1,6 @@
 // The office's panels about people: what somebody is doing, thinking and has done, what you think of
 // it, and hiring.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   applicantAnswer, askOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, isWorkTime, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, OVERTIME, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
   type Award, type Candidate, type Feedback, type HairStyle, type Hat, type Job, type Live, type LookSpec, type OfficeState, type Outfit, type Own, type RoleId, type Thought, type Trait, type Want, type Worker
@@ -35,7 +35,7 @@ export const ago = (t: number): string => {
 }
 const clock = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 const say = (v: number, list: [number, string][]): string => (list.find(([max]) => v < max) ?? list[list.length - 1])[1]
-const nameOf = (id: string, s: OfficeState): string => (id === MANAGER ? 'Claude' : s.workers.find((w) => w.id === id)?.name ?? 'Somebody')
+export const nameOf = (id: string, s: OfficeState): string => (id === MANAGER ? 'Claude' : s.workers.find((w) => w.id === id)?.name ?? 'Somebody')
 
 const STATUS: Record<Job['status'], string> = { running: 'Working on it', done: 'Done', failed: 'Failed', stopped: 'Stopped' }
 
@@ -423,11 +423,24 @@ function Note({ f, name, onForget }: { f: Feedback; name: string; onForget?: () 
 
 const SHOW = 25
 
+/** One sheet: what they thought, and what they did next. */
+export function Paper({ t, children }: { t: Thought; children?: ReactNode }) {
+  return (
+    <article className="o-paper">
+      <time>{clock(t.at)}</time>
+      {children}
+      <Markdown text={t.text} />
+      {t.then && <p className="o-then"><Ico name="right" /> {t.then}</p>}
+    </article>
+  )
+}
+
 /** Everything somebody thought, by job, with what they did next. */
 function Thoughts({ id, name, at, papers }: { id: string; name: string; at: number; papers: number }) {
   const [list, setList] = useState<Thought[] | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [more, setMore] = useState<Record<string, number>>({})
+  const { open: show } = useOffice()
   useEffect(() => {
     let on = true
     const t = setTimeout(() => api.office.thoughts(here(), id).then((l) => on && setList(l)).catch(oops), list ? 400 : 0)
@@ -450,7 +463,8 @@ function Thoughts({ id, name, at, papers }: { id: string; name: string; at: numb
     <>
       <div className="o-row spread">
         <span className="o-dim">{list.length === 1 ? 'One thought' : `${list.length} thoughts, newest first`}</span>
-        {papers > 0 && <Btn icon="papers" title="Clears the desk. They stay in this report" onClick={() => api.office.papers(here(), id).catch(oops)}>Tidy the pile</Btn>}
+        {papers > 0 && <Btn icon="papers" title="Puts them in the drawer with everybody’s notes. They stay in this report" onClick={() => api.office.papers(here(), id).catch(oops)}>Tidy the pile</Btn>}
+        <Btn onClick={() => show({ kind: 'notes' })}>Everybody’s notes</Btn>
       </div>
       {groups.map((g, i) => {
         const on = open[g.key] ?? i === 0
@@ -462,13 +476,7 @@ function Thoughts({ id, name, at, papers }: { id: string; name: string; at: numb
               <span className="o-text">{g.job}</span>
               <span className="o-dim">{g.list.length}, {ago(g.list[0].at)}</span>
             </button>
-            {on && g.list.slice(0, n).map((t, k) => (
-              <article key={`${t.at} ${k}`} className="o-paper">
-                <time>{clock(t.at)}</time>
-                <Markdown text={t.text} />
-                {t.then && <p className="o-then"><Ico name="right" /> {t.then}</p>}
-              </article>
-            ))}
+            {on && g.list.slice(0, n).map((t, k) => <Paper key={`${t.at} ${k}`} t={t} />)}
             {on && g.list.length > n && <Btn onClick={() => setMore({ ...more, [g.key]: n + SHOW })}>Show {Math.min(SHOW, g.list.length - n)} older</Btn>}
           </section>
         )

@@ -5,6 +5,7 @@ import { NEW_SESSION, useApp } from '../state'
 import { Transcript } from './Transcript'
 import { SetupCard } from './SetupCard'
 import { PermissionDock } from './PermissionCard'
+import { atDesk, useOfficeDesk } from './answering'
 import { Composer } from './Composer'
 import { ProjectView } from './ProjectView'
 import { Guard, plainOf, Unshown } from './Guard'
@@ -41,6 +42,7 @@ export default function SessionView() {
   const hasCli = useApp((s) => !!s.info?.claudePath)
   const studio = useApp((s) => (s.office?.founded ? s.office.name : null))
   const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
+  const desk = useOfficeDesk((s) => s.sessions)
 
   const stop = useCallback(() => {
     if (activeId) api.interrupt(activeId).catch((e) => useApp.getState().showToast(e.message))
@@ -60,6 +62,8 @@ export default function SessionView() {
 
   // The office is about everything the studio does, so it stays as it is when another session is opened.
   if (view === 'office' && OfficeView) {
+    // Permissions are given at the computer in there. Until it's there, or when it can't be drawn, their card is here.
+    const pending = runtime?.pending.filter((r) => !atDesk(r, desk)) ?? []
     return (
       <main className="main">
         <Guard key="office" fallback={(again) => <Closed what="The office" again={again} />}>
@@ -67,7 +71,7 @@ export default function SessionView() {
             <OfficeView sessionId={activeId} />
           </Suspense>
         </Guard>
-        {runtime?.pending.length ? <PermissionDock pending={runtime.pending} /> : null}
+        {pending.length ? <PermissionDock pending={pending} /> : null}
         <Composer
           sessionKey={activeId ?? NEW_SESSION}
           cwd={session?.cwd ?? draftCwd}

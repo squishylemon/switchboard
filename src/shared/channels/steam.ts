@@ -12,6 +12,7 @@ export default {
   id: 'steam',
   name: 'Steam',
   group: 'games',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up here, but your Steam account needs access to the game in Steamworks. Steam has no way for apps to post news: Switchboard has the text ready and opens the start page of Steamworks. From there you go to your game.',

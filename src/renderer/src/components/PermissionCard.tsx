@@ -1,10 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ExternalLink, MessageCircleQuestion, ShieldQuestion, SlidersHorizontal, X } from 'lucide-react'
 import { connectorLabel } from '../../../shared/connectors'
 import type { Elicitation, PermissionDecision, PermissionRequest } from '../../../shared/types'
 import { api } from '../api'
 import { useApp } from '../state'
-import { forgetDraft, useAnswering, useDraft } from './answering'
+import { atDesk, forgetDraft, isQuestion, useAnswering, useDraft, useOfficeDesk } from './answering'
 import { basename, own, toolSummary } from '../util'
 import { pickMode } from './BypassAsk'
 import { CodeBlock } from './Code'
@@ -70,7 +70,6 @@ function FromOutside({ req }: { req: PermissionRequest }) {
   )
 }
 
-export const isQuestion = (r: PermissionRequest) => r.toolName === 'AskUserQuestion' || !!r.elicit
 const isPlan = (r: PermissionRequest) => r.toolName === 'ExitPlanMode'
 
 /** Which agent is asking, when it isn't Claude itself. */
@@ -323,7 +322,7 @@ function ConnectorPage({ req, ask }: { req: PermissionRequest; ask: Elicitation 
 function PlanApproval({ req }: { req: PermissionRequest }) {
   const seen = useMemo(() => visibleIn(req), [req])
   const rest = leftOut('ExitPlanMode', req.input)
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useDraft(req.requestId, 'feedback', '')
   return (
     <>
       <div className="plan-body">
@@ -339,7 +338,7 @@ function PlanApproval({ req }: { req: PermissionRequest }) {
           placeholder="Or say what to change, then press Enter"
           aria-label="What to change in the plan"
           value={feedback}
-          onChange={(e) => setFeedback(e.target.value)}
+          onChange={(e) => { const text = e.target.value; setFeedback(() => text) }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && feedback.trim()) respond(req, { behavior: 'deny', message: `The user wants changes to the plan: ${feedback.trim()}` })
           }}
@@ -391,7 +390,7 @@ function Why({ req }: { req: PermissionRequest }) {
 }
 
 function ToolApproval({ req }: { req: PermissionRequest }) {
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useDraft(req.requestId, 'feedback', '')
   const [showRaw, setShowRaw] = useState(false)
   const seen = useMemo(() => visibleIn(req), [req])
   const fields = useMemo(() => leftOut(req.toolName, req.input), [req])
@@ -440,7 +439,7 @@ function ToolApproval({ req }: { req: PermissionRequest }) {
           placeholder="Or tell Claude what to do instead, then press Enter"
           aria-label="Tell Claude what to do instead"
           value={feedback}
-          onChange={(e) => setFeedback(e.target.value)}
+          onChange={(e) => { const text = e.target.value; setFeedback(() => text) }}
           onKeyDown={(e) => e.key === 'Enter' && feedback.trim() && deny()}
         />
       </div>
@@ -463,6 +462,28 @@ export function QuestionAnswer({ req }: { req: PermissionRequest }) {
     <div className="ask" onClickCapture={calm}>
       {!req.elicit ? <AskQuestions req={req} /> : req.elicit.mode === 'url' ? <ConnectorPage req={req} ask={req.elicit} /> : <ConnectorForm req={req} ask={req.elicit} />}
     </div>
+  )
+}
+
+/** A request for a permission or a plan on the player's computer in the office: all that its card in the conversation has. */
+export function RequestCard({ req, children }: { req: PermissionRequest; /** Who asks, on top of it. */ children?: ReactNode }) {
+  return <Guard key={req.requestId} fallback={() => <>{children}<PlainRequest req={req} /></>}><Request req={req}>{children}</Request></Guard>
+}
+
+function Request({ req, children }: { req: PermissionRequest; children?: ReactNode }) {
+  const calm = useCalm(req.requestId)
+  const outside = useOutside(req)
+  return (
+    <section className={`perm-dock ${isPlan(req) ? 'plan' : 'tool'} ${outside ? 'outside' : ''}`} aria-label={headline(req)} onClickCapture={calm}>
+      {children}
+      <div className="perm-head">
+        <ShieldQuestion size={16} />
+        <span className="perm-headline">{headline(req)}</span>
+      </div>
+      {outside && <FromOutside req={req} />}
+      <AskedBy req={req} />
+      {isPlan(req) ? <PlanApproval req={req} /> : <ToolApproval req={req} />}
+    </section>
   )
 }
 
@@ -549,10 +570,13 @@ export function PermissionAlerts() {
   const settingsOpen = useApp((s) => s.settingsOpen)
   const sessions = useApp((s) => s.sessions)
   const [hidden, setHidden] = useState<Record<string, true>>({})
+  const desk = useOfficeDesk((s) => s.sessions)
+  // Under a page or a window, nobody sees the office's own sign.
+  const covered = useApp((s) => settingsOpen || !!s.outreachPage || !!s.projectDialog || !!s.whatsNew)
 
   const waiting = Object.values(runtimes)
     .flatMap((rt) => rt.pending)
-    .filter((p) => (settingsOpen || p.sessionId !== activeId) && !hidden[p.requestId])
+    .filter((p) => (settingsOpen || p.sessionId !== activeId) && !hidden[p.requestId] && (covered || !atDesk(p, desk)))
     .sort((a, b) => a.createdAt - b.createdAt)
   const shown = waiting.slice(0, 3)
   // When one goes or comes, the others move.

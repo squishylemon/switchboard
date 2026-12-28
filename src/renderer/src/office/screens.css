@@ -1,12 +1,7 @@
 /*
- * The player's own monitor with Hallway on it, and what goes through the cables.
+ * Hallway, on the player's own monitor (computer.css), and what goes through the cables.
  * Hallway is a program, not a piece of the office: it has its own colours and the app's normal type.
  */
-.hw-desk { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; margin: 0 6px 4px; padding: 10px 8px 0; overflow: hidden; }
-.hw-monitor { flex: 1; min-height: 0; width: 100%; display: flex; padding: 7px 7px 11px; background: #262a35; box-shadow: 0 0 0 var(--px) #12141b, inset 0 var(--px) 0 #434a5c; }
-.hw-stand { flex: none; width: 74px; height: 14px; background: linear-gradient(90deg, transparent 22px, #343a49 22px 52px, transparent 52px) 0 0 / 100% 9px no-repeat, linear-gradient(#262a35, #262a35) 0 9px / 100% 5px no-repeat; }
-.hw-things { flex: none; display: flex; align-items: center; gap: 12px; height: 46px; }
-@container office (max-height: 620px) { .hw-things { display: none; } .hw-stand { height: 8px; } .hw-desk { padding-top: 6px; } }
 
 .hw {
   --bg: #fbf8f1; --surface: #fffdf8; --raised: #ffffff; --text: #2e2838; --muted: #675c74; --faint: #675c74; --border: #e2d9e6; --border-strong: #a99cb5; --hover: #f1ebf3;
@@ -66,6 +61,9 @@
 .hw-ask .q-option.on { box-shadow: inset 3px 0 0 var(--accent); }
 .hw-where { font-size: 12px; color: var(--muted); }
 .hw-note { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 12px !important; padding: 8px 12px !important; background: #f3e8d2; color: #54401c; overflow-wrap: anywhere; }
+@container hw (min-width: 1000px) { .hw-bubble { max-width: 90ch; } .hw-ask .hw-bubble { width: min(100%, 90ch); } .hw-messages { padding-inline: 24px; } }
+/* With little height, the messages come first. */
+@container office (max-height: 480px) { .hw-bar { display: none; } .hw-talk > header { padding: 3px 12px; } .hw-messages { padding-block: 2px 8px; } .hw .hw-write > div { flex-direction: row; align-items: flex-end; } .hw-write { gap: 2px; padding-block: 4px 6px; } .hw-write textarea { height: 34px; min-height: 0; } }
 .hw-foot { flex: none; padding: 8px 12px !important; font-size: 12px; color: var(--muted); box-shadow: 0 -1px 0 var(--border); }
 .hw-write { flex: none; display: flex; flex-direction: column; gap: 5px; padding: 7px 12px 9px; box-shadow: 0 -1px 0 var(--border); }
 .hw-write label { font-size: 12px; color: var(--muted); }

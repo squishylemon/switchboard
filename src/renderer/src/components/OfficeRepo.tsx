@@ -174,6 +174,9 @@ interface Place { tab: Tab; folder: string; /** From the folder. */ file: string
 /** Where somebody was in the tree, so that they come back to the same spot. */
 interface Spot { open: Set<string>; top: number; active: string | null; query: string; ours: boolean }
 
+/** From this width on, a file opens beside the list. */
+const SPLIT = 900
+
 /** `panel` says where to begin: at a file, or at what a job changed. */
 export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>) {
   const edits = useApp((s) => s.officeEdits)
@@ -183,6 +186,24 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
   const [place, setPlace] = useState<Place>({ tab: panel.commit ? 'changes' : 'files', folder: '', file: null, commit: panel.commit ?? null })
   const spots = useRef(new Map<string, Spot>())
   const [back, setBack] = useState(false)
+  // With enough room, the list of files stays beside the file.
+  const [box, wide] = useWidth<HTMLDivElement>()
+  const split = wide >= SPLIT
+  /** The list starts over when a file is chosen somewhere else. */
+  const [tree, setTree] = useState(0)
+  const spotOf = (folder: string): Spot => {
+    let s = spots.current.get(folder)
+    if (!s) spots.current.set(folder, (s = { open: new Set<string>(), top: 0, active: null, query: '', ours: false }))
+    return s
+  }
+  /** Let the list show where a file is. */
+  const point = (folder: string, path: string) => {
+    const s = spotOf(folder)
+    s.open = new Set(s.open)
+    for (let d = parentOf(path); d; d = parentOf(d)) s.open.add(d)
+    Object.assign(s, { active: path, query: '', ours: false })
+    setTree((n) => n + 1)
+  }
   // Asked for from outside, also while this is open.
   const wanted = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -195,13 +216,16 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
     const path = wanted.current.replace(/\\/g, '/')
     wanted.current = undefined
     const f = repo.folders.find((x) => path.toLowerCase().startsWith(x.path.toLowerCase() + '/'))
-    if (f) setPlace((p) => ({ ...p, tab: 'files', folder: f.path, file: path.slice(f.path.length + 1).replace(/^\.claude\/worktrees\/[^/]+\//, '') }))
+    if (!f) return
+    const file = path.slice(f.path.length + 1).replace(/^\.claude\/worktrees\/[^/]+\//, '')
+    point(f.path, file)
+    setPlace((p) => ({ ...p, tab: 'files', folder: f.path, file }))
   }, [repo, panel])
 
   const folder = repo?.folders.find((f) => f.path === place.folder) ?? repo?.folders[0]
   if (!repo || !folder) {
     return (
-      <div className="rp">
+      <div className="rp" ref={box}>
         <div className="rp-empty" role="status">
           {error ? <><b className="o-text">That didn’t work</b><p>{error}</p></>
             : !repo ? <p>Opening the project…</p>
@@ -212,14 +236,13 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
   }
   const go = (p: Partial<Place>) => { setBack(!!place.file && p.file === null); setPlace({ ...place, folder: folder.path, ...p }) }
   const seeCommit = (id: string) => go({ tab: 'changes', commit: id })
-  const spot = spots.current.get(folder.path) ?? { open: new Set<string>(), top: 0, active: null, query: '', ours: false }
-  spots.current.set(folder.path, spot)
+  const spot = spotOf(folder.path)
   const shown = place.commit ? repo.commits.find((c) => c.id === place.commit) : undefined
   return (
-    <div className="rp">
+    <div className="rp" ref={box}>
       <header className="rp-head">
         <h2 className="o-text big" title={repo.folders.map((f) => f.path).join('\n')}>{repo.folders.length > 1 ? 'Project' : folder.name}</h2>
-        <p className="rp-note"><b>Switchboard’s own record</b> of what your team edited here. It isn’t the git history, and changes made by commands or by you aren’t in it.</p>
+        <p className="rp-note"><b>Switchboard’s own record</b> of what your team edited here. It isn’t the git history. Changes made by commands are only in it when it’s certain whose they are, and yours aren’t in it.</p>
         <RpTabs
           label="Project" id="rp-main" on={place.tab} onPick={(tab) => go({ tab, ...(tab === place.tab ? { file: null, commit: null } : {}) })}
           list={[['files', 'Files'], ['changes', <>Changes <small>{repo.commits.length.toLocaleString()}</small></>], ['people', <>People <small>{repo.people.length}</small></>]]}
@@ -231,12 +254,17 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
           <RpTabs label="Folders" id="rp-tree" on={folder.path} list={repo.folders.map((f) => [f.path, <span title={f.path}>{f.name}</span>])} onPick={(path) => go({ folder: path })} />
         )}
         {place.tab === 'files' ? (
-          place.file !== null
-            ? <FilePage key={`${folder.path}/${place.file}`} state={state} repo={repo} folder={folder} path={place.file} onCommit={seeCommit}
-                onUp={(dir) => { if (dir !== null) { for (let d = dir; d; d = parentOf(d)) spot.open.add(d); spot.active = dir ? `${dir}/` : null; spot.query = '' } go({ file: null }) }} />
-            : <Tree key={folder.path} state={state} repo={repo} folder={folder} spot={spot} focus={back} onOpen={(path) => { spot.active = path; go({ file: path }) }} onCommit={seeCommit} />
+          <div className={`rp-both ${split && place.file !== null ? 'split' : ''}`}>
+            {(split || place.file === null) && (
+              <div className="rp-side" key="list">
+                <Tree key={`${folder.path} ${tree}`} state={state} repo={repo} folder={folder} spot={spot} focus={back} onOpen={(path) => { spot.active = path; go({ file: path }) }} onCommit={seeCommit} />
+              </div>
+            )}
+            {place.file !== null && <FilePage key={`${folder.path}/${place.file}`} state={state} repo={repo} folder={folder} path={place.file} onCommit={seeCommit}
+                onUp={(dir) => { if (dir !== null) { for (let d = dir; d; d = parentOf(d)) spot.open.add(d); spot.active = dir ? `${dir}/` : null; spot.query = '' } setTree((n) => n + 1); go({ file: null }) }} />}
+          </div>
         ) : place.tab === 'changes' ? (
-          shown ? <CommitPage key={shown.id} state={state} repo={repo} c={shown} onBack={() => go({ commit: null })} onFile={(f, path) => go({ tab: 'files', folder: f, file: path })} onPerson={onPerson} onJob={onJob} />
+          shown ? <CommitPage key={shown.id} state={state} repo={repo} c={shown} onBack={() => go({ commit: null })} onFile={(f, path) => { point(f, path); go({ tab: 'files', folder: f, file: path }) }} onPerson={onPerson} onJob={onJob} />
             : <Commits state={state} list={repo.commits} missing={!!place.commit} onOpen={seeCommit} />
         ) : <People state={state} repo={repo} onPerson={onPerson} />}
       </div>
@@ -503,7 +531,7 @@ function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: Office
   const marks = useMemo(() => (text === null || !data ? [] : marksOf(text.split('\n'), data.edits)), [text, data])
   const titleFor = (id: string) => repo.commits.find((c) => c.id === id)?.title ?? 'A change'
   return (
-    <div className="rp-page" onKeyDown={(e) => { if (e.key === 'Backspace') { e.preventDefault(); onUp(null) } }}>
+    <div className="rp-page rp-filepage" onKeyDown={(e) => { if (e.key === 'Backspace') { e.preventDefault(); onUp(null) } }}>
       <div className="rp-pagehead">
         <Btn icon="left" aria-label="Back to the files" title="Back to the files" onClick={() => onUp(null)} />
         <Crumbs folder={folder.name} path={path} onDir={onUp} head={head} />

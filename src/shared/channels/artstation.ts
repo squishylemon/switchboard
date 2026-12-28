@@ -21,6 +21,7 @@ export default {
   ai: { how: 'field', option: 'ai' },
   max: { post: { title: 100, body: 5_000, ours: true } },
   format: 'plain',
+  needsPicture: true,
   options: [{ key: 'ai', label: 'Generative AI was used for the work', help: 'ArtStation asks this about every project. Such work is hidden from most visitors at first', kinds: ['post'], type: 'switch' }],
   rules: 'For other artists: what the piece is, what it was made for, and which tools and steps were used. Name everybody who worked on it. Never leave out that AI was used. The length limits here are Switchboard’s own.',
   checklist: [

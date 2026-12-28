@@ -8,9 +8,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, join } from 'node:path'
 import {
-  answerTo, applicantAnswer, askOf, bondKey, BUILDINGS, canCompact, cantPlace, CAR, CLAUDES_CAR_PAUSE, CLAUDES_PAUSE, CLAUDES_SHARE, claudesNow, claudesSpare, claudesWants, dayOf, dice, fairRate, findSpot, floorOf, FLOORS, GEAR, hireCost, hourScore, isWorkTime, ITEM, managerRate, MANAGER, MAX_AWARDS, MIN_PAYDAY, modPrice, moodOf, nextWant, NO_DAY, NO_MODS, NOBODY,
+  answerTo, applicantAnswer, askOf, bondKey, BUILDINGS, canCompact, cantPlace, CAR, CLAUDES_CAR_PAUSE, CLAUDES_PAUSE, CLAUDES_SHARE, claudesNow, claudesSpare, claudesWants, dayOf, dice, DRAWER_FULL, drawerHas, fairRate, findSpot, floorOf, FLOORS, GEAR, hireCost, hourScore, isWorkTime, ITEM, managerRate, MANAGER, MAX_AWARDS, MIN_PAYDAY, modPrice, moodOf, nextWant, NO_DAY, NO_MODS, NOBODY, NOTES,
   OVERTIME, owed, pieceCost, reserveOf, ROLE, roleName, outreachRole, rollWorkspace, SAFE_LEVELS, SELL, STARTER, wantsRaise, WALLS, workdayMs, YOU,
-  type Answer, type CarMod, type ChatKind, type Day, type Feedback, type Job, type JobStatus, type Live, type NetEntry, type News, type OfficeState, type Own, type Piece, type Placed, type Portfolio, type Repo, type RepoText, type Screen, type Thought, type Trait, type Want, type Worker, type Workspace
+  type Answer, type CarMod, type ChatKind, type Day, type Feedback, type FiledNote, type Job, type JobStatus, type Live, type NetEntry, type News, type NotesAsk, type OfficeState, type Own, type Piece, type Placed, type Portfolio, type Repo, type RepoText, type Screen, type Thought, type Trait, type Want, type Worker, type Workspace
 } from '../shared/office'
 import { DECOR, stampOf, type Plan } from '../shared/arrange'
 import { devicesOf } from '../shared/devices'
@@ -33,6 +33,7 @@ import { asSaved, fresh, hourOf, KEEP_CHAT, KEEP_GIFTS, KEEP_NOTES, withBasics, 
 import { BIG_CHANGE, NOTES_A_JOB, notesIn, passedOn, QUIET, STUCK_AT, testResult, WAITS_LONG } from './officeTalk'
 import { agentName, atTheDesk, brief, couldHelp, GOODBYE, GUARDED, handSomeOver, LEFT, LONG_JOB_MS, notYourJob, personnelFile, placed, Places, teamOf, tooNew, type Team } from './officeTeam'
 import { deny, instead, isOurs, LOOKS, refusal, safeLook, SERVER, toolsOf, using, withoutSecrets, type OutreachAgents } from './outreach/agents'
+import { SHELLS, trace } from './officeTrace'
 import { store } from './store'
 import { plainCall, whereTo } from './ours'
 import { askFirst, guardStrangers, lateWords, noteStranger, strangersIn, toStranger } from './strangers'
@@ -227,6 +228,7 @@ export class Office {
       this.thoughts.set(w.id, left)
       this.unsaved.add(w.id)
       w.papers = Math.min(w.papers, left.length)
+      w.filed = Math.min(w.filed, left.length - w.papers)
       this.save()
     }
   }
@@ -556,7 +558,7 @@ export class Office {
       const empty = this.data
       this.data = {
         ...fresh(now), founded: now, name: words(name, 24) || 'My studio', funds, seen: sessions, left: this.data.left,
-        items: STARTER.map((p) => ({ ...p, id: newId() }))
+        items: withBasics(STARTER.map((p) => ({ ...p, id: newId() })), 0)
       }
       this.news('money', `${this.data.name} opened its doors`)
       if (!this.flush()) {
@@ -614,7 +616,11 @@ export class Office {
   watch(on: boolean): void {
     if (this.watching === on) return
     this.watching = on
-    if (!on) return this.tick()
+    if (!on) {
+      // Nobody sees them carry the rest.
+      for (const id of [MANAGER, ...this.data.workers.map((w) => w.id)]) if (!this.live.get(id)?.working) this.clearDesk(id)
+      return this.tick()
+    }
     // The window has heard little while nobody was looking.
     if (this.liveTimer) clearTimeout(this.liveTimer)
     this.liveTimer = null
@@ -657,6 +663,7 @@ export class Office {
     const d = this.data
     const p = d.items.find((i) => i.id === id)
     if (!p || ITEM[p.item].fixed) throw new Error('That can’t be sold.')
+    if (p.id === NOTES) throw new Error('Everybody’s notes are in there. You can move it, but not sell it.')
     if (p.worker === YOU) throw new Error('That’s your own desk. You can move it, but not sell it.')
     if (p.worker) throw new Error(`That’s ${this.worker(p.worker)?.name ?? 'somebody'}’s desk.`)
     d.items = withBasics(d.items.filter((i) => i !== p), d.tier)
@@ -951,7 +958,7 @@ export class Office {
     const id = newId()
     const w: Worker = {
       id, name, role: c.role, look: c.look, car: c.car, traits: c.traits, ...terms, hiredAt: now, wish: { ...rollWorkspace(c.seed, c.role, c.traits), ...(c.motto ? { motto: c.motto } : {}) }, ownDesign: false, bought: ['mug'], savings: 0,
-      rate, owed: 0, paid: 0, raise: null, askedAt: now, askedWon: 0, morale: null, awards: [], won: 0, range: [], tokens: 0, jobs: 0, failed: 0, tools: 0, errors: 0, files: 0, added: 0, removed: 0, thoughts: 0, workMs: 0, papers: 0, lastWorkAt: now,
+      rate, owed: 0, paid: 0, raise: null, askedAt: now, askedWon: 0, morale: null, awards: [], won: 0, range: [], tokens: 0, jobs: 0, failed: 0, tools: 0, errors: 0, files: 0, added: 0, removed: 0, thoughts: 0, workMs: 0, papers: 0, filed: 0, lastWorkAt: now,
       hunger: 20 + (c.seed % 30), thirst: 20 + (c.seed % 40), energy: 95, fun: 70, feedback: [], agents: [this.newAgent(name, c.role)], ...(c.legend ? { legend: c.legend } : {})
     }
     if (c.legend) d.legends = [...d.legends, c.legend]
@@ -1628,6 +1635,7 @@ export class Office {
       // What didn't reach them in time is in their file for the next job.
       if (!other) for (const f of this.waiting.get(w.id) ?? []) f.reached = 'next'
       if (!other) this.waiting.delete(w.id)
+      if (!other && !this.watching) this.clearDesk(w.id)
     }
     // Follow-ups find the job by the same id, so keep recent ones.
     let many = [...this.shifts.values()].filter((x) => x.job).length - 60
@@ -1728,6 +1736,7 @@ export class Office {
     this.unsaved.add(s.who)
     file.thoughts++
     file.papers++
+    file.filed = Math.min(file.filed, Math.max(0, list.length - file.papers))
     l.thought = clip(t, 400)
     l.thoughtAt = now
     this.changed(1000)
@@ -1749,11 +1758,43 @@ export class Office {
     return list!
   }
 
-  /** Papers go in the filing cabinet. The report still has them. */
+  /** The papers on somebody's desk go in the notes drawer. The report still has them. */
   filePapers(id: string): void {
     const file = this.worker(id) ?? this.data.manager
+    if (!file.papers) return
+    // The last pile may still go on top.
+    if (drawerHas(this.data) >= DRAWER_FULL) throw new Error('The notes drawer is overflowing. Tidy it first.')
+    file.filed += file.papers
     file.papers = 0
     this.changed()
+  }
+
+  /** The same by themselves, while nobody is there to see them walk over: only if there's a drawer with room. */
+  private clearDesk(id: string): void {
+    if (this.data.items.some((i) => i.id === NOTES) && drawerHas(this.data) < DRAWER_FULL) this.filePapers(id)
+  }
+
+  /** Everything in the drawer is put with the older ones. */
+  tidyDrawer(): void {
+    for (const p of [this.data.manager, ...this.data.workers]) p.filed = 0
+    this.changed()
+  }
+
+  /** Everybody's notes in the drawer or among the older ones, newest first. Those still on a desk aren't there yet. */
+  drawer(ask: NotesAsk): { list: FiledNote[]; total: number } {
+    const words = String(ask?.find ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+    const all: FiledNote[] = []
+    for (const p of [{ ...this.data.manager, id: MANAGER, name: 'Claude' }, ...this.data.workers]) {
+      if (ask?.who && ask.who !== p.id) continue
+      const list = this.thoughtsOf(p.id)
+      const desk = Math.max(0, list.length - p.papers)
+      const older = Math.max(0, desk - p.filed)
+      for (const t of ask?.older ? list.slice(0, older) : list.slice(older, desk)) {
+        const text = words.length ? `${p.name} ${t.job} ${t.text} ${t.then}`.toLowerCase() : ''
+        if (words.every((w) => text.includes(w))) all.push({ ...t, who: p.id })
+      }
+    }
+    return { list: all.sort((a, b) => b.at - a.at).slice(0, Math.max(0, Number(ask?.most) || 0)), total: all.length }
   }
 
   private uses(s: Shift, l: Live, id: string, name: string, input: any): void {
@@ -1786,6 +1827,7 @@ export class Office {
     s.calls.delete(id)
     this.held.delete(id)
     if (!c) return
+    if (SHELLS.has(c.name)) this.byCommand(s, id)
     if (failed && RULED_OUT.test(content)) this.net.drop(s.who, c.net)
     else this.net.end(c.net, c.name, c.input, content, failed)
     const w = this.worker(s.who)
@@ -1811,18 +1853,32 @@ export class Office {
     const parts = editLines(c.name, c.input)
     const added = parts.reduce((n, p) => n + p.added.length, 0)
     const removed = parts.reduce((n, p) => n + p.removed.length, 0)
+    this.wrote(s, s.job, w, path, added, removed, parts.flatMap((p) => [...p.removed.map((x) => '-' + x), ...p.added.map((x) => '+' + x)]))
+  }
+
+  /** Files a command changed are somebody's work too, as far as it's sure whose. */
+  private byCommand(s: Shift, id: string): void {
+    // Their job can be over by the time it's known.
+    const job = s.job
+    const w = this.worker(s.who)
+    trace.settle(id).then((list) => {
+      for (const f of list) this.wrote(s, job, w, f.path, f.added, f.removed, f.lines)
+    }).catch((e) => log({ kind: 'warn', sessionId: s.sessionId, summary: `Office: ${(e as Error).message}` }))
+  }
+
+  private wrote(s: Shift, job: Job | null, w: Worker | undefined, path: string, added: number, removed: number, lines: string[]): void {
     const now = Date.now()
     // What Claude changes itself, without a team, is a commit for each session and day.
-    const commit = s.job ? { commit: s.job.id, title: s.job.title } : { commit: `${s.sessionId} ${dayOf(now)}`, title: 'Changes Claude made itself' }
+    const commit = job ? { commit: job.id, title: job.title } : { commit: `${s.sessionId} ${dayOf(now)}`, title: 'Changes Claude made itself' }
     const full = isAbsolute(path) ? path : join(this.world.cwdOf(s.sessionId), path)
-    record(this.data.edits, { at: now, who: s.who, name: w?.name ?? 'Claude', ...commit, path: full, added, removed }, parts.flatMap((p) => [...p.removed.map((x) => '-' + x), ...p.added.map((x) => '+' + x)]))
+    record(this.data.edits, { at: now, who: s.who, name: w?.name ?? 'Claude', ...commit, path: full, added, removed }, lines)
     emit({ type: 'officeRepo', office: this.place.id, path: full })
-    if (!s.job) return this.changed(1000)
-    if (added + removed >= BIG_CHANGE) this.write(s.who, 'bigChange', { job: s.job.title, file: basename(path), n: String(added + removed) })
-    if (MODEL_EXTS.includes(extname(path).slice(1).toLowerCase())) keep(s.job.models, full)
-    let f = s.job.files.find((x) => x.path === path)
+    if (!job) return this.changed(1000)
+    if (added + removed >= BIG_CHANGE) this.write(s.who, 'bigChange', { job: job.title, file: basename(path), n: String(added + removed) })
+    if (MODEL_EXTS.includes(extname(path).slice(1).toLowerCase())) keep(job.models, full)
+    let f = job.files.find((x) => x.path === path)
     if (!f) {
-      s.job.files.push((f = { path, added: 0, removed: 0, edits: 0 }))
+      job.files.push((f = { path, added: 0, removed: 0, edits: 0 }))
       if (w) w.files++
     }
     f.added += added
@@ -1934,6 +1990,7 @@ export class Office {
       if (was) this.data.manager.jobs++
     }
     l.working = this.busy.size > 0
+    if (was && !l.working && !this.watching) this.clearDesk(MANAGER)
     l.sessionId = working ? rt.sessionId : l.working ? [...this.busy][this.busy.size - 1] : l.sessionId
     if (!l.working) {
       Object.assign(l, { doing: 'idle', label: '', waiting: null, online: null })

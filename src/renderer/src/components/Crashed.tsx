@@ -4,11 +4,10 @@ import { APP_NAME } from '../../../shared/edition'
 import { useApp } from '../state'
 import { asText, Plain } from './Guard'
 
-/** What was typed but not sent. It's only in this window, so a reload loses it. */
+/** What was typed but not sent. It's only in this window, so a reload loses it. Queued messages are safe. */
 function unsent(): string {
   try {
-    const { drafts, queues } = useApp.getState()
-    return [...Object.values(queues).flat(), ...Object.values(drafts)].map((m) => asText(m?.text ?? '').trim()).filter(Boolean).join('\n\n')
+    return Object.values(useApp.getState().drafts).map((m) => asText(m?.text ?? '').trim()).filter(Boolean).join('\n\n')
   } catch {
     return ''
   }

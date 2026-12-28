@@ -255,3 +255,31 @@ textarea.out-body { min-height: 120px; line-height: 1.55; font-family: var(--fon
 
 /* The platform's own rule, next to the button that approves */
 .out-rule { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* One post for all platforms */
+.out-list-head { flex-wrap: wrap; gap: 8px; }
+.grp-rows { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.grp-row .ext-head { flex-wrap: wrap; gap: 0 12px; }
+.grp-row .ext-open { flex: 1 1 200px; min-width: 0; }
+.grp-row .ext-ident { min-width: 0; }
+.grp-row .ext-name { display: block; overflow-wrap: break-word; }
+.grp-place { margin-left: 4px; font-weight: 400; color: var(--muted); }
+.grp-gets { font-size: 12.5px; line-height: 1.45; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.grp-side { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; margin-left: auto; padding: 6px 0; }
+.grp-side .btn[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+.grp-now { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px 34px; font-size: 13px; overflow-wrap: anywhere; }
+.grp-why { color: var(--danger); }
+.grp-warn { display: flex; gap: 8px; }
+.grp-warn svg { flex: none; margin-top: 3px; color: var(--warn); }
+.grp-fill { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
+.grp-fill .field { flex: 0 1 260px; }
+.grp-fill > .btn { margin-top: 29px; }
+.grp-row > .ext-body { gap: 14px; padding-top: 12px; }
+.grp-row .ext-body > section { display: flex; flex-direction: column; gap: 8px; }
+/* What only a screen reader gets stays in here, so that it can’t make the window itself scroll. */
+.out-scroll, .out-foot { position: relative; }
+.grp-row .out-card { background: var(--bg); }
+.grp-short { min-height: 84px; }
+.grp-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; }
+.grp-tick { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
+.out-foot .acct-error { white-space: pre-line; }

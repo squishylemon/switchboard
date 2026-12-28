@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, renameSync } from 'node:fs'
 import {
   AI_NOTE, APPROVAL_MS, DRAFT_LABEL, REPORT_MAX, REPORTS_A_DAY, ROLES_OUT, canApprove, canEdit, connectionId, lengthOf, roleKinds,
-  type ChannelId, type ChannelInfo, type Connection, type Consent, type ConsentOffer, type Draft, type DraftInput, type DraftKind, type Item, type Mode, type OutreachEvent, type OutreachState, type ProblemReport, type ReportDiff, type ReportInput, type Role
+  type ChannelId, type ChannelInfo, type Connection, type Consent, type ConsentOffer, type Draft, type DraftFile, type DraftInput, type DraftKind, type GroupKind, type GroupPost, type GroupText, type Item, type Mode, type OutreachEvent, type OutreachState, type ProblemReport, type ReportDiff, type ReportInput, type Role
 } from '../../shared/outreach'
 import { CHANNELS } from '../../shared/channels'
 import type { SessionRuntime } from '../../shared/types'
@@ -12,6 +12,7 @@ import { UNSEEN } from '../../shared/unseen'
 import { ChannelError, type Answer, type Ask, type AskFn, type Channel, type Identity, type Line, type Outgoing, type Sent, type Tokens } from './channel'
 import { checkedUrl } from '../media'
 import { attach, captionsOf, takeFiles, unchanged, type KnownFile } from './files'
+import { written } from './format'
 import { judge, sender, type Send } from './http'
 import { refreshed, revoke, signIn } from './signIn'
 import { clean, hasSecret, linkOn, scrub, untrusted, warningsFor } from './text'
@@ -64,7 +65,7 @@ interface Approval {
   stamp: string
 }
 
-type Kept = 'shown' | 'id' | 'version' | 'edits' | 'by' | 'createdAt' | 'status' | 'way' | 'reason' | 'approvedAt' | 'approvedBy' | 'sentAt' | 'url'
+type Kept = 'shown' | 'id' | 'group' | 'version' | 'edits' | 'by' | 'createdAt' | 'status' | 'way' | 'reason' | 'approvedAt' | 'approvedBy' | 'sentAt' | 'url'
 interface SavedDraft extends Omit<DraftInput, 'files'>, Pick<Draft, Kept> {
   files: KnownFile[]
   connection: string
@@ -89,6 +90,8 @@ interface Saved extends SavedWork {
   connections: SavedConnection[]
   items: SavedItem[]
   drafts: SavedDraft[]
+  /** The texts of posts for many channels, by their group's id. */
+  groups: Record<string, GroupPost>
   reports: ProblemReport[]
   modes: Record<Role, Mode>
   consents: SavedConsent[]
@@ -123,13 +126,20 @@ export interface OutreachWorld {
   to?(url: string): string
 }
 
+type GroupInput = GroupText & { kind: GroupKind; files: DraftFile[]; /** Per channel. */ options: Record<string, Record<string, string>>; /** Channels to leave out, and why. */ without: Record<string, string> }
+interface GroupMade {
+  group: string
+  drafts: { id: string; channel: ChannelId; kind: DraftKind; text: 'whole' | 'short'; status: 'waits for the user' | 'goes out' | 'waits for the user, who then posts it by hand'; why: string | null; note?: string }[]
+  leftOut: { channel: ChannelId; why: string }[]
+}
+
 /** A part of what the user agrees to for Support. Consents with another wording of it end, so they're asked again. */
 const REPORTS_TERM = `When the Support specialist makes a report of a message, a Claude session starts on it by itself, at most ${REPORTS_A_DAY} in 24 hours for this project and one at a time. It uses your plan. The session works in a copy of the project and asks you before it runs a command, changes a file, uses a connector or looks something up on the web. Nothing from it gets into your project unless you put it there yourself.`
 
 const pagesTerm = (pages: string[]): string => (pages.length ? `\nLinks to these pages of yours go out, too: ${pages.join(', ')}` : '')
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
-const empty = (): Saved => ({ version: 1, connections: [], items: [], drafts: [], reports: [], modes: { marketing: 'picked', support: 'picked' }, consents: [], log: [], counted: [], out: [], reportsPaused: false, starts: [], trees: {}, pages: [] })
+const empty = (): Saved => ({ version: 1, connections: [], items: [], drafts: [], groups: {}, reports: [], modes: { marketing: 'picked', support: 'picked' }, consents: [], log: [], counted: [], out: [], reportsPaused: false, starts: [], trees: {}, pages: [] })
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms).unref())
 const secretsIn = (c: Pick<SavedConnection, 'channel' | 'fields'>): Record<string, string> => Object.fromEntries(CHANNELS[c.channel].fields.filter((f) => f.secret).map((f) => [f.key, c.fields[f.key] ?? '']))
 const sorted = (o: Record<string, string>) => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))
@@ -251,6 +261,7 @@ export class ProjectOutreach {
     d.out = d.out.slice(-10_000)
     let old = 0
     d.drafts = d.drafts.filter((x) => !['sent', 'rejected', 'failed'].includes(x.status) || ++old <= 300)
+    d.groups = Object.fromEntries(Object.entries(d.groups).filter(([id]) => d.drafts.some((x) => x.group?.id === id)))
   }
 
   private secrets(more: Record<string, string> = {}): string[] {
@@ -295,7 +306,7 @@ export class ProjectOutreach {
       project: this.id, blocked: this.blocked, unreadable: this.unreadable, stopped: this.world.stopped(),
       modes: { ...d.modes }, pages: [...d.pages], consents: d.consents.map(({ who: _w, terms: _t, ...c }) => c), connectable: Object.values(CHANNELS).filter(canConnect).map((i) => i.id), connections,
       items: d.items.map(({ connection: _c, ref: _r, thread: _t, where: _w, seenAt: _s, ...i }) => i),
-      drafts: d.drafts.map((x) => this.show(x)), reports: d.reports, reportsPaused: d.reportsPaused, log: d.log.slice(0, 500)
+      drafts: d.drafts.map((x) => this.show(x)), groups: { ...d.groups }, reports: d.reports, reportsPaused: d.reportsPaused, log: d.log.slice(0, 500)
     }
   }
 
@@ -309,7 +320,8 @@ export class ProjectOutreach {
       ...rest,
       edits: x.edits ?? 0,
       files: files.map(({ size: _s, sha256: _h, ...f }) => f),
-      warnings: warningsFor(`${x.title ?? ''}\n${x.body}\n${x.shown ?? ''}`, this.secretPlaces()),
+      warnings: warningsFor(this.wordsOf(x).join('\n'), this.secretPlaces()),
+      ...(x.group ? { ownWarnings: this.ownWarnings(x) } : {}),
       missing, stamp: missing.length ? null : this.stamp(x),
       to: [name, x.way === 'direct' ? c?.who.place : null, ...goesTo, where, c?.who.name && x.way === 'direct' ? `as ${c.who.name}` : null].filter(Boolean).join(', '),
       approvedUntil: approval ? approval.at + APPROVAL_MS : null
@@ -736,26 +748,14 @@ export class ProjectOutreach {
       const got = await this.take(input, true)
       taken = { ...got, shown: await this.inVideo(shown, got.files) }
     } catch (e) {
-      if (e instanceof SecretError) {
-        this.event({ what: 'blocked', channel: CHANNELS[input.channel] ? input.channel : null, role: input.role, by, text: `A draft by ${by} had something in it that looks like a key or a password, so it wasn’t kept.` })
-        this.changed()
-      }
+      if (e instanceof SecretError) this.kept(CHANNELS[input.channel] ? input.channel : null, input.role, by)
       throw e
     }
-    const info = CHANNELS[taken.channel]
-    const c = this.connection(taken.connection)
     const auto = this.data.modes[taken.role] === 'auto'
-    if (info.ai.required || (auto && c?.aiNote)) {
-      this.label(info, taken)
-      const long = this.tooLong(info, c, taken)
-      if (long) throw new Error(`${long} The last ${AI_NOTE.length + 2} are for the AI notice.`)
-      const wrong = ADAPTERS[info.id]?.check?.(taken)
-      if (wrong) throw new Error(`${wrong} The AI notice counts, too.`)
-    }
+    if (this.wantsNote(taken)) this.mark(taken)
     const probe = { ...taken, by } as SavedDraft
-    const key = this.content(probe)
-    if (this.data.out.includes(key)) throw new Error('Exactly this has been published already.')
-    if (this.data.drafts.some((d) => ['draft', 'approved', 'sending', 'unknown'].includes(d.status) && this.content(d) === key)) throw new Error('Exactly this is waiting already.')
+    const there = this.already(probe)
+    if (there) throw new Error(there)
     const why = auto ? this.notAuto(probe) : ''
     const d = this.put(taken, by)
     if (why === null) this.approveIt(d, 'consent')
@@ -767,9 +767,278 @@ export class ProjectOutreach {
     return { id: d.id, status: why === null ? 'goes out' : 'waits for the user', why: why || null }
   }
 
+  private kept(channel: ChannelId | null, role: Role, by: string): void {
+    this.event({ what: 'blocked', channel, role, by, text: `A draft by ${by} had something in it that looks like a key or a password, so it wasn’t kept.` })
+    this.changed()
+  }
+
+  /** Whether an agent's draft gets the AI notice. */
+  private wantsNote(d: Pick<SavedDraft, 'channel' | 'role' | 'connection'>): boolean {
+    return !!CHANNELS[d.channel].ai.required || (this.data.modes[d.role] === 'auto' && !!this.connection(d.connection)?.aiNote)
+  }
+
+  /** Add the AI notice. It has to fit, too. */
+  private mark(taken: Awaited<ReturnType<ProjectOutreach['take']>>): void {
+    const info = CHANNELS[taken.channel]
+    this.label(info, taken)
+    const long = this.tooLong(info, this.connection(taken.connection), taken)
+    if (long) throw new Error(`${long} The last ${AI_NOTE.length + 2} are for the AI notice.`)
+    const wrong = ADAPTERS[info.id]?.check?.(taken)
+    if (wrong) throw new Error(`${wrong} The AI notice counts, too.`)
+  }
+
+  /** Why an agent's draft is one too many, or null. */
+  private already(d: SavedDraft): string | null {
+    const key = this.content(d)
+    if (this.data.out.includes(key)) return 'Exactly this has been published already.'
+    return this.data.drafts.some((x) => ['draft', 'approved', 'sending', 'unknown'].includes(x.status) && this.content(x) === key) ? 'Exactly this is waiting already.' : null
+  }
+
+  /* ---------- One post for many channels ---------- */
+
+  /** Whether the user posts there by hand: nothing says so but that they did before. */
+  private byHand(info: ChannelInfo): boolean {
+    return this.data.drafts.some((d) => d.channel === info.id && d.way === 'hand' && d.status === 'sent') || (info.signIn === 'none' && this.data.log.some((e) => e.what === 'sent' && e.channel === info.id))
+  }
+
+  /** What of a group goes to a channel: the whole text, or the short one where it's too long. */
+  private async fit(input: Omit<DraftInput, 'body'>, text: GroupText, note: (d: Pick<SavedDraft, 'channel' | 'role' | 'connection'>) => boolean, agent: boolean): Promise<Awaited<ReturnType<ProjectOutreach['take']>> & { short: boolean }> {
+    let wrong: unknown = new Error('Write a text.')
+    for (const body of [text.body, text.short]) {
+      if (!body?.trim()) continue
+      try {
+        const taken = await this.take({ ...input, body: written(body, CHANNELS[input.channel].format) }, agent)
+        if (note(taken)) this.mark(taken)
+        return { ...taken, short: body !== text.body }
+      } catch (e) {
+        if (e instanceof SecretError) throw e
+        wrong = e
+      }
+    }
+    throw wrong
+  }
+
+  /** The pictures a channel takes, and what it doesn't. */
+  private async pictures(info: ChannelInfo, kind: DraftKind, files: DraftFile[], agent: boolean): Promise<{ files: DraftFile[]; without: string[] }> {
+    const rule = info.files?.find((f) => f.kind === kind && f.role === 'image')
+    if (!rule) return { files: [], without: files.length ? [info.needsPicture ? `${info.name} needs a picture. The user adds it there.` : info.can[kind].way === 'hand' ? `The pictures don’t go along to ${info.name}. The user can add them there.` : `Switchboard sends no pictures to ${info.name}.`] : [] }
+    const fit: DraftFile[] = []
+    const without: string[] = []
+    for (const f of files) {
+      if (fit.length >= rule.max) without.push(`${info.name} takes ${rule.max === 1 ? 'one picture' : `${rule.max} pictures`} at most.`)
+      else await takeFiles([f], kind, info, agent ? [...this.world.project().folders, this.world.videos] : null).then(() => fit.push(f), (e: Error) => without.push(e.message))
+    }
+    return { files: fit, without: [...new Set(without)] }
+  }
+
+  /** The user wrote one post for the channels they ticked. It waits for their approval like any other. */
+  async addGroup(input: GroupText & { kind: GroupKind; channels: ChannelId[]; files?: DraftFile[] }): Promise<string> {
+    if (!Array.isArray(input?.channels) || !input.channels.length) throw new Error('Choose at least one channel.')
+    if (input.files?.some((f) => f.role !== 'image')) throw new Error('Only pictures can go with a post for many channels.')
+    const { group } = await this.makeGroup('you', { kind: input.kind, title: String(input.title ?? ''), body: String(input.body ?? ''), short: input.short, files: input.files ?? [], options: {}, without: {} }, input.channels)
+    return group
+  }
+
+  /**
+   * An agent wrote one post for many channels: a new version, or a devlog. All of them get the same text
+   * and one approval. In "auto" they only go out unasked when every channel may; one by hand, or one that only waits for
+   * an option doesn't hold up the others. Nothing is saved when something in it has to be put right first.
+   */
+  async proposeGroup(by: string, input: GroupInput): Promise<Omit<GroupMade, 'group'>> {
+    const { group: _g, ...made } = await this.makeGroup(by, input)
+    return made
+  }
+
+  /** `ticked`: the user wrote it, for exactly these channels. */
+  private async makeGroup(by: string, input: GroupInput, ticked?: ChannelId[]): Promise<GroupMade> {
+    await this.ready()
+    const role: Role = 'marketing'
+    if (!['update', 'devlog'].includes(input.kind)) throw new Error('It has to be an update or a devlog.')
+    if (!input.title.trim() || !input.body.trim()) throw new Error('It needs a title and a text.')
+    for (const id of [...Object.keys(input.options), ...Object.keys(input.without), ...(ticked ?? [])]) if (!Object.hasOwn(CHANNELS, id)) throw new Error(`There’s no channel “${id}”. Take the ids from the list.`)
+    const text: GroupText = { title: clean(input.title).replace(/\s+/g, ' ').trim(), body: clean(input.body).trim(), short: clean(input.short ?? '').trim() || null }
+    if (hasSecret([text.title, text.body, text.short].join('\n'), this.secrets())) {
+      if (!ticked) this.kept(null, role, by)
+      throw new SecretError()
+    }
+    const leftOut: { channel: ChannelId; why: string }[] = []
+    const ready: { taken: Awaited<ReturnType<ProjectOutreach['fit']>>; note: string[] }[] = []
+    const wrong: string[] = []
+    const badFile = new Map<string, string>()
+    let pictured = false
+    for (const info of Object.values(CHANNELS)) {
+      const leave = (why: string) => void leftOut.push({ channel: info.id, why })
+      const c = this.connection(connectionId(info, role))
+      const kind = (['post', 'release'] as const).find((k) => info.max[k] && info.can[k].way !== 'no' && (k === 'post' || input.kind === 'update'))
+      const byHand = !!kind && info.can[kind].way === 'hand'
+      // One the user doesn't use isn't left out: it was never in.
+      if (ticked ? !ticked.includes(info.id) : byHand ? !this.byHand(info) : !c) continue
+      if (input.without[info.id]) leave(input.without[info.id])
+      else if (!kind) leave(`${info.name} takes no posts, only ${list(roleKinds(role, info).filter((k) => info.max[k]).map((k) => plural[k])) || 'replies'}.`)
+      else if (input.kind === 'devlog' && !info.devlog) leave(`${info.name} isn’t a place for devlogs.`)
+      else if (!byHand && !c) leave(`Connect ${info.name} first.`)
+      else if (!byHand && c!.expired) leave(`The user has to sign in to ${info.name} again.`)
+      else if (!byHand && !this.able(c!).includes(kind)) leave(`${info.name} is connected without what this needs. ${info.can[kind].note ?? ''}`.trim())
+      else {
+        const { files, without } = await this.pictures(info, kind, input.files, !ticked)
+        if (info.files?.some((f) => f.kind === kind && f.role === 'image')) {
+          pictured ||= files.length > 0
+          if (!files.length && without[0]) badFile.set(info.name, without[0])
+        }
+        const need = info.files?.find((f) => f.kind === kind && f.min > files.filter((x) => x.role === f.role).length)
+        if (need) {
+          leave(without[0] ?? `${info.name} needs a picture.`)
+          continue
+        }
+        try {
+          ready.push({ taken: await this.fit({ role, channel: info.id, kind, title: text.title, answers: null, options: input.options[info.id] ?? {}, files }, text, (d) => !ticked && this.wantsNote(d), !ticked), note: without })
+        } catch (e) {
+          if (e instanceof SecretError) {
+            if (!ticked) this.kept(info.id, role, by)
+            throw e
+          }
+          wrong.push(`${ticked ? info.name : info.id}: ${(e as Error).message}`)
+        }
+      }
+    }
+    if (!pictured && badFile.size) wrong.push(...badFile.values())
+    // The user ticked these, so none is left out behind their back.
+    const refused = (): void => {
+      if (ticked && (leftOut.length || wrong.length)) throw new Error([...leftOut.map((l) => `${CHANNELS[l.channel].name}: ${l.why}`), ...wrong].join('\n'))
+    }
+    refused()
+    if (wrong.length) throw new Error(`Nothing was saved yet. Put this right (a \`short\` that fits helps where the text is too long), or name the channel under \`without\` with the reason:\n${wrong.join('\n')}`)
+    // From here on nothing waits, so it's all of them or none, on the disk too.
+    const made = ready.flatMap(({ taken: { short, ...taken }, note }) => {
+      const probe = { ...taken, shown: '', by } as SavedDraft
+      const there = this.already(probe)
+      if (there) leftOut.push({ channel: taken.channel, why: there })
+      return there ? [] : [{ taken: { ...taken, shown: '' }, probe, short, note }]
+    })
+    refused()
+    if (!made.length) throw new Error(`No channel is left for it.${leftOut.map((l) => `\n${l.channel}: ${l.why}`).join('')}`)
+    if (this.data.drafts.filter((d) => d.status === 'draft').length + made.length > MAX_WAITING) throw new Error('Too many drafts wait for the user already.')
+    const auto = !ticked && this.data.modes[role] === 'auto'
+    const judged = made.map((m) => ({ ...m, why: auto ? this.notAuto(m.probe) : '', alone: m.probe.way === 'hand' || (auto && this.missing(m.probe).length > 0 && this.notAuto(m.probe, true) === null) }))
+    const holds = judged.find((m) => m.why !== null && !m.alone)
+    const group = { id: randomUUID(), kind: input.kind }
+    // Kept with the group: a draft's own reason goes as soon as it's edited.
+    const without = Object.fromEntries(made.flatMap(({ taken, note }) => (note.length && CHANNELS[taken.channel].files?.some((f) => f.kind === taken.kind && f.role === 'image') ? [[taken.channel, note.join(' ')]] : [])))
+    this.data.groups[group.id] = { ...text, ...(input.files.length ? { pictures: input.files.map((f) => f.path), without } : {}) }
+    // The newest is first in the list, so this keeps the order of the names.
+    const drafts = judged.reverse().map(({ taken, why, short, note }) => {
+      const d = this.put(taken, by, group)
+      const goes = auto && !holds && why === null
+      if (goes) this.approveIt(d, 'consent')
+      else if (auto) d.reason = why ?? `Waits for you together with ${CHANNELS[holds!.taken.channel].name}.`
+      return {
+        id: d.id, channel: d.channel, kind: d.kind, text: short ? 'short' as const : 'whole' as const,
+        status: goes ? 'goes out' as const : d.way === 'hand' ? 'waits for the user, who then posts it by hand' as const : 'waits for the user' as const,
+        why: (auto ? d.reason : null) ?? this.missing(d)[0] ?? null, ...(note.length ? { note: note.join(' ') } : {})
+      }
+    }).reverse()
+    if (auto && holds) this.event({ what: 'blocked', role, by, text: `A post by ${by} for ${list(drafts.map((d) => CHANNELS[d.channel].name))} waits for you. ${CHANNELS[holds.taken.channel].name}: ${holds.why}` })
+    this.changed()
+    return { group: group.id, drafts, leftOut }
+  }
+
+  /** The drafts of a group that wait for the user. */
+  private waiting(group: string): SavedDraft[] {
+    const all = this.data.drafts.filter((d) => d.group?.id === group && d.status === 'draft')
+    if (!all.length) throw new Error('Nothing of this post waits for you any more.')
+    return all
+  }
+
+  /**
+   * The user approves these of a group, each exactly as its stamp says, or none of them. One without a stamp,
+   * like one where an option isn't chosen, goes on waiting and doesn't hold up the others.
+   */
+  async approveGroup(group: string, stamps: Record<string, string>): Promise<void> {
+    await this.ready()
+    const all = this.waiting(group)
+    const given = Object.entries(stamps ?? {})
+    if (!given.length) throw new Error(all.map((d) => this.missing(d)[0]).find(Boolean) ?? 'There’s nothing to approve.')
+    const chosen = given.map(([id, stamp]) => {
+      const d = all.find((x) => x.id === id)
+      const now = d && this.show(d)
+      if (!d || !now || !canApprove(now) || typeof stamp !== 'string' || stamp !== now.stamp) throw new Error('This changed since you looked at it. Read it again before you approve it.')
+      return d
+    })
+    for (const d of chosen) {
+      const twin = this.twin(d)
+      if (twin) throw new Error(`${CHANNELS[d.channel].name}: ${twin}`)
+    }
+    for (const d of chosen) this.approveIt(d, 'you')
+    this.changed()
+  }
+
+  /** The user doesn't want this one with the others. It's rejected, and waits again once it's edited. */
+  async leaveOut(id: string): Promise<void> {
+    await this.ready()
+    if (!this.find(id).group) throw new Error('This isn’t part of a post for many channels.')
+    await this.reject(id, 'You left this channel out of the post.')
+  }
+
+  /** Another text for all of a group that waits, or for none when it doesn't fit somewhere. What's left out stays as it is. */
+  async editGroup(group: string, input: { title?: string; body: string; short?: string }): Promise<void> {
+    await this.ready()
+    const before = this.waiting(group).map((d) => ({ d, version: d.version }))
+    const old = this.data.groups[group]
+    const text: GroupText = {
+      title: input.title === undefined ? old?.title ?? '' : clean(String(input.title)).replace(/\s+/g, ' ').trim(),
+      body: clean(String(input.body ?? '')).trim(),
+      short: (input.short === undefined ? old?.short : clean(String(input.short)).trim()) || null
+    }
+    if (hasSecret([text.title, text.body, text.short].join('\n'), this.secrets())) throw new SecretError()
+    const fresh: Awaited<ReturnType<ProjectOutreach['take']>>[] = []
+    for (const { d } of before) {
+      const info = CHANNELS[d.channel]
+      try {
+        // The notice stays where it was.
+        const note = d.by !== 'you' && (!!info?.ai.required || (info?.ai.how !== 'none' && this.labelled(info, d)))
+        const { short: _s, ...taken } = await this.fit({ role: d.role, channel: d.channel, kind: d.kind, title: text.title || d.title, answers: d.answers, options: d.options, files: d.files }, text, () => note, false)
+        fresh.push(taken)
+      } catch (e) {
+        throw e instanceof SecretError ? e : new Error(`${info?.name ?? d.channel}: ${(e as Error).message}`)
+      }
+    }
+    // Reading the files takes a while.
+    if (this.waiting(group).length !== before.length || before.some(({ d, version }) => d.status !== 'draft' || d.version !== version || d.group?.id !== group)) throw new Error('This changed in the meantime.')
+    before.forEach(({ d }, i) => {
+      const said = this.content(d)
+      Object.assign(d, fresh[i], { version: d.version + 1 })
+      if (this.content(d) !== said) d.edits = (d.edits ?? 0) + 1
+      this.back(d, null)
+    })
+    this.data.groups[group] = { ...old, ...text }
+    this.changed()
+  }
+
   /** Everything people read of a draft, each part on its own. */
   private wordsOf(d: SavedDraft): string[] {
     return [d.title, d.body, d.shown, ...Object.values(d.options), ...d.files.map((f) => f.alt)].filter((t): t is string => !!t)
+  }
+
+  /**
+   * The warnings about what only this one of a group says. One about the common text is left out, unless
+   * something of its own has the same fault. What can't be told apart counts as its own.
+   */
+  private ownWarnings(d: SavedDraft): string[] {
+    const text = this.data.groups[d.group!.id]
+    const places = this.secretPlaces()
+    if (!text) return warningsFor(this.wordsOf(d).join('\n'), places)
+    const same = (t: string) => t.replace(/\s+/g, ' ').trim()
+    const format = CHANNELS[d.channel]?.format ?? 'plain'
+    const bodies = [text.body, text.short].filter((t): t is string => !!t).flatMap((t) => [t, written(t, format)]).flatMap((t) => [same(t), same(`${t} ${AI_NOTE}`)])
+    // The window shows the pictures of the one that has the most with the common text.
+    const most = this.data.drafts.filter((x) => x.group?.id === d.group!.id).reduce((a, b) => (b.files.length > a.files.length ? b : a), d)
+    const own = [
+      d.title !== text.title && d.title, !bodies.includes(same(d.body)) && d.body, d.shown, ...Object.values(d.options),
+      ...d.files.filter((f) => !most.files.some((x) => x.path === f.path && x.alt === f.alt)).map((f) => f.alt)
+    ].filter((t): t is string => !!t)
+    const common = warningsFor([text.title, text.body, text.short, ...most.files.map((f) => f.alt)].filter(Boolean).join('\n'), places)
+    const mine = warningsFor(own.join('\n'), places)
+    return warningsFor(this.wordsOf(d).join('\n'), places).filter((w) => mine.includes(w) || !common.includes(w))
   }
 
   /** What's in a draft that the user should see first, or null. */
@@ -784,18 +1053,18 @@ export class ProjectOutreach {
     return d.shown ? unusual(tight(d.shown), 'plain', pages, from) : null
   }
 
-  /** Why a draft can't go out automatically, or null when it can. */
-  private notAuto(d: SavedDraft): string | null {
+  /** Why a draft can't go out automatically, or null when it can. `filled`: as if nothing were missing any more. */
+  private notAuto(d: SavedDraft, filled = false): string | null {
     const info = CHANNELS[d.channel]
     const c = this.connection(d.connection)
     const name = info.name
     if (!autoKinds(info).includes(d.kind)) return info.level === 'automatic' ? `${name} isn’t automatic for ${plural[d.kind]}.` : info.why
     if (!this.agreed(d.role, c, d.kind)) return `You haven’t agreed to automatic ${plural[d.kind]} on ${name}.`
     const missing = this.missing(d)
-    if (missing.length) return missing[0]
+    if (missing.length && !filled) return missing[0]
     const [warning] = warningsFor(this.wordsOf(d).join('\n'), this.secretPlaces())
     if (warning) return warning
-    if (d.shown && d.shown.search(UNSEEN) >= 0) return 'There are characters in the captions that nobody can see.'
+    if (this.wordsOf(d).some((t) => t.search(UNSEEN) >= 0)) return 'There are characters in it that nobody can see.'
     const odd = this.odd(d)
     if (odd) return odd
     if (c?.aiNote && !this.labelled(info, d)) return 'The notice that an AI wrote it can’t be seen well after this text.'
@@ -835,8 +1104,8 @@ export class ProjectOutreach {
     return !!c && this.data.modes[role] === 'auto' && this.data.consents.some((x) => x.role === role && x.connection === c.id && x.who === c.who.id && x.kinds.includes(kind))
   }
 
-  private put(taken: Awaited<ReturnType<ProjectOutreach['take']>> & { shown: string }, by: string): SavedDraft {
-    const d: SavedDraft = { ...taken, id: randomUUID(), version: 1, edits: 0, by, createdAt: Date.now(), status: 'draft', reason: null, approvedAt: null, approvedBy: null, sentAt: null, url: null, approval: null, triedAt: 0, trace: null }
+  private put(taken: Awaited<ReturnType<ProjectOutreach['take']>> & { shown: string }, by: string, group?: SavedDraft['group']): SavedDraft {
+    const d: SavedDraft = { ...taken, ...(group ? { group } : {}), id: randomUUID(), version: 1, edits: 0, by, createdAt: Date.now(), status: 'draft', reason: null, approvedAt: null, approvedBy: null, sentAt: null, url: null, approval: null, triedAt: 0, trace: null }
     this.data.drafts.unshift(d)
     this.tidy()
     this.changed()

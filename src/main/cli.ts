@@ -7,6 +7,7 @@ import { toolLabel } from '../shared/connectors'
 import { toolSummary } from '../shared/tools'
 import { dataDir, launchCommand } from './paths'
 import { log } from './log'
+import { CLI_MARK, treeKiller, watchTree } from './leftovers'
 
 export interface SpawnSpec {
   accountId: string
@@ -146,6 +147,29 @@ export async function endProcesses(accountId: string): Promise<void> {
   })))
 }
 
+let ending = false
+
+/**
+ * Switchboard closes: end every CLI process with what it started, and wait until they're gone. An interrupt
+ * lets the CLI write its transcript to the end and stop its own commands, which takes it a moment only.
+ */
+export async function endAllProcesses(bash: string | undefined): Promise<void> {
+  ending = true
+  const procs = [...running]
+  if (!procs.length) return
+  // Nobody needs to hear of it any more: what's stopped here isn't a turn that ended.
+  for (const p of procs) p.removeAllListeners()
+  // First note who belongs to whom. Once the CLI is gone, nobody can tell.
+  const tree = await watchTree(procs.map((p) => p.child.pid).filter((p) => p !== undefined), bash)
+  await Promise.all(procs.map((p) => p.finishUp(2500)))
+  if (tree) await tree.end()
+  await Promise.all(procs.filter((p) => p.alive).map((p) => new Promise<void>((resolve) => {
+    setTimeout(resolve, 1500)
+    p.once('exit', () => resolve())
+    p.kill()
+  })))
+}
+
 /**
  * A running `claude -p --input-format stream-json --output-format stream-json` process.
  * Events: 'message' (stdout JSON), 'control' (control_request from the CLI), 'cancel', 'exit'.
@@ -165,6 +189,7 @@ export class ClaudeProcess extends EventEmitter {
 
   constructor(claudePath: string, spec: SpawnSpec, env: NodeJS.ProcessEnv) {
     super()
+    if (ending) throw new Error('Switchboard is closing')
     this.id = `p${++procCounter}`
     this.spec = spec
     const args = buildArgs(spec)
@@ -177,7 +202,7 @@ export class ClaudeProcess extends EventEmitter {
       summary: `claude ${args.map(quote).join(' ')}`,
       raw: JSON.stringify({ cwd: spec.cwd, CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR, command: [cmd, ...finalArgs] }, null, 2)
     })
-    this.child = spawn(cmd, finalArgs, { cwd: spec.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    this.child = spawn(cmd, finalArgs, { cwd: spec.cwd, env: { ...env, ...CLI_MARK }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child.stdout!.setEncoding('utf8')
     this.child.stderr!.setEncoding('utf8')
     this.child.stdout!.on('data', (d: string) => this.onData(d))
@@ -338,13 +363,28 @@ export class ClaudeProcess extends EventEmitter {
     setTimeout(() => this.kill(), graceMs).unref()
   }
 
+  /** Stop what it's doing and let it exit on its own. Resolves when it has, or after this long. */
+  finishUp(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (!this.alive) return resolve()
+      this.killedByUs = true
+      setTimeout(resolve, ms)
+      this.once('exit', () => resolve())
+      // Closing stdin alone isn't enough: with a turn, a question or a background command it stays.
+      this.request('interrupt', {}, ms).catch(() => {})
+      this.child.stdin!.end()
+    })
+  }
+
   /** Kill the CLI and anything it started (shells, MCP servers). */
   kill(): void {
     if (!this.alive) return
     this.killedByUs = true
     const pid = this.child.pid
     if (process.platform === 'win32' && pid) {
-      execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
+      const [file, args, env] = treeKiller([pid])
+      // In case that couldn't run: the CLI at least.
+      execFile(file, args, { windowsHide: true, timeout: 7000, env }, () => this.child.kill())
     } else {
       this.child.kill('SIGTERM')
     }

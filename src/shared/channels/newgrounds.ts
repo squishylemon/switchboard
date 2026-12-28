@@ -11,6 +11,7 @@ export default {
   id: 'newgrounds',
   name: 'Newgrounds',
   group: 'games',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. You post there yourself: Switchboard has the text ready and opens Newgrounds’ start page, because the address of its form isn’t confirmed. Art made with AI is not allowed in the Art Portal.',

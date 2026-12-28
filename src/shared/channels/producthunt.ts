@@ -27,6 +27,7 @@ export default {
   ai: { how: 'none' },
   max: { post: { title: 60, body: 500 } },
   format: 'plain',
+  needsPicture: true,
   rules: 'The title is the tagline: say exactly what the product does, without “the best” or “#1”. The text is the description: first what it’s good for, then the features that do it. Only what people can use today. Don’t write the first comment or any answers: the user does that.',
   checklist: [
     'Sign in with your personal account and choose “Submit” at the top right.',

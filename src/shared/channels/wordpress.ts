@@ -12,6 +12,7 @@ export default {
   id: 'wordpress',
   name: 'WordPress',
   group: 'blog',
+  devlog: true,
   signIn: 'password',
   fields: [
     { key: 'site', label: 'Address of the site', help: 'Like https://example.com. It has to start with https', secret: false },

@@ -11,6 +11,7 @@ export default {
   id: 'moddb',
   name: 'ModDB',
   group: 'games',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. You post there yourself: Switchboard has the text ready and opens ModDB’s start page, because the address of its form isn’t confirmed.',

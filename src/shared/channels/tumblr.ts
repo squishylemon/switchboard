@@ -11,6 +11,7 @@ export default {
   id: 'tumblr',
   name: 'Tumblr',
   group: 'blog',
+  devlog: true,
   signIn: 'none',
   fields: [],
   setup: 'Nothing to set up. Tumblr doesn’t want automated posts, so you post there yourself: Switchboard has the text ready and opens Tumblr’s start page, because the address for a new post isn’t confirmed.',

@@ -2,7 +2,7 @@
 // opening the studio in the first place.
 import { useEffect, useMemo, useState } from 'react'
 import {
-  BUILDINGS, canCompact, dayOf, dice, FLOORS, HIRE_FEE, isWorkTime, ITEM, ITEMS, KINDS, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, OVERTIME, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, SELL, TRAITS, turned, WALLS, workdayMs, YOU,
+  BUILDINGS, canCompact, dayOf, dice, FLOORS, HIRE_FEE, isWorkTime, ITEM, ITEMS, KINDS, MAIN, NINE_TO_FIVE, NO_DAY, NOTES, officeOf, owed, OVERTIME, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, SELL, TRAITS, turned, WALLS, workdayMs, YOU,
   type Candidate, type Day, type Hours, type Item, type ItemKind, type Job, type LookSpec, type News, type OfficeState, type RoleId
 } from '../../../shared/office'
 import { projectFinder } from '../../../shared/projects'
@@ -11,13 +11,14 @@ import { payrollOf } from '../office/backstage'
 import type { Page } from '../office/board'
 import { seasonsOn, setSeasons } from '../office/festive'
 import { outsideOn, setOutside } from '../office/outdoors'
+import { DECORATE } from '../office/lines'
 import type { IconName } from '../office/skin'
 import { paint } from '../room/art'
 import { amountText, drawPile, drawSafe } from '../room/safe'
 import { useApp } from '../state'
 import { ago, awardText, awardTime, JobList, LookEditor, oops } from './OfficePeople'
 import { hasGifts, waitingFor, YourGiftsTab } from './OfficeGifts'
-import { Decorate, DecorateEntry, onlyOnce } from './OfficeDecorate'
+import { Decorate, DecorateEntry, onlyOnce, useMoving } from './OfficeDecorate'
 import { CarShop, Cup, GearShop, Price, Tabs } from './OfficeShops'
 import '../office/screens.css'
 import { useOffice } from './officePanels'
@@ -55,17 +56,18 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
   const whose = hand.id ? state.items.find((i) => i.id === hand.id)?.worker : undefined
   const owner = whose === YOU ? 'Your desk' : whose && `${state.workers.find((w) => w.id === whose)?.name ?? 'Somebody'}’s desk`
   const poor = !hand.id && item.price > state.funds
+  const moving = useMoving()
   return (
     <div className="o-hand">
       <ItemPic item={item} tint={hand.tint} turn={hand.turn} box={[96, 84]} />
       <div>
         <div className="o-row spread"><h3 className="o-text">{owner || item.name}</h3>{!hand.id && <Price n={item.price} funds={state.funds} />}</div>
-        {poor ? <p className="o-bad">There’s only {amountText(state.funds)} in the safe.</p> : <p className="o-dim">{hand.id ? 'Click where it should go.' : 'Click a free spot in the office to buy it. Hold Shift to place several.'}</p>}
-        <Variants label="Colour" by="tint" item={item} tint={hand.tint} turn={hand.turn} onPick={(tint) => onHand({ ...hand, tint })} />
+        {poor ? <p className="o-bad">There’s only {amountText(state.funds)} in the safe.</p> : <p className="o-dim">{moving ? `${DECORATE.wait.title}. ${DECORATE.wait.text}.` : hand.id ? 'Click where it should go.' : 'Click a free spot in the office to buy it. Hold Shift to place several.'}</p>}
+        {hand.id !== NOTES && <Variants label="Colour" by="tint" item={item} tint={hand.tint} turn={hand.turn} onPick={(tint) => onHand({ ...hand, tint })} />}
         <Variants label="Side" by="turn" item={item} tint={hand.tint} turn={hand.turn} onPick={(turn) => onHand({ ...hand, turn })} />
         <div className="o-row">
           {item.turns && <Btn icon="turn" title="Turn it with < and > (or R)" onClick={() => onHand({ ...hand, turn: turned(hand.item, hand.turn, 1) })}>Turn</Btn>}
-          {hand.id && !item.fixed && !owner && <Btn icon="coin" onClick={() => void api.office.sell(state.id, hand.id!).then(() => onHand(null)).catch(oops)}>Sell for {amountText(item.price * SELL)}</Btn>}
+          {hand.id && !item.fixed && !owner && hand.id !== NOTES && <Btn icon="coin" onClick={() => void api.office.sell(state.id, hand.id!).then(() => onHand(null)).catch(oops)}>Sell for {amountText(item.price * SELL)}</Btn>}
           <Btn onClick={() => onHand(null)}>Put back</Btn>
         </div>
       </div>
@@ -398,7 +400,7 @@ function Drawer({ jobs, state, onJob }: { jobs: Job[]; state: OfficeState; onJob
   )
 }
 
-function dateOf(at: number): string {
+export function dateOf(at: number): string {
   const back = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
   return back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 }

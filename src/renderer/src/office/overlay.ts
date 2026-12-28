@@ -1,8 +1,9 @@
 /** The parts of the furniture that move or shine: screens, fish, clock hands, water, lights. Drawn over the sprites each frame. */
-import type { Job, LookSpec, Placed, Worker } from '../../../shared/office'
+import { NOTES, type Job, type LookSpec, type Placed, type Worker } from '../../../shared/office'
 import type { Season } from '../../../shared/season'
 import { C, outline, paint } from '../room/art'
 import { drawText, fontText, textWidth, wrap } from '../room/font'
+import { drawCabinet } from './cabinet'
 import { BOARD_AT, boardFrame, boardPanel, drawerFront } from './furniture'
 import { portrait, TOPS } from './people'
 import { LAMPS, LIVE } from './furniture-more'
@@ -42,6 +43,8 @@ export interface Scene {
   /** What the 3D printer makes, and how far it is. */
   print: { k: number; seed: number } | null
   net: Net
+  /** How full the drawer with everybody's notes is: 0 empty, from 1 on it overflows. */
+  notes: number
 }
 
 /** The studio's name on its neon sign. */
@@ -148,6 +151,7 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
       if (on) r(g, x + 6 + (f % 5), y + 6, 1, 1, '#ffffff')
       break
     }
+    case 'cabinet': if (p.id === NOTES) drawCabinet(g, x, y, s.notes >= 1 ? 4 : (Math.ceil(s.notes * 3) as 0 | 1 | 2 | 3)); break
     case 'server': {
       const speed = 0.7 + s.busy * 2.4
       for (let i = 0; i < 7; i++) for (let j = 0; j < 2; j++) if ((Math.floor(k * speed * (1 + ((i * 3 + j) % 4) * 0.4)) + i * 5 + j * 3) % 3) r(g, x + 8 + j * 2, y + 5 + i * 5, 1, 1, i === 3 && s.busy ? '#ffc94a' : '#5fe39a')

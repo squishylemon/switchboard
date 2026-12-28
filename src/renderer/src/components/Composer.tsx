@@ -14,6 +14,7 @@ import { accountColor, basename, fmtPct, isLimited, usageScore } from '../util'
 import { stopSpeaking } from '../voice'
 import { pickMode } from './BypassAsk'
 import { ContinueCard } from './Continuing'
+import { MessageQueue } from './MessageQueue'
 import { CONNECTOR_STATUS } from './ExtensionsTab'
 import { Dropdown, MenuHeading, MenuItem, MenuSeparator, SubMenu } from './Menu'
 import { useSlashMenu } from './SlashMenu'
@@ -454,47 +455,6 @@ function AttachmentChip({ a, onRemove, onOpen }: { a: PendingAttachment; onRemov
   )
 }
 
-/** Messages written while Claude was working. Each sends when the turn ends, or now on request. */
-function QueuedMessages({ sessionKey, busy }: { sessionKey: string; busy: boolean }) {
-  const queue = useApp((s) => s.queues[sessionKey])
-  const limited = useApp((s) => !!s.runtimes[sessionKey]?.continuing)
-  if (!queue?.length) return null
-  return (
-    <div className="queue" aria-label="Queued messages">
-      {queue.map((m, i) => {
-        const files = m.attachments.length
-        return (
-          <div key={m.id} className="queued">
-            <div className="queued-body">
-              <div className="queued-text">{m.text || `${files} ${files === 1 ? 'attachment' : 'attachments'}`}</div>
-              <div className="queued-meta">
-                {m.sending ? (
-                  'Sending…'
-                ) : (
-                  <>
-                    {i > 0 ? 'Queued. ' : busy ? 'Sends when Claude finishes. ' : limited ? 'Sends after Claude has continued. ' : 'Queued. '}
-                    {m.text && files > 0 && `${files} ${files === 1 ? 'attachment' : 'attachments'}. `}
-                    <button
-                      className="link-btn"
-                      onClick={() => useApp.getState().sendQueued(sessionKey, m.id, true)}
-                      title={busy ? 'Give this to Claude now; it reads it at its next step' : 'Send this now'}
-                    >
-                      You can send now
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <button className="icon-btn" aria-label="Remove queued message" title="Remove" disabled={m.sending} onClick={() => useApp.getState().removeQueued(sessionKey, m.id)}>
-              <X size={14} />
-            </button>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
 interface ComposerProps {
   sessionKey: string
   /** On a project's page: the project new sessions go in. */
@@ -512,7 +472,10 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
   const voice = useApp((s) => s.settings?.voice)
   const locked = useApp((s) => !!(s.runtimes[sessionKey]?.outside || s.sessions.find((x) => x.id === sessionKey)?.outside))
-  const [sending, setSending] = useState(false)
+  // The box stays when another session is opened, and that one isn't sending.
+  const [sendingIn, setSendingIn] = useState<string | null>(null)
+  const sending = sendingIn === sessionKey
+  const checking = useApp((s) => (sessionKey.startsWith(NEW_SESSION) ? sending && !!s.checkingUsage[''] : !!s.checkingUsage[sessionKey]))
   const [reading, setReading] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [lightbox, setLightbox] = useState<string | null>(null)
@@ -615,20 +578,14 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
       }
       return
     }
-    if (busy) {
-      // Claude is mid-turn: hold the message and send it when the turn finishes.
-      useApp.getState().enqueue(sessionKey, draft.text.trim(), draft.attachments)
-      useApp.getState().setDraft(sessionKey, { text: '', attachments: [] })
-      return
-    }
-    setSending(true)
+    setSendingIn(sessionKey)
     try {
       await useApp.getState().send(draft.text.trim(), draft.attachments)
       useApp.getState().setDraft(sessionKey, { text: '', attachments: [] })
     } catch {
       /* the toast says why */
     } finally {
-      setSending(false)
+      setSendingIn((key) => (key === sessionKey ? null : key))
     }
   }
 
@@ -642,7 +599,8 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
   return (
     <div className="composer-area">
       <ContinueCard key={sessionKey} sessionId={sessionKey} />
-      <QueuedMessages sessionKey={sessionKey} busy={busy} />
+      <MessageQueue key={`queue-${sessionKey}`} sessionId={sessionKey} busy={busy} />
+      {checking && <p className="composer-note" role="status"><LoaderCircle size={13} className="spin" aria-hidden /> Checking usage…</p>}
       <div className="composer">
         {slash.menu}
         {(draft.attachments.length > 0 || reading > 0) && (
@@ -674,6 +632,7 @@ export const Composer = memo(function Composer({ sessionKey, projectId, cwd, bus
           <textarea
             ref={ta}
             value={draft.text}
+            readOnly={sending}
             rows={1}
             placeholder={busy ? 'Claude is working. You can write your next message.' : placeholder}
             aria-label="Message"

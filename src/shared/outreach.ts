@@ -132,6 +132,8 @@ export interface ChannelInfo {
   name: string
   /** Where the settings list it. */
   group: 'code' | 'social' | 'blog' | 'chat' | 'video' | 'games' | 'community'
+  /** A devlog belongs there, by its rules and by what people read there. */
+  devlog?: boolean
   /**
    * - token: an API key or access token.
    * - webhook: a secret address.
@@ -163,6 +165,8 @@ export interface ChannelInfo {
   format: 'markdown' | 'plain' | 'html' | 'bbcode'
   options?: ChannelOption[]
   files?: ChannelFiles[]
+  /** By hand: a post there needs a picture or video, which the user adds on its page. */
+  needsPicture?: boolean
   /** What works there and what its rules forbid, for whoever writes the text. */
   rules?: string
   /**
@@ -334,8 +338,29 @@ export interface DraftInput {
   files: DraftFile[]
 }
 
+/** An update says that there's a new version. */
+export type GroupKind = 'update' | 'devlog'
+
+/** What a post for many channels says, in Markdown, before each channel got its own form of it. */
+export interface GroupText {
+  title: string
+  body: string
+  /** The same in short, for channels where the body is too long. */
+  short: string | null
+}
+
+/** A group as it's kept: the texts, and what each channel does without. */
+export interface GroupPost extends GroupText {
+  /** The paths of all pictures it was made with, also those no channel takes. */
+  pictures?: string[]
+  /** Per channel: why some of them don't go there, when it takes pictures at all. */
+  without?: Record<string, string>
+}
+
 export interface Draft extends DraftInput {
   id: string
+  /** One post for many channels: every draft of it has the same id here. One approval sends them all (api.outreach.approveGroup). */
+  group?: { id: string; kind: GroupKind }
   /** One higher with every change. */
   version: number
   /** How often what it says was changed. (`version` also counts approvals that were taken back.) */
@@ -352,6 +377,8 @@ export interface Draft extends DraftInput {
   reason: string | null
   /** What the user should look at before approving: an e-mail address, a path on this computer and so on. */
   warnings: string[]
+  /** Of these, the ones about what only this one of a group says. Without a group: not there. */
+  ownWarnings?: string[]
   /**
    * A fingerprint of this draft, its version and everything that would go out, and of the account and
    * place it would go to. Null while it can't be approved, for example because the channel isn't
@@ -519,6 +546,8 @@ export interface OutreachState {
   items: Item[]
   /** Newest first. */
   drafts: Draft[]
+  /** The texts of the posts for many channels, by Draft.group.id: what api.outreach.editGroup changes. */
+  groups: Record<string, GroupPost>
   /** Newest first. */
   reports: ProblemReport[]
   /** The user paused them: no report gets a session until they go on. */
@@ -531,9 +560,9 @@ export interface OutreachState {
 export type OutreachTask = 'answer' | 'devlog' | 'video' | 'release'
 export const OUTREACH_TASKS: Record<OutreachTask, { role: Role; label: string; text: string }> = {
   answer: { role: 'support', label: 'Draft replies to new comments', text: 'Ask the Support specialist to look at new comments and issues, draft replies where one is needed, and file a report for each real problem.' },
-  devlog: { role: 'marketing', label: 'Write a devlog about the latest work', text: 'Ask the Marketer to write a devlog post about the latest finished work, without making a video, and to save a draft for each connected channel it fits.' },
+  devlog: { role: 'marketing', label: 'Write a devlog about the latest work', text: 'Ask the Marketer to write a devlog post about the latest finished work, without making a video, and to save it as one post for all channels that suit devlogs.' },
   video: { role: 'marketing', label: 'Make a devlog video', text: 'Ask the Marketer to make a devlog video about the latest finished work, and to save a draft for each connected channel that takes videos.' },
-  release: { role: 'marketing', label: 'Write about the latest release', text: 'Ask the Marketer to write an announcement of the latest release, and to save a draft for each connected channel it fits.' }
+  release: { role: 'marketing', label: 'Write about the latest release', text: 'Ask the Marketer to write an announcement of the latest release, and to save it as one post for all channels.' }
 }
 
 /** Whether a draft can be changed. That takes back an approval, and brings a rejected or failed one back. */

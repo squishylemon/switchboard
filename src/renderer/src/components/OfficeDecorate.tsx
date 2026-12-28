@@ -39,18 +39,24 @@ export function onlyOnce(): void {
   window.addEventListener('click', next, true)
 }
 
-/** The way in, and the way back. */
-export function DecorateEntry({ state, onOpen }: { state: OfficeState; onOpen: () => void }) {
-  const { arranged } = state
+/** Whether the movers are at it. The sim doesn't tell, so this has a look now and then. */
+export function useMoving(at?: number): boolean {
   const { sim } = useOffice()
-  /** The movers are at it. The sim doesn't tell, so this has a look now and then. */
   const [moving, setMoving] = useState(!!sim?.acting)
   useEffect(() => {
     const look = () => setMoving(!!sim?.acting)
     look()
     const t = setInterval(look, 300)
     return () => clearInterval(t)
-  }, [sim, arranged?.at])
+  }, [sim, at])
+  return moving
+}
+
+/** The way in, and the way back. */
+export function DecorateEntry({ state, onOpen }: { state: OfficeState; onOpen: () => void }) {
+  const { arranged } = state
+  const { sim } = useOffice()
+  const moving = useMoving(arranged?.at)
   const undo = () => api.office.undoArrange(state.id).then((n) => useApp.getState().showToast(n ? fill(DECORATE.undo.done, { n: amountText(n) }) : DECORATE.undo.doneFree, 'info')).catch(oops)
   const ask = arranged && [DECORATE.undo.ask, arranged.cost ? fill(DECORATE.undo.refund, { n: amountText(arranged.cost) }) : DECORATE.undo.free, DECORATE.undo.rest].join(' ')
   return (
@@ -58,7 +64,7 @@ export function DecorateEntry({ state, onOpen }: { state: OfficeState; onOpen: (
       {moving && (
         <div className="o-row spread">
           <span className="o-dim">Heave & Niece are at work.</span>
-          <Btn onClick={() => { sim?.finish(); setMoving(false) }}>Finish now</Btn>
+          <Btn onClick={() => sim?.finish()}>Finish now</Btn>
         </div>
       )}
       <div className="o-row">

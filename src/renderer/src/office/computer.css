@@ -1,0 +1,111 @@
+/*
+ * The player's own computer (OfficeComputer.tsx): the monitor and its taskbar, the desktop, and Requests.
+ * The monitor and the desktop are the office's pixels. Requests looks like Hallway (screens.css): a program,
+ * in the app's normal type, because what's in it has to be read.
+ */
+.pc { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; margin: 0 4px 4px; padding: 10px 8px 0; overflow: hidden; }
+.pc-monitor { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; padding: 7px; background: #262a35; box-shadow: 0 0 0 var(--px) #12141b, inset 0 var(--px) 0 #434a5c; }
+.pc-screen { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--paper); }
+.pc-stand { flex: none; width: 74px; height: 14px; background: linear-gradient(90deg, transparent 22px, #343a49 22px 52px, transparent 52px) 0 0 / 100% 9px no-repeat, linear-gradient(#262a35, #262a35) 0 9px / 100% 5px no-repeat; }
+.pc-things { flex: none; display: flex; align-items: center; gap: 12px; height: 46px; }
+@container office (max-height: 620px) { .pc-things { display: none; } .pc-stand { display: none; } .pc { margin: 0; padding: 2px; } .pc-monitor { padding: 4px; } }
+
+.pc-bar { flex: none; container: pcbar / inline-size; display: flex; align-items: stretch; gap: 2px; height: 38px; padding-top: 3px; color: #fff6dc; }
+.pc-bar button { position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 42px; padding: 0 8px; border: 0; background: #343a49; box-shadow: inset 0 var(--px) 0 #4b5367; }
+.pc-bar button:hover { background: #434a5c; }
+.pc-bar button[aria-current] { background: #5a6480; box-shadow: inset 0 calc(-1 * var(--px)) 0 #f6c945; }
+.pc-bar button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.pc-bar button > span { display: none; font-size: 12px; }
+.pc-bar time { margin-left: auto; align-self: center; padding: 0 6px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container pcbar (min-width: 620px) { .pc-bar button > span { display: inline; } .pc-bar .pc-count { position: static; } }
+@container pcbar (max-width: 330px) { .pc-bar time { display: none; } .pc-bar button { flex: 1; min-width: 0; padding: 0; } }
+.pc-count { position: absolute; top: 1px; right: 1px; min-width: 16px; padding: 0 4px; background: #a3302a; color: #fff; font: 700 11px/16px var(--font-ui); text-align: center; box-shadow: 0 0 0 1px #3a1c14; }
+
+/* The desktop */
+.pc-desktop { position: relative; flex: 1; min-height: 0; overflow: hidden auto; }
+.pc-desktop > canvas { position: absolute; top: 0; left: 0; image-rendering: pixelated; }
+.pc-desktop ul { position: relative; display: grid; grid-template-columns: repeat(auto-fill, 92px); gap: 10px 6px; padding: 12px; }
+.pc-desktop button { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: 8px 2px 6px; border: 0; background: none; }
+.pc-desktop button:hover { background: rgba(255, 246, 220, 0.24); }
+.pc-desktop button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; box-shadow: 0 0 0 2px var(--control); }
+.pc-icon { position: relative; display: grid; place-items: center; }
+.pc-desktop .pc-count { top: -4px; right: -4px; min-width: 20px; font-size: 12px; line-height: 20px; }
+.pc-desktop .o-text { padding: 3px 5px; background: #262a35; color: #fff6dc; }
+
+/* Requests */
+.rq { --warn: #8a5a10; --warn-soft: #f6e8c8; }
+.rq-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rq-list { flex: none; display: flex; overflow: auto hidden; background: #efe9f2; box-shadow: inset 0 -1px 0 var(--border); }
+.rq-list button { flex: none; display: flex; align-items: center; gap: 8px; max-width: 190px; padding: 4px 8px 5px 4px; border: 0; background: none; text-align: left; }
+.rq-list button:hover { background: #e4dbea; }
+.rq-list button[aria-current] { background: var(--bg); box-shadow: inset 0 -3px 0 var(--accent); }
+.rq-list button:focus-visible { outline-offset: -2px; }
+.rq-list .hw-who { display: block; }
+.rq :is(.rq-list, .rq-from) .o-face { width: 32px !important; height: auto !important; margin: 2px; outline-width: 1px; }
+.rq-page { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; }
+.rq-page:focus { outline: none; }
+.rq-page:focus-visible .perm-headline { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.rq-from { display: flex; align-items: center; gap: 8px; }
+.rq-who { flex: 1; min-width: 0; }
+.rq-who > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rq-who > span { font-size: 12px; color: var(--muted); }
+.rq-n { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* The card of the conversation, without its frame: the program is its frame */
+.rq .perm-dock { max-width: 1100px; min-height: 100%; max-height: none; margin: 0 auto; padding: 10px 14px 0; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; animation: none; }
+.rq .perm-dock.outside { box-shadow: inset 0 0 0 2px var(--danger); }
+.rq .perm-dock-wrap { width: 100%; margin: 0; }
+.rq :is(.perm-body .code-scroll, .perm-body .tool-pre) { max-height: max(120px, 42cqh); }
+.rq .plan-body { max-height: max(140px, 50cqh); }
+/* The buttons are in reach however long the request is. */
+.rq .perm-actions { position: sticky; bottom: 0; z-index: 2; margin: auto -14px 0; padding: 9px 14px; background: var(--surface); box-shadow: 0 -1px 0 var(--border); }
+.rq .perm-links { padding-bottom: 10px; }
+.rq-more { padding: 8px 14px 12px !important; font-size: 12px; color: var(--muted); }
+.rq-none { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 34ch; padding: 20px 12px; text-align: center; color: var(--muted); outline: none; }
+.rq-none b { color: var(--text); }
+@container hw (min-width: 640px) {
+  .rq-body { flex-direction: row; }
+  .rq-list { flex-direction: column; width: 210px; overflow: hidden auto; box-shadow: inset -1px 0 0 var(--border); }
+  .rq-list button { max-width: none; }
+  .rq-list button[aria-current] { box-shadow: inset 3px 0 0 var(--accent); }
+}
+
+/* Somebody waits for a permission */
+.o-call { max-width: min(430px, 100%); margin-left: 206px; animation: o-rise 0.2s ease-out; }
+.with-panel .o-call, .snug .o-call { margin-left: 72px; max-width: min(430px, 100% - 72px); }
+.o-call button { --f: var(--f-slot-on); --s: 3; display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 5px; border: calc(3 * var(--px)) solid transparent; border-image: var(--f) 3 fill / calc(3 * var(--px)); background: none; image-rendering: pixelated; text-align: left; }
+.o-call button:hover .o-call-go { background: #3f7a3b; }
+.o-call-icon { position: relative; flex: none; padding: 1px 8px 1px 0; }
+.o-call .pc-count { top: -4px; right: -1px; }
+.o-call-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.o-call-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.o-call-text > span { font-size: 12px; color: var(--ink2); }
+.o-call-go { flex: none; padding: 6px 9px; background: #37693a; color: #fff6dc; }
+/* Where the panel leaves no room beside it, it's in there. */
+.o-panel > .o-call { flex: none; max-width: none; margin: 0 4px 4px; }
+
+/* Lines of a wide panel stay short enough to read. The shops have more to put side by side. */
+.o-panel { --page: 960px; }
+.o-panel:has(.o-shop, .o-pieces) { --page: 1500px; }
+.o-panel :is(.o-scroll, .o-tabs, .o-id) { padding-inline: max(12px, 50% - var(--page) / 2); }
+.o-panel .o-tabs { padding-inline: max(10px, 50% - var(--page) / 2); }
+
+/* The panel's left edge can be dragged */
+.o-grip { position: absolute; z-index: 5; top: 0; bottom: 0; left: calc(-7 * var(--px)); width: calc(8 * var(--px)); cursor: ew-resize; touch-action: none; outline: none; }
+.o-grip::after { content: ''; position: absolute; top: 50%; left: calc(2 * var(--px)); width: calc(3 * var(--px)); height: calc(20 * var(--px)); transform: translateY(-50%); background: repeating-linear-gradient(#ffe0a8 0 var(--px), #6b3a22 var(--px) calc(2 * var(--px)), transparent calc(2 * var(--px)) calc(4 * var(--px))); }
+.o-grip:hover::after, .o-grip.on::after { background: repeating-linear-gradient(#fff6dc 0 var(--px), #3a1c14 var(--px) calc(2 * var(--px)), #cf8f54 calc(2 * var(--px)) calc(4 * var(--px))); }
+.o-grip:focus-visible { box-shadow: inset 0 0 0 2px #fff, 0 0 0 2px var(--control); }
+
+@media (prefers-reduced-motion: reduce) { .o-call { animation: none; } }
+/* With little height, what's asked for comes first: the rest gets small, but stays. */
+@container office (max-height: 480px) {
+  .rq-list button { padding: 2px 4px 4px 2px; }
+  .rq :is(.rq-list, .rq-from) .o-face { width: 24px !important; }
+  .rq .perm-dock { gap: 5px; padding-top: 5px; }
+  .rq .perm-actions { flex-wrap: nowrap; padding-block: 5px; }
+  .rq .perm-actions .btn { flex: none; }
+  .rq .perm-actions:has(> :nth-child(4)) { flex-wrap: wrap; }
+  .rq .perm-feedback { min-width: 90px; }
+  .rq-who > * { display: inline; }
+  .rq-who > span { margin-left: 8px; }
+}
+@container hw (max-width: 420px) { @container office (max-height: 480px) { .rq-list .hw-who { display: none; } } }

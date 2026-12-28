@@ -4,9 +4,10 @@ import { APP_ID, APP_NAME, LITE } from '../shared/edition'
 import { OUTSIDE, toolSummary } from '../shared/tools'
 import { existsSync } from 'node:fs'
 import { connectorLabel, toolLabel } from '../shared/connectors'
-import type { Candidate } from '../shared/office'
-import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type Settings } from '../shared/types'
+import type { Candidate, NotesAsk } from '../shared/office'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type TaskShell, type Settings } from '../shared/types'
 import { AccountManager } from './accounts'
+import { endAllProcesses } from './cli'
 import { emit } from './events'
 import { Extensions } from './extensions'
 import { allLogs, log } from './log'
@@ -27,6 +28,7 @@ import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { openSplash } from './splash'
 import { store } from './store'
+import { shells } from './tasks'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
 import { Updater } from './updater'
@@ -138,10 +140,11 @@ accounts.onModels = (m) => {
 // mid-turn and long jobs fail. The screen can still turn off.
 let awakeBlocker: number | null = null
 function updateKeepAwake(working: boolean): void {
-  const want = working && store.data.settings.keepAwake
+  const { keepAwake, keepAwakeWaiting } = store.data.settings
+  const want = (working && keepAwake) || (keepAwakeWaiting && (working || runner.anyWaiting()))
   if (want && awakeBlocker === null) {
     awakeBlocker = powerSaveBlocker.start('prevent-app-suspension')
-    log({ kind: 'info', summary: 'Keeping the computer awake while Claude works' })
+    log({ kind: 'info', summary: `Keeping the computer awake while ${working ? 'Claude works' : 'messages wait'}` })
   } else if (!want && awakeBlocker !== null) {
     powerSaveBlocker.stop(awakeBlocker)
     awakeBlocker = null
@@ -184,6 +187,7 @@ let mainWindow: BrowserWindow | null = null
 let opened = false
 
 app.on('second-instance', (_e, _argv, _cwd, other) => {
+  if (closing) return void (openAgain = true)
   if (opened && !mainWindow) return createWindow(true)
   const win = opened ? mainWindow : BrowserWindow.getAllWindows().find((w) => w.isVisible())
   if (!win) return
@@ -338,6 +342,8 @@ function registerOffice(offices: Offices): void {
   on('forget', (o, id: string, feedbackId: string) => o.forget(id, feedbackId))
   on('thoughts', (o, id: string) => o.thoughtsOf(id))
   on('papers', (o, id: string) => o.filePapers(id))
+  on('drawer', (o, ask: NotesAsk) => o.drawer(ask))
+  on('tidyDrawer', (o) => o.tidyDrawer())
   on('job', (o, id: string) => o.job(id))
   on('did', (o, id: string, gives: Parameters<Office['did']>[1]) => o.did(id, gives))
   on('collect', (o) => o.collect())
@@ -379,7 +385,7 @@ function registerOutreach(outreach: Outreach, offices: Offices): void {
     if (!Object.hasOwn(OUTREACH_TASKS, task)) throw new Error('Switchboard doesn’t know this task.')
     const { role, text } = OUTREACH_TASKS[task]
     if (!offices.staffed(project, role)) throw new Error(`Hire a ${role === 'marketing' ? 'Marketer' : 'Support specialist'} for this project’s studio first.`)
-    return runner.send({ sessionId: null, cwd: how.cwd, model: how.model, effort: how.effort, permissionMode: how.permissionMode, accountId: how.accountId, fast: how.fast, text, attachments: [], projectId: project, office: true })
+    return runner.submit({ sessionId: null, cwd: how.cwd, model: how.model, effort: how.effort, permissionMode: how.permissionMode, accountId: how.accountId, fast: how.fast, text, attachments: [], projectId: project, office: true })
   })
   handle('outreach:stop', (on: boolean) => outreach.stop(on === true))
   handle('outreach:page', (channel: string) => outreach.page(channel))
@@ -400,6 +406,10 @@ function registerOutreach(outreach: Outreach, offices: Offices): void {
   on('files', (o, id: string) => o.files(id))
   on('edit', (o, ...a: Parameters<typeof o.edit>) => o.edit(...a))
   on('approve', (o, id: string, stamp: string) => o.approve(id, stamp))
+  on('addGroup', (o, post: Parameters<typeof o.addGroup>[0]) => o.addGroup(post))
+  on('approveGroup', (o, ...a: Parameters<typeof o.approveGroup>) => o.approveGroup(...a))
+  on('leaveOut', (o, id: string) => o.leaveOut(id))
+  on('editGroup', (o, ...a: Parameters<typeof o.editGroup>) => o.editGroup(...a))
   on('reject', (o, id: string, reason: string) => o.reject(id, reason))
   on('remove', (o, id: string) => o.remove(id))
   on('hand', (o, ...a: Parameters<typeof o.hand>) => o.hand(...a))
@@ -436,7 +446,8 @@ function registerIpc(): void {
     if (patch.usagePollMinutes !== undefined) accounts.startPolling()
     if (patch.autoAllow) runner.applyAutoAllowToPending()
     if (patch.autoContinue === false) runner.cancelContinuing()
-    if (patch.keepAwake !== undefined) updateKeepAwake(runner.anyWorking())
+    else if (patch.autoContinue) runner.resumeAfterLimits()
+    if (patch.keepAwake !== undefined || patch.keepAwakeWaiting !== undefined) updateKeepAwake(runner.anyWorking())
     if (patch.updateChannel !== undefined && patch.updateChannel !== before.updateChannel) updater.setChannel(patch.updateChannel)
     if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
     if (patch.autoUpdateClaude !== undefined && patch.autoUpdateClaude !== before.autoUpdateClaude) scheduleClaudeUpdates()
@@ -477,15 +488,23 @@ function registerIpc(): void {
   handle('accounts:unlockReset', (id: string) => accounts.unlockReset(id))
   handle('accounts:refresh', (id?: string) => (id ? accounts.refresh(id) : accounts.refreshAll()))
 
-  handle('sessions:list', () => listSessions())
+  handle('sessions:list', () => runner.sessions())
   handle('sessions:load', (id: string) => loadTranscript(id))
   handle('sessions:loadAgent', (id: string, toolUseId: string) => loadAgentTranscript(id, toolUseId))
   handle('sessions:stopAgent', (id: string, toolUseId: string) => runner.stopAgent(id, toolUseId))
   handle('sessions:send', (req: SendRequest) => {
     store.data.settings.lastCwd = req.cwd
     store.save()
-    return runner.send(req)
+    return runner.submit(req)
   })
+  handle('queue:list', () => runner.queues())
+  handle('queue:edit', (sid: string, id: string, text: string) => runner.editQueued(sid, id, String(text)))
+  handle('queue:editing', (id: string, on: boolean) => runner.editingQueued(id, on))
+  handle('queue:move', (sid: string, id: string, delta: number) => runner.moveQueued(sid, id, delta))
+  handle('queue:remove', (sid: string, id: string) => runner.removeQueued(sid, id))
+  handle('queue:send', (sid: string, id: string) => runner.sendQueued(sid, id))
+  handle('queue:pause', (sid: string) => runner.pauseQueue(sid))
+  handle('queue:resume', (sid: string) => runner.resumeQueue(sid))
   handle('sessions:interrupt', (id: string) => runner.interrupt(id))
   handle('sessions:prefs', (id: string, patch: Partial<SessionPrefs>) => runner.setPrefs(id, patch))
   handle('sessions:continueNow', (id: string) => runner.continueNow(id))
@@ -521,6 +540,21 @@ function registerIpc(): void {
 
   handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
+  handle('tasks:list', () => runner.tasks.list())
+  handle('tasks:output', (id: string) => runner.tasks.output(id))
+  handle('tasks:stop', (id: string) => runner.tasks.stop(id))
+  handle('tasks:shells', (sessionId: string) => runner.tasks.shells(sessionId))
+  // These run what the user typed, so only the page of the main window itself may ask. The folder isn't its to say.
+  const byUser = (channel: string, fn: (...args: any[]) => unknown) => ipcMain.handle(channel, async (e, ...args) => {
+    try {
+      if (!mainWindow || e.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Only the main window can start a command.')
+      return { ok: true, value: await fn(...args) }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+  })
+  byUser('tasks:run', (sessionId: string, shell: TaskShell, command: string) => runner.tasks.run(sessionId, shell, command))
+  byUser('tasks:change', (id: string, command: string) => runner.tasks.change(id, command))
   handle('dialog:folder', async (defaultPath?: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const r = await dialog.showOpenDialog(win, {
@@ -602,6 +636,8 @@ app.whenReady().then(async () => {
   accounts.resumeResets()
   if (claudePath) accounts.refreshAll()
   accounts.startPolling()
+  // Something may have waited while Switchboard was closed.
+  updateKeepAwake(runner.anyWorking())
   setTimeout(() => runner.startContinuing(), 10_000)
   void outreach?.start()
   videos?.start()
@@ -622,6 +658,23 @@ app.on('before-quit', () => {
   videos?.stop(true)
   runner.shutdown()
   store.flush()
+})
+
+/** The windows are gone, and the CLI processes are ending. */
+let closing = false
+/** It was started again in the meantime. */
+let openAgain = false
+app.on('will-quit', (e) => {
+  e.preventDefault()
+  if (closing) return
+  closing = true
+  void Promise.race([endAllProcesses(shells(dataDir()).bash), new Promise((r) => setTimeout(r, 10_000))])
+    .catch((err) => log({ kind: 'error', summary: `Closing: ${(err as Error).message}` }))
+    .then(() => {
+      store.flush()
+      if (openAgain) app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined)
+    })
+    .finally(() => app.exit())
 })
 
 app.on('window-all-closed', () => {

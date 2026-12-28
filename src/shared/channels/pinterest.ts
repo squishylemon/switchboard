@@ -25,6 +25,7 @@ export default {
   ai: { how: 'field', option: 'ai' },
   max: { post: { title: 100, body: 800 } },
   format: 'plain',
+  needsPicture: true,
   options: [
     { key: 'ai', label: 'The picture or video was made or changed with AI', help: 'Then turn on “Mark as AI-Modified” when you make the Pin', kinds: ['post'], type: 'switch' },
     { key: 'link', label: 'Link', help: 'Where the Pin leads to', kinds: ['post'], type: 'text', optional: true }

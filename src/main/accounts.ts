@@ -4,7 +4,7 @@ import {
   copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync
 } from 'node:fs'
 import { uptime } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { Account, AccountUsage, AccountView, ModelOption, RateWindow, ResetOutcome, ResetStep, UsageNotice, UsageReset } from '../shared/types'
 import { ClaudeProcess, endProcesses, settingsFile } from './cli'
 import { emit } from './events'
@@ -358,16 +358,47 @@ const resetFolders = (): string => join(dataDir(), 'free-reset')
 
 /** Delete the empty folders of terminals that were closed. Windows doesn't let go of one that's still open. */
 function tidyResets(): void {
-  if (!existsSync(resetFolders())) return
-  const used = Object.values(store.data.resetting).filter((r) => !r.closed).map((r) => r.folder)
-  for (const f of readdirSync(resetFolders(), { withFileTypes: true })) {
-    if (!f.isDirectory() || !/^[0-9a-f]{8}$/.test(f.name) || used.includes(f.name)) continue
+  try {
+    if (!existsSync(resetFolders())) return
+    const used = Object.values(store.data.resetting).filter((r) => !r.closed).map((r) => r.folder)
+    for (const f of readdirSync(resetFolders(), { withFileTypes: true })) {
+      if (!f.isDirectory() || !/^[0-9a-f]{8}$/.test(f.name) || used.includes(f.name)) continue
+      try {
+        rmdirSync(join(resetFolders(), f.name))
+      } catch {
+        /* open, or something is in it */
+      }
+    }
+  } catch {
+    /* It isn't a folder, or can't be read. Tidying up must not keep a reset from being settled. */
+  }
+}
+
+/**
+ * The folder at or above free-reset that the account trusts already, or null. Claude Code asks nothing about
+ * a folder below a trusted one, and then its first question is the one about the reset, with Yes selected.
+ */
+function trustedAbove(accountDir: string): string | null {
+  const name = (path: string): string => resolve(path).toLowerCase()
+  let trusted: Set<string>
+  try {
+    const projects = JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8')).projects ?? {}
+    trusted = new Set(Object.keys(projects).filter((p) => projects[p]?.hasTrustDialogAccepted).map(name))
+  } catch {
+    return null
+  }
+  const starts = [resetFolders()]
+  // Behind a link, Claude Code may know the folder by its real path.
+  for (const real of [() => realpathSync.native(resetFolders()), () => join(realpathSync.native(dataDir()), 'free-reset')]) {
     try {
-      rmdirSync(join(resetFolders(), f.name))
+      starts.push(real())
     } catch {
-      /* open, or something is in it */
+      /* not there yet */
     }
   }
+  for (const start of starts)
+    for (let dir = resolve(start), last = ''; dir !== last; last = dir, dir = dirname(dir)) if (trusted.has(name(dir))) return dir
+  return null
 }
 
 /** What waits for a terminal to be closed. */
@@ -563,6 +594,8 @@ export class AccountManager {
     }
     if (this.logins.has(id)) throw new Error(`Finish signing in to “${acc.label}” first.`)
     if (!sameEmail(acc.email, signedInAs(acc.dir))) throw new Error(`“${acc.label}” is now signed in with another Claude account than the one shown here. Claude Code wasn’t opened, and no reset was used. Press Refresh to see which account it is, then try again.`)
+    const trusted = trustedAbove(acc.dir)
+    if (trusted) throw new Error(`“${acc.label}” already trusts the folder ${trusted}, so Claude Code would skip its question about the folder, and an Enter pressed too early could use a reset. Claude Code wasn’t opened, and no reset was used. Use the reset on claude.ai instead.`)
     const claude = this.requireClaude()
     const r: Resetting = { opened: Date.now(), up: uptime(), email, before: store.data.usage[id] ?? null }
     store.data.resetting[id] = r
@@ -890,6 +923,27 @@ export class AccountManager {
       store.save()
       this.broadcast()
     }
+  }
+
+  /** When an account was last asked because a message was to go out on it. */
+  private askedAt = new Map<string, number>()
+
+  /**
+   * Look whether accounts are still at their limit: a reset may have been used somewhere else. All at once, and
+   * not for longer than `patience`; what comes later still counts. Null when they were all asked just now.
+   */
+  recheck(ids: string[], patience = 8_000): Promise<unknown> | null {
+    const now = Date.now()
+    const due = ids.filter((id) => this.probing.has(id) || now - Math.max(store.data.usage[id]?.fetchedAt ?? 0, this.askedAt.get(id) ?? 0) > 30_000)
+    if (!due.length) return null
+    for (const id of due) this.askedAt.set(id, now)
+    const ask = async (id: string) => {
+      await this.refresh(id).catch(() => {})
+      const read = store.data.usage[id]?.fetchedAt ?? 0
+      // It answered from its copy, which may be from before the reset. Once that is too old, it asks Anthropic.
+      if (read < now && now - read < COPY_MS) setTimeout(() => void this.refresh(id).catch(() => {}), read + COPY_MS - now)
+    }
+    return Promise.race([Promise.all(due.map(ask)), new Promise((r) => setTimeout(r, patience))])
   }
 
   /** A reading of just now, unless that can't be had. */

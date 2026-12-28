@@ -2,16 +2,23 @@
 // To add one, set its `view` below. While that's null, OfficeView opens the closest thing there is.
 import { createContext, useContext, type ComponentType } from 'react'
 import type { Live, OfficeState } from '../../../shared/office'
+import type { PermissionRequest } from '../../../shared/types'
 import type { OfficeSim } from '../office/sim'
 import { ChatPanel } from './OfficeChat'
+import { DesktopPanel, RequestsPanel, type Program } from './OfficeComputer'
 import { TreePanel } from './OfficeGifts'
 import { NetPanel } from './OfficeNet'
+import { NotesPanel } from './OfficeNotes'
 import type { PersonTab } from './OfficePeople'
 import { OfficePortfolio } from './OfficePortfolio'
 import { OfficeRepo } from './OfficeRepo'
 
 export type Extra =
-  /** The player's computer, with the question that waits there: its requestId, or '' to just have a look. */
+  /** The player's computer, without a program. */
+  | { kind: 'desktop' }
+  /** Permissions, on that computer: the requestId of the one to start with. With '' it stays open when all are answered. */
+  | { kind: 'requests'; id: string }
+  /** The chat, on that computer, with the question that waits there: its requestId, or '' to just have a look. */
   | { kind: 'teams'; id: string }
   /** What somebody uses the network for: a worker, MANAGER or YOU. With RACK it's the rack up close, and `port` is whose port is chosen there. */
   | { kind: 'network'; id: string; port?: string }
@@ -21,30 +28,38 @@ export type Extra =
   | { kind: 'portfolio'; id: string }
   /** The Christmas presents: the player's own, and who still gets some. */
   | { kind: 'presents' }
+  /** Everybody's notes, in the drawer of the filing cabinet. */
+  | { kind: 'notes' }
 
 export interface ExtraProps<K extends Extra['kind']> {
   panel: Extract<Extra, { kind: K }>
   state: OfficeState
   live: Record<string, Live>
   sim: OfficeSim
+  /** Questions and requests from this studio's conversations, the oldest first. */
+  waiting: PermissionRequest[]
   /** Room for what's in it, in CSS pixels. */
   width: number
   onOpen: (p: Extra) => void
   onPerson: (id: string, tab?: PersonTab) => void
   onJob: (id: string) => void
+  /** Another program on the player's computer. */
+  onProgram: (p: Program) => void
   onClose: () => void
 }
 
 /** The id of the network rack, among those of people. */
 export const RACK = 'rack'
 
-/** `wide`: it can be made larger, with the button in its header. */
-export const EXTRAS: { [K in Extra['kind']]: { title: string; wide?: true; view: ComponentType<ExtraProps<K>> | null } } = {
-  teams: { title: 'Your computer', wide: true, view: ChatPanel },
-  network: { title: 'Network', wide: true, view: NetPanel },
-  repo: { title: 'Files', wide: true, view: OfficeRepo },
-  portfolio: { title: 'Portfolio', wide: true, view: OfficePortfolio },
-  presents: { title: 'Presents', view: TreePanel }
+export const EXTRAS: { [K in Extra['kind']]: { title: string; view: ComponentType<ExtraProps<K>> | null } } = {
+  desktop: { title: 'Your computer', view: DesktopPanel },
+  requests: { title: 'Requests', view: RequestsPanel },
+  teams: { title: 'Chat', view: ChatPanel },
+  network: { title: 'Network', view: NetPanel },
+  repo: { title: 'Files', view: OfficeRepo },
+  portfolio: { title: 'Portfolio', view: OfficePortfolio },
+  presents: { title: 'Presents', view: TreePanel },
+  notes: { title: 'Everybody’s notes', view: NotesPanel }
 }
 
 /** What components inside the office can reach without having it passed down. */
