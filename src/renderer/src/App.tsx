@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Bot, Building2, Gamepad2, LoaderCircle, MessageSquareText, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
-import { useApp, type View } from './state'
+import { Bot, Building2, LoaderCircle, MessageSquareText, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
+import { useApp, type View, useFormats } from './state'
 import { api } from './api'
 import { openTasks, useTasks } from './tasks'
 import { activeThemeId, applyTheme, findTheme, resolveTheme } from './theme'
@@ -12,10 +12,12 @@ import SettingsModal from './components/Settings'
 import ProjectDialog from './components/ProjectDialog'
 import WhatsNew from './components/WhatsNew'
 import { BypassAsk } from './components/BypassAsk'
+import { FolderAsk } from './components/FolderAsk'
 import { FieldMenus } from './components/FieldMenus'
 import { PermissionAlerts } from './components/PermissionCard'
 import { AnimatedNumber } from './components/AnimatedNumber'
 import { LITE } from '../../shared/edition'
+import { fmtNumber } from '../../shared/format'
 import { addUsage, emptyUsage, fmtTokensFine, usageByMessage, usageContext, usageTitle, usageTotal } from './util'
 
 // Switchboard Lite is built without it. (The constant itself, or the bundler puts it in after all.)
@@ -73,7 +75,7 @@ function SessionTokens({ sessionId }: { sessionId: string }) {
   return (
     <span
       className="topbar-tokens"
-      title={`${usageTitle(info.total, 'Tokens this session has used (what the API reports, cache reads included)')}\n\nContext now: ${info.context.toLocaleString()} tokens`}
+      title={`${usageTitle(info.total, 'Tokens this session has used (what the API reports, cache reads included)')}\n\nContext now: ${fmtNumber(info.context)} tokens`}
     >
       <AnimatedNumber value={usageTotal(info.total)} format={fmtTokensFine} /> tokens
     </span>
@@ -82,21 +84,19 @@ function SessionTokens({ sessionId }: { sessionId: string }) {
 
 const VIEWS: [View, typeof Bot, string, string][] = [
   ['chat', MessageSquareText, 'Conversation', 'The conversation'],
-  ['room', Gamepad2, 'Room', 'Room: watch Claude work on this in a pixel-art room'],
   ['office', Building2, 'Office', 'Office: run a studio whose people split up what you ask for']
 ]
 
-function ViewSwitch({ session }: { session: boolean }) {
+function ViewSwitch() {
   const view = useApp((s) => s.view)
   return (
     <div className="seg view-switch" role="group" aria-label="View">
       {VIEWS.map(([v, Icon, label, title]) => (
         <button
           key={v}
-          aria-pressed={view === v || (v === 'chat' && view === 'room' && !session)}
+          aria-pressed={view === v}
           aria-label={label}
-          title={v === 'room' && !session ? 'The room opens once there’s a session' : title}
-          disabled={v === 'room' && !session}
+          title={title}
           onClick={() => useApp.getState().setView(v)}
         >
           <Icon size={15} />
@@ -148,7 +148,7 @@ function Topbar() {
       )}
       <div className="spacer" />
       {activeId && <SessionTokens key={activeId} sessionId={activeId} />}
-      {!LITE && !onProject && <ViewSwitch session={!!activeId} />}
+      {!LITE && !onProject && <ViewSwitch />}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
         onClick={() => {
@@ -168,6 +168,7 @@ function Topbar() {
 
 export default function App() {
   const ready = useApp((s) => s.ready)
+  useFormats()
   const tasksOpen = useTasks((s) => s.open)
   const logOpen = useApp((s) => s.logOpen)
   const settingsOpen = useApp((s) => s.settingsOpen)
@@ -213,6 +214,7 @@ export default function App() {
       {projectDialog && <ProjectDialog />}
       {whatsNew && <WhatsNew />}
       <BypassAsk />
+      <FolderAsk />
       <FieldMenus />
       {toast && (
         <div className={`toast ${toast.level}`} role="alert">

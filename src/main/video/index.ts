@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { FPS, picturesOf, secondsOf, SIZE, srtOf, type PictureRef, type Problem, type Storyboard } from '../../shared/storyboard'
 import type { EncodedInfo, SampleInfo, VideoProgress, VideoResult } from '../../shared/video'
 import { emit } from '../events'
+import { standIn } from '../lab'
 import { log } from '../log'
 import { dataDir } from '../paths'
 import { writeMp4 } from './mp4'
@@ -168,8 +169,8 @@ class Render {
     const own = session.fromPartition('video')
     this.lock(own)
     const win = (this.win = new BrowserWindow({
-      show: false, width: 400, height: 300, skipTaskbar: true,
-      webPreferences: { session: own, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, backgroundThrottling: false, spellcheck: false }
+      show: false, width: 400, height: 300, skipTaskbar: true, focusable: false,
+      webPreferences: { session: own, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, backgroundThrottling: false, spellcheck: false, focusOnNavigation: false }
     }))
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -207,7 +208,7 @@ class Render {
       const p = picturesOf(this.s).includes(ref) ? await readPicture(ref) : null
       return p ? new Response(new Uint8Array(p.bytes), { headers: { 'content-type': p.type } }) : new Response(null, { status: 404 })
     }
-    const dev = process.env.ELECTRON_RENDERER_URL
+    const dev = standIn('ELECTRON_RENDERER_URL')
     if (dev) return net.fetch(new URL(path + new URL(req.url).search, dev).href)
     if (path !== '/video.html' && !/^\/assets\/[\w.-]+\.js$/.test(path)) return new Response(null, { status: 404 })
     const file = await readFile(join(__dirname, '../renderer', path))

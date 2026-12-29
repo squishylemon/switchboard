@@ -8,5 +8,5 @@ export const UNSEEN = /* @__PURE__ */ (() => new RegExp([
   // Text or colour, for something that isn't an emoji. Digits, # and * only are with the frame of a key around them.
   '(?<!\\p{Extended_Pictographic})\\ufe0e',
   '(?<!\\p{Extended_Pictographic})\\ufe0f(?!(?<=[\\d#*]\\ufe0f)\\u20e3)',
-  String.raw`[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]|\r(?!\n)`
+  String.raw`[\0-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u00AD\u034F\u061C\u070F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\uD800-\uDFFF\u{13430}-\u{1343F}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]|\r(?!\n)`
 ].join('|'), 'gu'))()

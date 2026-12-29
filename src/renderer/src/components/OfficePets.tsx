@@ -1,6 +1,6 @@
 // The shop's page for pets: who lives here, what they're called and wear, and who could move in.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { MANAGER, SELL, YOU, type OfficeState } from '../../../shared/office'
+import { freeFunds, MANAGER, SELL, YOU, type OfficeState } from '../../../shared/office'
 import { hasNeck, HEARTS, heartsOf, PATS_A_HEART, PET_NAME, PET_ROOM, PETS, petsOf, STUDIO_CAT, WEAR, type Pet, type PetKind, type PetSlot } from '../../../shared/pets'
 import { api } from '../api'
 import { drawPet, PET_COATS, petSize, type PetLook, type PetPose } from '../office/petArt'
@@ -9,7 +9,7 @@ import { arrows, LatePic, short, Strip } from './catalogUi'
 import { oops } from './OfficePeople'
 import { Price } from './OfficeShops'
 import { useOffice } from './officePanels'
-import { Btn, Ico, Sure } from './OfficeUi'
+import { Btn, Ico, Sure, tooDear } from './OfficeUi'
 
 const KINDS = Object.keys(PETS) as PetKind[]
 /** With some room above it for a hat. */
@@ -102,9 +102,9 @@ function PetCard({ pet, state }: { pet: Pet; state: OfficeState }) {
       ))}
       {cost > 0 && (
         <div className="o-row">
-          <Btn look="go" icon="coin" disabled={cost > state.funds} onClick={() => void change(Object.fromEntries(fresh.map((w) => [w.slot, w.id]))).then(() => setWear({}))}>Buy for {short(cost)}</Btn>
+          <Btn look="go" icon="coin" disabled={!!tooDear(state, cost)} onClick={() => void change(Object.fromEntries(fresh.map((w) => [w.slot, w.id]))).then(() => setWear({}))}>Buy for {short(cost)}</Btn>
           <Btn onClick={() => setWear({})}>Put back</Btn>
-          <span className={cost > state.funds ? 'o-bad' : 'o-dim'} role="status">{cost > state.funds ? `${short(cost - state.funds)} more than there is in the safe.` : 'It’s only trying it on.'}</span>
+          <span className={tooDear(state, cost) ? 'o-bad' : 'o-dim'} role="status">{tooDear(state, cost) ?? 'It’s only trying it on.'}</span>
         </div>
       )}
       <div className="c-field"><span>Friends</span>
@@ -132,7 +132,7 @@ function Adopt({ kind, state, full, onDone }: { kind: PetKind; state: OfficeStat
   const [name, setName] = useState(all[n % all.length])
   const [coat, setCoat] = useState(0)
   const [busy, setBusy] = useState(false)
-  const poor = fee > state.funds
+  const poor = tooDear(state, fee)
   const adopt = async () => {
     setBusy(true)
     try { onDone((await api.office.adopt(state.id, { kind, coat, name: name.trim() })).id) } catch (e) { oops(e); setBusy(false) }
@@ -152,8 +152,8 @@ function Adopt({ kind, state, full, onDone }: { kind: PetKind; state: OfficeStat
       <p className="o-dim">{note} You can change its name and coat at any time.</p>
       <Coats kind={kind} coat={coat} onPick={setCoat} />
       <div className="o-row">
-        <Btn look="go" icon="coin" disabled={poor || !!full || busy || !name.trim()} onClick={() => void adopt()}>{kind === 'robot' ? 'Buy' : 'Adopt'} for {short(fee)}</Btn>
-        <span className={poor || full ? 'o-bad' : 'o-dim'} role="status">{full ?? (poor ? `${short(fee - state.funds)} more than there is in the safe.` : !name.trim() ? 'It needs a name.' : `A ${what.toLowerCase()} costs nothing after that.`)}</span>
+        <Btn look="go" icon="coin" disabled={!!poor || !!full || busy || !name.trim()} onClick={() => void adopt()}>{kind === 'robot' ? 'Buy' : 'Adopt'} for {short(fee)}</Btn>
+        <span className={poor || full ? 'o-bad' : 'o-dim'} role="status">{full ?? (poor ? poor : !name.trim() ? 'It needs a name.' : `A ${what.toLowerCase()} costs nothing after that.`)}</span>
       </div>
     </section>
   )
@@ -192,7 +192,7 @@ export function PetsTab({ state }: { state: OfficeState }) {
       <section>
         <h3 className="o-text">Looking for a home</h3>
         <div className="c-shapes" role="radiogroup" aria-label="Looking for a home" onKeyDown={arrows}>
-          {KINDS.map((k, i) => card(k, { kind: k, coat: (i + 1) % PET_COATS[k].length }, PETS[k].name, <Price n={PETS[k].fee} funds={state.funds} />))}
+          {KINDS.map((k, i) => card(k, { kind: k, coat: (i + 1) % PET_COATS[k].length }, PETS[k].name, <Price n={PETS[k].fee} funds={freeFunds(state)} />))}
         </div>
       </section>
       {kind && <Adopt key={kind} kind={kind} state={state} full={full} onDone={setOpen} />}

@@ -1,28 +1,38 @@
 // Connecting a project's channels. What a channel is, what it can do and what it needs comes from
 // shared/channels; keys go in here and are never shown again.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ExternalLink, LogIn, RefreshCw, Search, Unplug } from 'lucide-react'
 import { CHANNELS } from '../../../shared/channels'
-import { AI_NOTE, DRAFT_KINDS, DRAFT_LABEL, LEVEL_LABEL, connectionId, type ChannelField, type ChannelInfo, type Connection, type Level, type OutreachState, type Role } from '../../../shared/outreach'
+import { SERVICES, channelAtBest, channelVia, servicesFor, type ServiceInfo } from '../../../shared/services'
+import { AI_NOTE, COST_LABEL, DRAFT_KINDS, DRAFT_LABEL, LEVEL_LABEL, connectionId, costOf, noteOf, type ChannelField, type ChannelInfo, type Connection, type CostTag, type Level, type OutreachState, type Role, type ServiceState } from '../../../shared/outreach'
 import { api } from '../api'
-import { LevelTag, PageLink, Paused, Problem, ROLE_NAME, Row, isReady, isSetUp, useRun, when, ago } from './outreachParts'
+import { GuideEnd, GuideSteps } from './Guide'
+import { LevelTag, PageLink, Paused, Problem, ROLE_NAME, Row, isReady, isSetUp, serviceName, useRun, when, ago } from './outreachParts'
 
 const GROUP: Record<ChannelInfo['group'], string> = { code: 'Code', social: 'Social networks', blog: 'Blogs and newsletters', chat: 'Chat', video: 'Video', games: 'Games', community: 'Communities' }
 const LEVELS: Level[] = ['automatic', 'approval', 'hand']
 type Show = 'all' | 'connected' | Level
+// “By hand” is a level already.
+const COSTS: CostTag[] = ['free', 'paid']
 
 const ofChannel = (state: OutreachState, info: ChannelInfo) => state.connections.filter((c) => c.channel === info.id)
+/** What was typed for a connection that isn't up yet, without the keys: the form goes away while a sign-in waits. */
+const typed = new Map<string, Record<string, string>>()
+
 const needsHelp = (c: Connection) => c.status === 'expired' || !!c.autoPaused || !!c.error
 
 export function Channels({ state }: { state: OutreachState }) {
   const [query, setQuery] = useState('')
   const [show, setShow] = useState<Show>('all')
-  const all = useMemo(() => Object.values(CHANNELS), [])
+  const [cost, setCost] = useState<CostTag | null>(null)
+  // As far as each can go: how it's connected is in its row.
+  const all = useMemo(() => Object.keys(CHANNELS).map(channelAtBest), [])
   const connected = all.filter((i) => ofChannel(state, i).some(isSetUp))
   const words = query.trim().toLowerCase()
-  const list = all.filter((i) =>
+  const list = all.filter((i) => (!cost || costOf(i).tag === cost) &&
     (show === 'all' || (show === 'connected' ? connected.includes(i) : i.level === show)) && (!words || `${i.name} ${GROUP[i.group]}`.toLowerCase().includes(words)))
   const count = (level: Level) => all.filter((i) => i.level === level).length
+  const costs = COSTS.map((t) => [t, all.filter((i) => costOf(i).tag === t).length] as const).filter(([, n]) => n)
 
   return (
     <div className="tab">
@@ -41,7 +51,11 @@ export function Channels({ state }: { state: OutreachState }) {
           <button aria-pressed={show === 'connected'} onClick={() => setShow('connected')}>Connected</button>
           {LEVELS.map((l) => <button key={l} aria-pressed={show === l} onClick={() => setShow(l)}>{LEVEL_LABEL[l]} <span className="group-count faint">{count(l)}</span></button>)}
         </div>
+        <div className="seg" role="group" aria-label="What it costs">
+          {costs.map(([t, n]) => <button key={t} aria-pressed={cost === t} onClick={() => setCost(cost === t ? null : t)}>{COST_LABEL[t]} <span className="group-count faint">{n}</span></button>)}
+        </div>
       </div>
+      {show === 'all' && !cost && !words && <Services state={state} />}
       {(Object.keys(GROUP) as ChannelInfo['group'][]).map((g) => {
         const here = list.filter((i) => i.group === g)
         return here.length > 0 && (
@@ -67,9 +81,14 @@ function statusOf(c: Connection | undefined): [string, string] {
 }
 const whose = (c: Connection) => [c.account, c.place].filter(Boolean).join(' on ') || 'Reading only'
 
-function ChannelRow({ info, state }: { info: ChannelInfo; state: OutreachState }) {
-  const mine = ofChannel(state, info)
+function ChannelRow({ info: best, state }: { info: ChannelInfo; state: OutreachState }) {
+  const mine = ofChannel(state, best)
+  // Through a service, some things are different.
+  const via = mine.find((c) => c.via)?.via ?? null
+  const own = CHANNELS[best.id]
+  const info = via ? channelVia(best.id, via)! : own
   const byHand = info.signIn === 'none'
+  const cost = costOf(own)
   // Known, but nobody has written the part that talks to it.
   const later = !isReady(state, info.id) && !mine.length
   // The one that needs somebody speaks for the row.
@@ -78,13 +97,16 @@ function ChannelRow({ info, state }: { info: ChannelInfo; state: OutreachState }
   const up = mine.filter(isSetUp)
   const sub = up.length ? up.map((c) => (c.role ? `${ROLE_NAME[c.role]}: ${whose(c)}` : whose(c))).join(' · ') : canDo(info)
   return (
-    <Row title={info.name} sub={sub} side={<>{later ? <span className="pill muted plain">Not ready yet</span> : !byHand && <span className={`pill ${tone}`}>{text}</span>}<LevelTag level={info.level} /></>}>
-      <p className="out-why"><strong>{LEVEL_LABEL[info.level]}.</strong> {info.why}</p>
+    <Row title={info.name} sub={sub} side={<>{later && !servicesFor(own.id).length ? <span className="pill muted plain">Not ready yet</span> : !byHand && <span className={`pill ${tone}`}>{text}</span>}{cost.tag !== 'hand' && <span className="pill muted plain">{COST_LABEL[cost.tag]}</span>}<LevelTag level={best.level} /></>}>
+      <p className="out-why"><strong>{LEVEL_LABEL[info.level]}{!via && best.level !== own.level && ' without a service'}.</strong> {info.why}</p>
+      {!via && best.level !== own.level && <p className="out-why"><strong>{LEVEL_LABEL[best.level]} through {servicesFor(own.id).map((s) => s.name).join(' or ')}.</strong> {best.why}</p>}
+      <p className="hint">{cost.price}{cost.checked && ` Looked up on ${cost.checked}; prices can change.`}</p>
       <Abilities info={info} />
-      {later ? <p className="out-note">Switchboard can’t connect {info.name} yet, so there’s nothing to set up here.</p> : byHand ? <ByHand info={info} /> : info.perRole ? (
+      {via ? <Connect info={info} role={null} state={state} /> : later ? <><p className="out-note">{servicesFor(own.id).length ? `Switchboard connects ${info.name} through ${servicesFor(own.id).map((s) => s.name).join(' or ')}: see “One key for several platforms” above. The direct way stays off, because it was never tried with a real account and the services cover it.` : `Switchboard can’t connect ${info.name} by itself yet, so there’s nothing to set up here.`}</p>{servicesFor(own.id).length > 0 && <GuideSteps id={own.id} name={info.name} open through />}</> : byHand ? <ByHand info={info} /> : info.perRole ? (
         <>
-          <Setup info={info} />
+          <Setup info={info} open={!ofChannel(state, info).some(isSetUp)} />
           {(['marketing', 'support'] as Role[]).map((role) => <Connect key={role} info={info} role={role} state={state} />)}
+          <GuideEnd id={info.id} />
         </>
       ) : <Connect info={info} role={null} state={state} />}
     </Row>
@@ -121,19 +143,12 @@ function Abilities({ info }: { info: ChannelInfo }) {
   )
 }
 
-/** How to get what the fields ask for: its numbered lines as a list, anything else as text. */
-function Setup({ info }: { info: ChannelInfo }) {
-  const parts: { step: boolean; lines: string[] }[] = []
-  for (const line of info.setup.split('\n').filter((l) => l.trim())) {
-    const step = /^\s*\d+\.\s/.test(line)
-    const text = line.replace(/^\s*\d+\.\s+/, '').trim()
-    if (step && parts.at(-1)?.step) parts.at(-1)!.lines.push(text)
-    else parts.push({ step, lines: [text] })
-  }
+/** What to know first, and how to get what the fields ask for. */
+function Setup({ info, open }: { info: ChannelInfo; open: boolean }) {
   return (
     <div className="out-setup">
-      {parts.map((p) => (p.step ? <ol key={p.lines[0]} className="out-steps">{p.lines.map((l) => <li key={l}>{l}</li>)}</ol> : <p key={p.lines[0]}>{p.lines[0]}</p>))}
-      {info.setupUrl && <PageLink url={info.setupUrl}>Open the page where you set this up</PageLink>}
+      {info.setup && info.setup.split('\n').map((l) => <p key={l}>{l}</p>)}
+      <GuideSteps id={info.id} name={info.name} open={open} />
     </div>
   )
 }
@@ -142,7 +157,8 @@ function ByHand({ info }: { info: ChannelInfo }) {
   const { error, run } = useRun()
   return (
     <>
-      <Setup info={info} />
+      <Setup info={info} open />
+      <GuideEnd id={info.id} />
       {info.rules && <p className="hint">{info.rules}</p>}
       {!!info.checklist?.length && <ol className="out-steps">{info.checklist.map((s) => <li key={s}>{s}</li>)}</ol>}
       {info.submitUrl && !info.submitUrl.includes('{') && DRAFT_KINDS.every((k) => info.can[k].way === 'no') && (
@@ -166,7 +182,11 @@ function Connect({ info, role, state }: { info: ChannelInfo; role: Role | null; 
   const { busy, error, run, clear } = useRun()
   const act = useRun()
   // The sign-in takes as long as it takes, and the state says how far it is.
-  const connect = async (fields: Record<string, string>) => { used.current = true; if (await run(() => api.outreach.connect(state.project, info.id, role, fields))) setChanging(false) }
+  const form = `${state.project} ${id}`
+  const connect = async (fields: Record<string, string>) => {
+    used.current = true
+    if (await run(() => api.outreach.connect(state.project, info.id, role, fields))) { typed.delete(form); setChanging(false) }
+  }
   const change = (on: boolean) => { used.current = true; setChanging(on) }
   // The form and the buttons take each other's place. The keyboard goes along, unless the user is somewhere else by now.
   const box = useRef<HTMLElement>(null)
@@ -177,9 +197,21 @@ function Connect({ info, role, state }: { info: ChannelInfo; role: Role | null; 
     if (!used.current || !(at === document.body || at?.matches('.out-main'))) return
     if (view === 'waits') { box.current?.querySelector('.out-note[role=status]')?.scrollIntoView({ block: 'center' }); return }
     if (view === 'buttons') box.current?.closest('.ext-row')?.scrollIntoView()
-    box.current?.querySelector<HTMLElement>(view === 'form' ? '.out-form input' : '.out-change')?.focus()
+    const fields = [...(box.current?.querySelectorAll<HTMLInputElement>('.out-form input') ?? [])]
+    // After a sign-in that didn't work, what's still missing: usually the key.
+    ;(view === 'form' ? fields.find((f) => !f.value) ?? fields[0] : box.current?.querySelector<HTMLElement>('.out-change'))?.focus()
   }, [view])
   const name = `${info.name}${role ? ` for the ${ROLE_NAME[role]}` : ''}`
+
+  const asks = !waits && (!up || changing) && !c?.via
+  // In the form it's next to the button: the instructions above can be long.
+  const wrong = !waits && (
+    <>
+      {c?.error && <p className="acct-error" role="alert">{c.error}</p>}
+      {/* A failed sign-in is in the connection already. */}
+      {error && error !== c?.error && !info.fields.some((f) => isRetype(error, f)) && <Problem text={error} />}
+    </>
+  )
 
   return (
     <section ref={box} className={role ? 'out-connect boxed' : 'out-connect'} aria-label={name}>
@@ -203,16 +235,14 @@ function Connect({ info, role, state }: { info: ChannelInfo; role: Role | null; 
             <label className="out-switch">
               <button type="button" role="switch" className="switch" aria-checked={c.aiNote} disabled={info.ai.required || act.busy} onClick={() => act.run(() => api.outreach.aiNote(state.project, c.id, !c.aiNote))} />
               <span>
-                Say that an AI wrote what goes out automatically
-                <span className="hint">{info.ai.required ? `${info.name} requires it.` : info.ai.how === 'field' ? 'With the platform’s own label where it has one, or as the last line.' : `As the last line: “${AI_NOTE}”`}</span>
+                Say that it’s automatic, on what goes out by itself
+                <span className="hint">{info.ai.required ? `${info.name} requires it, and that it says that an AI wrote it: “${noteOf(info)}”` : info.ai.how === 'field' ? `With the platform’s own label where it has one, or as the last line: “${AI_NOTE}”` : `As the last line: “${AI_NOTE}”`}</span>
               </span>
             </label>
           )}
         </>
       )}
-      {c?.error && !waits && <p className="acct-error" role="alert">{c.error}</p>}
-      {/* A failed sign-in is in the connection already. */}
-      {error && error !== c?.error && !waits && !info.fields.some((f) => isRetype(error, f)) && <Problem text={error} />}
+      {!asks && wrong}
       <Problem text={act.error} />
 
       {c?.status === 'connecting' && (
@@ -223,10 +253,11 @@ function Connect({ info, role, state }: { info: ChannelInfo; role: Role | null; 
       )}
       {c?.status === 'code' && <Code project={state.project} id={id} name={info.name} />}
 
-      {!waits && (!up || changing) && (
-        <ConnectForm key={String(up)} info={info} name={name} again={up} busy={busy} onCancel={up ? () => { change(false); clear() } : undefined} onConnect={connect} setup={!info.perRole} retype={info.fields.some((f) => isRetype(error, f)) ? error : null} />
+      {asks && (
+        <ConnectForm key={String(up)} wrong={wrong} info={info} name={name} again={up} busy={busy} kept={form} onCancel={up ? () => { typed.delete(form); change(false); clear() } : undefined} onConnect={connect} setup={!info.perRole} retype={info.fields.some((f) => isRetype(error, f)) ? error : null} />
       )}
-      {up && !waits && !changing && (leaving ? (
+      {c?.via && <p className="hint">It goes through {serviceName(c.via)}. Change or disconnect it under “One key for several platforms”{c.status === 'expired' && ', with a new key'}.</p>}
+      {up && !c.via && !waits && !changing && (leaving ? (
         <div className="out-note">
           <p><strong>Disconnect {name}?</strong> Switchboard deletes the keys it keeps for it and everything it read there. An agreement to automatic ends, and drafts for it can’t go out until you connect it again. {info.leaves}</p>
           <div className="out-actions">
@@ -245,11 +276,101 @@ function Connect({ info, role, state }: { info: ChannelInfo; role: Role | null; 
   )
 }
 
+/** One key for accounts on several platforms: the services, and which of their accounts this project uses. */
+function Services({ state }: { state: OutreachState }) {
+  return (
+    <section className="out-group" aria-label="One key for several platforms">
+      <h3>One key for several platforms</h3>
+      <p className="hint">These services post to platforms that don’t let Switchboard in by itself. What you post goes through them, and the same rules and approvals count.</p>
+      <div className="ext-list">{Object.values(SERVICES).map((s) => <ServiceRow key={s.id} info={s} state={state} s={state.services.find((x) => x.id === s.id)} />)}</div>
+    </section>
+  )
+}
+
+function ServiceRow({ info, state, s }: { info: ServiceInfo; state: OutreachState; s: ServiceState | undefined }) {
+  const { project } = state
+  const [key, setKey] = useState('')
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const [asking, setAsking] = useState<'key' | 'leave' | null>(null)
+  const { busy, error, run } = useRun()
+  const has = s?.status === 'connected' || s?.status === 'expired'
+  const used = s?.accounts.filter((a) => a.used) ?? []
+  const now = picked ?? used.map((a) => a.id)
+  const names = [...new Set(Object.keys(info.serves).map((id) => CHANNELS[id].name))]
+  const [tone, text] = !s || s.status === 'off' ? (s?.error ? ['hot', 'Didn’t connect'] : ['muted', 'Not connected']) : s.status === 'connecting' ? ['info', 'Checking the key…'] : s.status === 'expired' ? ['warn', 'Needs a new key'] : ['ok', 'Connected']
+  const connect = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy || !key.trim()) return
+    if (await run(() => api.outreach.service(project, info.id, key.trim()))) { setKey(''); setAsking(null) }
+  }
+  // One account for each platform, so another one takes its place.
+  const tick = (id: string, channel: string, on: boolean) => setPicked([...now.filter((x) => x !== id && s?.accounts.find((a) => a.id === x)?.channel !== channel), ...(on ? [id] : [])])
+  const field = `svc-${info.id}`
+  return (
+    <Row title={info.name} sub={used.length ? used.map((a) => CHANNELS[a.channel].name).join(', ') : names.join(', ')} side={<><span className={`pill ${tone}`}>{text}</span><span className="pill muted plain">{COST_LABEL[info.cost.tag]}</span></>}>
+      <p className="hint">{info.cost.price} Looked up on {info.cost.checked}; prices can change.</p>
+      {(!has || asking === 'key') && (
+        <form className="out-form" onSubmit={connect} noValidate autoComplete="off" aria-label={`Connect ${info.name}`}>
+          <div className="out-setup">
+            <GuideSteps id={info.id} name={info.name} open={!has} />
+          </div>
+          <div className="field">
+            <label htmlFor={field}>API key</label>
+            <input id={field} className="input" type="password" autoComplete="new-password" spellCheck={false} autoFocus={asking === 'key'} value={key} aria-describedby={`${field}-help`} onChange={(e) => setKey(e.target.value)} />
+            <p className="hint" id={`${field}-help`}>Switchboard encrypts it on this computer. It never shows it again and doesn’t give it to anybody in the studio.</p>
+          </div>
+          <div className="out-actions">
+            {asking === 'key' && <button type="button" className="btn small ghost" onClick={() => { setAsking(null); setKey('') }}>Cancel</button>}
+            <button className="btn small primary" disabled={busy || !key.trim()}>{busy ? 'Checking…' : 'Check the key'}</button>
+          </div>
+          <GuideEnd id={info.id} />
+        </form>
+      )}
+      <Problem text={error ?? s?.error ?? null} />
+      {has && asking !== 'key' && (
+        <>
+          <div className="out-accounts" role="group" aria-label={`Accounts in ${info.name}`}>
+            <h4>Which accounts does this project use?</h4>
+            {!s.accounts.length && <p className="muted">There’s no account in {info.name} yet that Switchboard can use. Connect one there, then look again.</p>}
+            {s.accounts.map((a) => {
+              const taken = state.connections.find((c) => c.channel === a.channel && c.via !== info.id)
+              const why = a.why ?? (taken ? `Connected ${taken.via ? `through ${serviceName(taken.via)}` : 'without a service'} already.` : null)
+              return (
+                <label key={a.id} className="check out-check">
+                  <input type="checkbox" checked={now.includes(a.id)} disabled={busy || (!!why && !now.includes(a.id))} onChange={(e) => tick(a.id, a.channel, e.target.checked)} />
+                  <span>{CHANNELS[a.channel].name} <span className="hint">{[a.name, a.place].filter(Boolean).join(', ')}{why && ` (${why})`}</span></span>
+                </label>
+              )
+            })}
+          </div>
+          {asking === 'leave' ? (
+            <div className="out-note">
+              <p><strong>Disconnect {info.name}?</strong> Switchboard deletes its key{used.length > 0 && `, disconnects ${used.map((a) => CHANNELS[a.channel].name).join(', ')} and deletes everything it read there`}. {info.leaves}</p>
+              <div className="out-actions">
+                <button className="btn small ghost" autoFocus onClick={() => setAsking(null)}>Stay connected</button>
+                <button className="btn small danger" disabled={busy} onClick={async () => { if (await run(() => api.outreach.dropService(project, info.id))) { setAsking(null); setPicked(null) } }}>Disconnect</button>
+              </div>
+            </div>
+          ) : (
+            <div className="out-actions">
+              <button className="btn small primary" disabled={busy || !picked || JSON.stringify([...now].sort()) === JSON.stringify(used.map((a) => a.id).sort())} onClick={async () => { if (await run(() => api.outreach.useAccounts(project, info.id, now))) setPicked(null) }}>Use these accounts</button>
+              <button className="btn small" disabled={busy} onClick={() => run(() => api.outreach.service(project, info.id, ''))}><RefreshCw size={13} /> Look again</button>
+              <button className="btn small" onClick={() => setAsking('key')}>New key…</button>
+              <button className="btn small ghost" onClick={() => setAsking('leave')}><Unplug size={13} /> Disconnect…</button>
+            </div>
+          )}
+        </>
+      )}
+    </Row>
+  )
+}
+
 /** The main process wants this key typed again, because the address leads to another server now. */
 const isRetype = (error: string | null, f: ChannelField): boolean => !!error?.startsWith(`Type “${f.label}” again`)
 
-function ConnectForm({ info, name, again, busy, setup, retype, onConnect, onCancel }: { info: ChannelInfo; name: string; again: boolean; busy: boolean; setup: boolean; /** Why a key has to be typed again. */ retype: string | null; onConnect(fields: Record<string, string>): void; onCancel?(): void }) {
-  const [values, setValues] = useState<Record<string, string>>({})
+function ConnectForm({ info, name, kept, wrong: failed, again, busy, setup, retype, onConnect, onCancel }: { info: ChannelInfo; name: string; again: boolean; busy: boolean; setup: boolean; /** Where "typed" keeps it. */ kept: string; /** What went wrong last time. */ wrong: ReactNode; /** Why a key has to be typed again. */ retype: string | null; onConnect(fields: Record<string, string>): void; onCancel?(): void }) {
+  const [values, setValues] = useState<Record<string, string>>(() => typed.get(kept) ?? {})
+  useEffect(() => { typed.set(kept, Object.fromEntries(Object.entries(values).filter(([k]) => info.fields.some((f) => f.key === k && !f.secret)))) }, [values])
   const [missing, setMissing] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
   const retyped = info.fields.find((f) => isRetype(retype, f) && !values[f.key]?.trim())?.key
@@ -267,7 +388,7 @@ function ConnectForm({ info, name, again, busy, setup, retype, onConnect, onCanc
   const browser = info.signIn === 'code' || (info.signIn === 'oauth' && (!info.signInWith || !!values[info.signInWith]?.trim()))
   return (
     <form ref={form} className="out-form" onSubmit={submit} noValidate autoComplete="off" aria-label={`Connect ${name}`}>
-      {setup && <Setup info={info} />}
+      {setup && <Setup info={info} open={!again} />}
       {info.fields.map((f) => {
         const id = `out-${name.replace(/\W+/g, '-')}-${f.key}`
         const wrong = missing === f.key ? `Fill in “${f.label}”.` : retyped === f.key ? retype : null
@@ -285,10 +406,12 @@ function ConnectForm({ info, name, again, busy, setup, retype, onConnect, onCanc
         )
       })}
       {info.fields.some((f) => f.secret) && <p className="hint">Switchboard encrypts the keys it keeps on this computer. It never shows them again and doesn’t give them to anybody in the studio.</p>}
+      {failed}
       <div className="out-actions">
         {onCancel && <button type="button" className="btn small ghost" onClick={onCancel}>Cancel</button>}
         <button className="btn small primary" disabled={busy}>{browser ? <><LogIn size={13} /> Sign in with your browser</> : again ? 'Save and connect' : 'Connect'}</button>
       </div>
+      {setup && <GuideEnd id={info.id} />}
     </form>
   )
 }

@@ -9,6 +9,7 @@ import { BOARD } from './lines'
 import { windowLine } from './outdoors'
 import type { Arms } from './people'
 import { stroke } from './pets'
+import { leftovers, slips, spill } from './mess'
 import { match } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
 import { floorOfTier, seatsOf, T } from './world'
@@ -63,7 +64,8 @@ export function* use(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
     case 'coffee': case 'cooler': case 'teatrolley': return yield* refresh(s, a, p, 'cup')
     case 'vending': return yield* refresh(s, a, p, Math.random() < 0.5 ? 'cup' : 'food')
     case 'fridge': case 'counter': case 'fruit': case 'table': case 'popcorn': case 'snackbar': case 'pizzaoven': case 'icecream': case 'gumball': return yield* refresh(s, a, p, 'food')
-    case 'sofa': case 'armchair': case 'beanbag': case 'massage': case 'hammock': case 'pouf': case 'nappod': return yield* rest(s, a, p)
+    case 'sofa': case 'armchair': case 'beanbag': case 'massage': case 'hammock': case 'pouf': case 'nappod':
+      return yield* familyOf(p.item) === 'daybed' && (a.kind === 'you' || (s.workerOf(a.id)?.energy ?? 100) < TIRED) ? lieDown(s, a, p) : rest(s, a, p)
     case 'pingpong': case 'pool': case 'foosball': return yield* match(s, a, p)
     case 'plant': case 'palm': case 'cactus': case 'planter': case 'bonsai': {
       if (!(yield* goTo(s, a, p))) return false
@@ -215,6 +217,7 @@ export function* refresh(s: OfficeSim, a: Actor, p: Placed, what: 'cup' | 'food'
   gives(s, a, p)
   a.arms = what
   a.up = then
+  if (what === 'cup' && !chairs && slips(s, a) && (yield* spill(s, a, p))) return true
   // Somewhere nice: a table, a sofa, or just out of the way
   const seat = chairs ? [] : [...s.items('table', 'sofa', 'armchair').filter((q) => !s.taken.has(`${q.id}:0`) && !withChairs(q)), ...freeTables(s)]
   const go = seat.length && Math.random() < 0.6 ? pick(seat) : null
@@ -236,10 +239,12 @@ export function* refresh(s: OfficeSim, a: Actor, p: Placed, what: 'cup' | 'food'
     yield* s.hold(a, rand(1.2, 2.4), what)
     yield* s.hold(a, 0.8, bite)
   }
+  a.open = false
+  yield* leftovers(s, a, chairs ? p : table || (go && withChairs(go) && seated) ? go : null)
   return true
 }
 
-function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
+export function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
   const seats = seatsOf(p.item)
   const slot = seats?.findIndex((_, i) => !s.taken.has(`${p.id}:${i}`)) ?? -1
   if (slot < 0 || !s.claim(a, `${p.id}:${slot}`)) return false
@@ -250,6 +255,22 @@ function* settleOn(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
 }
 
 const RESTING: Record<string, string> = { massage: 'Getting a massage', hammock: 'Hanging in the hammock', nappod: 'Napping in the pod', swing: 'On the swing', daybed: 'Sitting on the daybed', canopybed: 'Sitting on the canopy bed', rocker: 'Rocking to and fro', nook: 'In the reading nook', throne: 'On the throne' }
+
+/** So tired that they'd rather lie down. */
+export const TIRED = 45
+/** On their back on a daybed: somebody tired, or the player. They don't chat, but a job gets them up at once. */
+function* lieDown(s: OfficeSim, a: Actor, p: Placed): Script<boolean> {
+  if (!(yield* settleOn(s, a, p))) return false
+  a.lying = true
+  a.up = 'Lying on the daybed'
+  const end = s.t + (a.kind === 'you' && !s.auto ? 1e9 : rand(25, 50))
+  yield* s.hold(a, 2.5, 'down')
+  a.up = 'Napping on the daybed'
+  while (s.t < end) { a.face = 'blink'; s.puff({ x: a.x - 14, y: a.y }, 'zzz', 1, 12); yield* s.hold(a, Math.min(3, end - s.t), 'down') }
+  a.face = 'plain'
+  gives(s, a, p)
+  return true
+}
 
 function* rest(s: OfficeSim, a: Actor, p: Placed, up = '', arms: Arms | [Arms, Arms] | null = null): Script<boolean> {
   if (!(yield* settleOn(s, a, p))) return false

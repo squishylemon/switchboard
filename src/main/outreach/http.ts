@@ -134,5 +134,5 @@ export function judge(name: string, ch: Pick<Channel, 'limited' | 'problem'>, a:
   if (a.status >= 500 || a.status === 408) throw new ChannelError('unclear', `${name} has a problem of its own (${a.status}).`)
   if (a.status >= 300 && a.status < 400) throw new ChannelError('refused', `${name} says this has moved to another address. Connect it again with the new one.`)
   const said = (ch.problem ?? says)(a.body)
-  throw new ChannelError('refused', `${name} refused it (${a.status})${said ? `: ${clean(hide(clean(String(said))), 200)}` : '.'}`)
+  throw new ChannelError('refused', `${name} refused it (${a.status})${said ? `: ${clean(hide(clean(String(said))), 200)}` : '.'}`, null, { status: a.status, needs: a.headers.get('x-accepted-github-permissions') })
 }

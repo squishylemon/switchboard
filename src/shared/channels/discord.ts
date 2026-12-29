@@ -10,7 +10,7 @@ export default {
   signIn: 'webhook',
   perRole: true,
   fields: [{ key: 'webhook', label: 'Webhook address', help: 'Whoever has it can post in that channel, so it’s kept like a password', secret: true }],
-  setup: 'On your server, open the settings of the channel the posts should go to, then Integrations → Webhooks → New Webhook → Copy Webhook URL. The Marketer and the Support specialist each have their own, so they can write in different channels.',
+  setup: 'The Marketer and the Support specialist each have their own webhook, so they can write in different channels.',
   setupUrl: null,
   can: abilities('Discord', {
     comments: no('A webhook can only write. What people say on your server can’t be read here.'),

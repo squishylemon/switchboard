@@ -3,14 +3,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { create } from 'zustand'
 import { Check, ChevronDown, ChevronRight, LoaderCircle, Pencil, Send, TriangleAlert } from 'lucide-react'
-import { CHANNELS } from '../../../shared/channels'
-import { AI_NOTE, canApprove, canEdit, lengthOf, type ChannelFiles, type ChannelInfo, type Draft, type DraftFile, type GroupKind, type GroupPost, type GroupText, type OutreachState } from '../../../shared/outreach'
+import { channelIn, channelVia, channelsIn } from '../../../shared/services'
+import { AI_NOTES, canApprove, canEdit, lengthOf, type ChannelFiles, type ChannelInfo, type Draft, type DraftFile, type GroupKind, type GroupPost, type GroupText, type OutreachState } from '../../../shared/outreach'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { basename } from '../util'
 import { useFiles } from './outreachFiles'
 import { Choices, Files, HandSteps, Looks, OptionField, byYou, pick, statusOf } from './OutreachLooks'
-import { PageLink, Problem, connectionOf, inputOf, isReady, isSetUp, keepEdit, nameOf, useCalm, useEdits, useRun, when } from './outreachParts'
+import { PageLink, Problem, connectionOf, inputOf, isReady, isSetUp, keepEdit, nameOf, reasonOf, useCalm, useEdits, useRun, whyWaits, when } from './outreachParts'
 import { visible } from './requests'
 
 export interface Group { id: string; kind: GroupKind; drafts: Draft[] }
@@ -34,9 +35,8 @@ export function groupFlag(g: Group): string | null {
 
 /* ---------- Which text a platform gets ---------- */
 
-const NOTE_END = `\n\n${AI_NOTE}`
-const noted = (d: Draft): boolean => d.body.endsWith(NOTE_END)
-const bare = (d: Draft): string => (noted(d) ? d.body.slice(0, -NOTE_END.length) : d.body).trim()
+const noteIn = (d: Draft): string | undefined => AI_NOTES.find((n) => d.body.endsWith(`\n\n${n}`))
+const bare = (d: Draft): string => d.body.slice(0, d.body.length - (noteIn(d)?.length ?? 0)).trim()
 /**
  * The words and addresses of a text, to see that two are the same but for their markup. Only plain
  * tags are taken off: anything else in one makes it a different text, which is then shown.
@@ -64,7 +64,7 @@ const ownOf = (d: Draft): string[] => d.ownWarnings ?? d.warnings
 /** What goes out there compared with what's shown above, so that a closed row hides nothing. */
 function versionOf(d: Draft, t: GroupPost, pictures: string[], above: DraftFile[] = d.files): Version {
   const text = bare(d)
-  const info = CHANNELS[d.channel] as ChannelInfo | undefined
+  const info = channelVia(d.channel, d.via)
   const format = info?.format
   const is = (whole: string | null) => whole !== null && (text === whole || (format !== 'markdown' && words(text) === words(whole)))
   const which = is(t.body) ? 'Full text' : is(t.short) ? 'Short version' : null
@@ -72,7 +72,7 @@ function versionOf(d: Draft, t: GroupPost, pictures: string[], above: DraftFile[
   if (which && text !== (which === 'Full text' ? t.body : t.short)) notes.push(format === 'html' ? 'written as HTML' : 'without formatting')
   if (t.title && !d.title) notes.push('no title')
   if (d.title && d.title !== t.title) notes.push(`titled “${visible(d.title)}”`)
-  if (noted(d)) notes.push(`ends with “${AI_NOTE}”`)
+  if (noteIn(d)) notes.push(`ends with “${noteIn(d)}”`)
   const left = pictures.filter((p) => !d.files.some((x) => x.path === p))
   if (info?.needsPicture && d.way === 'hand') notes.push('needs a picture, which you add there')
   else if (left.length && !info?.files?.some((f) => f.kind === d.kind && f.role === 'image')) notes.push('without the pictures')
@@ -201,7 +201,7 @@ function rowStatus(d: Draft, stopped: boolean, lost: boolean): [string, string] 
 
 function PlatformRow({ state, d, v, open: wanted, report }: { state: OutreachState; d: Draft; v: Version; open: boolean; report(key: string, c: Checked): void }) {
   const { project } = state
-  const info = CHANNELS[d.channel] as ChannelInfo | undefined
+  const info = channelVia(d.channel, d.via)
   const c = connectionOf(state, d.channel, d.role)
   const files = useFiles(project, d)
   const { busy, error, run } = useRun()
@@ -221,7 +221,8 @@ function PlatformRow({ state, d, v, open: wanted, report }: { state: OutreachSta
   const [chosen, setChosen] = useState<{ key: string; open: boolean } | null>(null)
   const open = chosen?.key === key ? chosen.open : must || wanted
   const [tone, status] = rowStatus(d, state.stopped, lost)
-  const fill = d.status === 'draft' ? info?.options?.filter((o) => o.kinds.includes(d.kind) && !o.optional && !d.options[o.key]) ?? [] : []
+  const stuck = whyWaits(state, d)
+  const fill = d.status === 'draft' ? info?.options?.filter((o) => o.kinds.includes(d.kind) && !o.optional && (!o.withFiles || d.files.length > 0) && !d.options[o.key]) ?? [] : []
   const other = d.missing.filter((m) => !fill.some((o) => m.includes(`“${o.label}”`)))
   const name = nameOf(d.channel)
   const place = [d.to.startsWith(`${name}, `) ? visible(d.to.slice(name.length + 2)) : '', d.way === 'hand' && waits(d) ? 'by hand' : ''].filter(Boolean).join(', ')
@@ -258,10 +259,11 @@ function PlatformRow({ state, d, v, open: wanted, report }: { state: OutreachSta
           )}
         </span>
       </div>
-      {(d.status === 'unknown' || (d.reason && d.status !== 'rejected') || fill.length > 0 || (waits(d) && other.length > 0) || alone.length > 0 || lost || error) && (
+      {(d.status === 'unknown' || (reasonOf(d) && d.status !== 'rejected') || stuck || fill.length > 0 || (waits(d) && other.length > 0) || alone.length > 0 || lost || error) && (
         <div className="grp-now">
           {alone.map((w) => <p className="grp-warn" key={w}><TriangleAlert size={14} /> {visible(w)}</p>)}
-          {d.reason && d.status !== 'rejected' && <p className={d.status === 'failed' ? 'grp-why' : undefined}>{visible(d.reason)}</p>}
+          {reasonOf(d) && d.status !== 'rejected' && <p className={d.status === 'failed' ? 'grp-why' : undefined}>{visible(reasonOf(d)!)}</p>}
+          {stuck && <p>{stuck}</p>}
           {d.status === 'unknown' && (
             <>
               <p>Look there first. If you say it isn’t there, it waits for you again and could be published twice.</p>
@@ -311,7 +313,7 @@ const kindOn = (info: ChannelInfo | undefined, kind: GroupKind) =>
   info && (kind === 'update' || info.devlog) ? (['post', 'release'] as const).find((k) => info.max[k] && info.can[k].way !== 'no' && (k === 'post' || kind === 'update')) : undefined
 /** The longest text a platform takes for a post to all, or null when it says nothing. */
 function roomOn(state: OutreachState, channel: string, kind: GroupKind): { title?: number; body: number } | null {
-  const info = CHANNELS[channel] as ChannelInfo | undefined
+  const info = channelIn(state.connections, channel)
   const what = kindOn(info, kind)
   if (!what) return null
   const max = { ...info?.max[what], ...connectionOf(state, channel, 'marketing')?.max?.[what] }
@@ -319,10 +321,10 @@ function roomOn(state: OutreachState, channel: string, kind: GroupKind): { title
 }
 
 function Fields({ state, edit, channels, onChange }: { state: OutreachState; edit: GroupEdit; channels: string[]; onChange(patch: Partial<GroupEdit>): void }) {
-  const over = (text: string, list: string[]) => list.filter((c) => { const max = roomOn(state, c, edit.kind); return max && lengthOf(text.trim(), CHANNELS[c]) > max.body })
+  const over = (text: string, list: string[]) => list.filter((c) => { const max = roomOn(state, c, edit.kind); return max && lengthOf(text.trim(), channelIn(state.connections, c)!) > max.body })
   const long = over(edit.body, channels)
   const tooLong = edit.short?.trim() ? over(edit.short, long) : long
-  const titleOver = channels.filter((c) => { const max = roomOn(state, c, edit.kind)?.title; return max && lengthOf(edit.title, CHANNELS[c]) > max })
+  const titleOver = channels.filter((c) => { const max = roomOn(state, c, edit.kind)?.title; return max && lengthOf(edit.title, channelIn(state.connections, c)!) > max })
   return (
     <>
       <div className="field">
@@ -340,7 +342,7 @@ function Fields({ state, edit, channels, onChange }: { state: OutreachState; edi
           <label htmlFor="grp-short">Short version</label>
           <textarea id="grp-short" className="input out-body grp-short" rows={4} value={edit.short ?? ''} aria-describedby="grp-short-n" onChange={(e) => onChange({ short: e.target.value })} />
           <p className={edit.short?.trim() && tooLong.length ? 'field-warn' : 'hint'} id="grp-short-n">
-            {edit.short?.trim() ? (tooLong.length ? `Still too long for ${listed(tooLong.map((c) => `${nameOf(c)} (${roomOn(state, c, edit.kind)!.body.toLocaleString()})`))}.` : 'Fits everywhere it goes.') : long.length ? `Without one, ${listed(long.map(nameOf))} can’t take part.` : 'For platforms that only take a few words.'}
+            {edit.short?.trim() ? (tooLong.length ? `Still too long for ${listed(tooLong.map((c) => `${nameOf(c)} (${fmtNumber(roomOn(state, c, edit.kind)!.body)})`))}.` : 'Fits everywhere it goes.') : long.length ? `Without one, ${listed(long.map(nameOf))} can’t take part.` : 'For platforms that only take a few words.'}
           </p>
         </div>
       )}
@@ -388,7 +390,7 @@ function GroupEditor({ state, g, texts, edit }: { state: OutreachState; g: Group
 
 /** The platforms that take a post like this: the connected ones, and the ones the user posts on by hand. */
 function reachOf(state: OutreachState, kind: GroupKind): { ready: ChannelInfo[]; hand: ChannelInfo[]; off: ChannelInfo[] } {
-  const fit = Object.values(CHANNELS).filter((i) => isReady(state, i.id) && kindOn(i, kind))
+  const fit = channelsIn(state.connections).filter((i) => isReady(state, i.id) && kindOn(i, kind))
   const on = (i: ChannelInfo) => { const c = connectionOf(state, i.id, 'marketing'); return isSetUp(c) && c.status === 'connected' }
   return { ready: fit.filter((i) => i.can[kindOn(i, kind)!].way === 'direct' && on(i)), hand: fit.filter((i) => i.can[kindOn(i, kind)!].way === 'hand'), off: fit.filter((i) => i.can[kindOn(i, kind)!].way === 'direct' && !on(i)) }
 }

@@ -1,7 +1,7 @@
 // Misspelled words in the text fields: Chromium's own checker, which works on this computer. Windows' and
 // macOS' dictionaries are used where they know the language; for others, Electron gets a dictionary file
 // from Google once. No text goes anywhere: Chromium's online spelling service isn't in Electron.
-import { app, session, type WebContents } from 'electron'
+import { app, session, type Session, type WebContents } from 'electron'
 import type { EditAction, Spelling } from '../shared/types'
 import { emit } from './events'
 import { log } from './log'
@@ -53,21 +53,25 @@ export function startSpelling(): void {
   void learnNames([])
 }
 
-export function spelling(): Spelling {
-  return { available: MAC ? [] : session.defaultSession.availableSpellCheckerLanguages, system: MAC ? [] : systemLanguages(), missing: [...missing] }
+const kind = (word: string) => (Object.hasOwn(store.data.spellWords, word) ? store.data.spellWords[word] : undefined)
+const listed = (word: string) => kind(word) === 'user' || (!kind(word) && !OURS.includes(word))
+
+export async function spelling(): Promise<Spelling> {
+  const words = (await session.defaultSession.listWordsInSpellCheckerDictionary()).filter(listed)
+  return { available: MAC ? [] : session.defaultSession.availableSpellCheckerLanguages, system: MAC ? [] : systemLanguages(), missing: [...missing], words }
 }
 
 /**
- * Put words in Switchboard's own dictionary. On Windows, Electron would write them into Windows' one as
- * well, for every language in use; with no language on, there is none to write to. Afterwards Chromium
- * checks a text again once something in it changes.
+ * Change Switchboard's own dictionary. On Windows, Electron would change Windows' one as well, for every
+ * language in use; with no language on, there is none to write to. Afterwards Chromium checks a text
+ * again once something in it changes.
  */
-function add(words: string[]): void {
+function change(what: (ses: Session) => void): void {
   const ses = session.defaultSession
   const off = process.platform === 'win32'
   if (off) ses.setSpellCheckerLanguages([])
   try {
-    for (const w of words) ses.addWordToSpellCheckerDictionary(w)
+    what(ses)
   } finally {
     if (off) ses.setSpellCheckerLanguages(languages())
   }
@@ -75,7 +79,19 @@ function add(words: string[]): void {
 
 export function learnWord(word: string): void {
   if (typeof word !== 'string' || !word.trim() || word.length > 99) throw new Error('That word can’t be added.')
-  add([word.trim()])
+  const w = word.trim()
+  change((ses) => ses.addWordToSpellCheckerDictionary(w))
+  store.data.spellWords[w] = 'user'
+  store.save()
+  emit({ type: 'spelling' })
+}
+
+export function forgetWord(word: string): void {
+  if (typeof word !== 'string' || !listed(word)) throw new Error('That word can’t be removed.')
+  change((ses) => ses.removeWordFromSpellCheckerDictionary(word))
+  delete store.data.spellWords[word]
+  store.save()
+  emit({ type: 'spelling' })
 }
 
 /** Names of projects, studios and the people in them. */
@@ -83,8 +99,13 @@ export async function learnNames(names: string[]): Promise<void> {
   if (MAC) return
   const known = new Set(await session.defaultSession.listWordsInSpellCheckerDictionary())
   const words = names.filter((n) => typeof n === 'string').slice(0, 500).flatMap((n) => n.slice(0, 200).match(/\p{L}[\p{L}\p{M}'’]*/gu) ?? [])
-  const fresh = [...new Set([...OURS, ...words])].filter((w) => w.length > 1 && w.length < 99 && !known.has(w))
-  if (fresh.length) add(fresh)
+  const all = [...new Set([...OURS, ...words])].filter((w) => w.length > 1 && w.length < 99)
+  // Also those that are in it already: 0.4.4 didn't write down which ones are names.
+  const unmarked = all.filter((w) => !kind(w))
+  for (const w of unmarked) store.data.spellWords[w] = 'name'
+  if (unmarked.length) store.save()
+  const fresh = all.filter((w) => !known.has(w))
+  if (fresh.length) change((ses) => fresh.forEach((w) => ses.addWordToSpellCheckerDictionary(w)))
 }
 
 /** Tell the window about a right click or the menu key in a text field. It draws the menu itself. */

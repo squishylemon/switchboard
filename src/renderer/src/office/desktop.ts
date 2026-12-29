@@ -4,12 +4,14 @@
  * when that changes in the middle of a movement, the movement is cut short, so the screen never falls behind.
  */
 import type { Live, Screen, Trait, Workspace } from '../../../shared/office'
+import { fmtTime } from '../../../shared/format'
 import { drawText, fontText, textWidth, wrap } from '../room/font'
 import { drawOfficeApp, officeAppFor, type Backstage } from './backstage'
 import { drawLock } from './lockscreens'
 import { disguise, drawRoleWindow, isRoleScreen, ROLE_APPS, ROLE_ICON, roleApp, type OutreachRole, type RoleApp } from './roleScreens'
 import { APP_NAME, appOf as plainApp, drawWindow, endOf, humanLines, shownOf, type AppId, type Around, type Win } from './screens'
 import { drawWallpaper, sceneFor, type SceneId } from './wallpapers'
+import { drawWork, isWork, WORK_ICON, workView, type WorkApp } from './workScreens'
 
 type G = CanvasRenderingContext2D
 const r = (g: G, x: number, y: number, w: number, h: number, c: string): void => {
@@ -32,7 +34,8 @@ const ICON: Record<AppId, [string[], Record<string, string>]> = {
   chat: [['.ppppp.', 'ppppppp', 'pwpwpwp', 'ppppppp', '.ppppp.', '..pp...', '.pp....'], { p: '#9a6ad8', w: '#ffffff' }],
   payroll: [['ggggggg', 'gwwwwwg', 'ggggggg', 'gwwgwwg', 'gwwgwwg', 'gwwgwwg', 'ggggggg'], { g: '#2a8a7c', w: '#e6fff6' }],
   team: [['ooooo..', 'owwwo..', 'ooooo..', 'oopppPp', '..pwwwp', '..ppppp', '.....p.'], { o: '#e0863c', p: '#7a5aa8', P: '#7a5aa8', w: '#ffffff' }],
-  ...ROLE_ICON
+  ...ROLE_ICON,
+  ...WORK_ICON
 }
 function icon(g: G, app: AppId, x: number, y: number, k = 1): void {
   const [rows, key] = ICON[app]
@@ -63,7 +66,7 @@ export type Hands =
   | { do: 'write'; ms: number }
   | { do: 'sip' | 'rest' | 'away' }
 
-export interface Moment { live: Live; seated: boolean; on: boolean; /** Idle, but playing about with the mouse. */ playing: boolean; still: boolean; /** The manager's: the wages and the team's chat, for when there's no work. */ office?: Backstage; /** The Marketer or Support: their own programs, and nothing real in them. */ role?: OutreachRole | null }
+export interface Moment { live: Live; seated: boolean; on: boolean; /** Idle, but playing about with the mouse. */ playing: boolean; still: boolean; /** The manager's: the wages and the team's chat, for when there's no work. */ office?: Backstage; /** The Marketer or Support: their own programs, and nothing real in them. */ role?: OutreachRole | null; /** What they make things with (workScreens.ts), for between two steps and beside their work. */ work?: WorkApp[] }
 
 /** Text on the page in front of them, wrapped once. */
 interface Page { at: number; lines: string[]; /** Written for this long. */ ms: number; total: number; rate: number; /** Without letters. */ scribble: boolean }
@@ -111,7 +114,7 @@ export class Desktop {
   /** What's on the taskbar. */
   private get apps(): AppId[] {
     const role = this.m?.role
-    return role ? [...ROLE_APPS[role], 'browser', 'notes', 'chat'] : this.m?.office ? [...APPS, ...OFFICE] : APPS
+    return role ? [...ROLE_APPS[role], 'browser', 'notes', 'chat'] : this.m?.office ? [...APPS, ...OFFICE] : this.m?.work ? [...APPS, ...[...this.m.work].sort()] : APPS
   }
 
   /** Put what they have open into its windows. */
@@ -141,16 +144,16 @@ export class Desktop {
     const { live: l, on } = this.m!
     if (!on) return this.m!.office ? officeAppFor(this.m!.office, now) : null
     const s = l.screens[0]
-    if (!s) return 'notes'
+    if (!s) return this.m!.work?.[0] ?? 'notes'
     const w = this.win(this.appOf(s))!
     // The job stays up until they have a first thought about it.
     if (this.m!.role || l.waiting || l.doing !== 'think' || l.label === 'Reading the job' || w.start === Infinity || now < endOf(w) + LINGER) return w.app
-    return null
+    return this.m!.work?.[0] ?? null
   }
 
   /** Once a frame, before drawing. */
   step(m: Moment, now: number): void {
-    if (m.role) m = { ...m, live: disguise(m.role, m.live) }
+    if (m.role) m = { ...m, live: disguise(m.role, m.live, now) }
     const { live: l, still } = m
     const jump = !this.last || now - this.last > 4000 || still
     const dt = Math.min(200, now - this.last)
@@ -308,6 +311,7 @@ export class Desktop {
     // Closing a window takes one key: the page stays where it is.
     if (a) return writes ? { do: 'write', ms: this.page!.ms } : { do: 'rest' }
     if (!on) return playing || isOffice(this.front) ? { do: 'mouse', click: this.pointer(now).down } : { do: 'rest' }
+    if (isWork(this.front) && !writes && !l.waiting && !l.asking) return { do: 'mouse', click: this.pointer(now).down }
     const w = this.front ? this.win(this.front) : null
     const shown = w ? shownOf(w, now) : null
     if (shown?.typing) return { do: 'type', keys: shown.typed }
@@ -342,12 +346,16 @@ export class Desktop {
     // Not what's on the main monitor, and not what they are only just opening there.
     const taken = [this.front, this.act?.to].map((a) => a && this.win(a)?.screen)
     const { on, live, office, still } = this.m!
+    // The first one beside the main monitor has the program they make things with.
+    const work = on ? (this.m!.work ?? []).filter((a) => a !== this.front && a !== this.act?.to) : []
+    const program = n === 0 ? work[0] : undefined
     const more = on ? live.screens.filter((q) => !taken.some((v) => v && q.title === v.title && q.kind === v.kind)) : []
-    const s = more[n]
+    const s = more[work.length ? n - 1 : n]
     // With none of the work to show here, the manager has the team in sight.
     const app = office && (['team', 'payroll'] as const).filter((a) => a !== this.front && a !== this.act?.to)[n - more.length]
     this.clip(g, x, y, w, h, () => this.locked(g, x, y, w, h, n + 1, ws, t, now, () => {
       if (office && app) drawOfficeApp(g, x, y, w, h, app, office, t, now, still)
+      else if (program) drawWork(g, x, y, w, h, workView(program, live, now, still))
       else if (s) this.content(g, x, y, w, h, { app: this.appOf(s), screen: s, human: 0, start: 0, answered: s.at, open: true }, { ...this.around(ws, t, now), waiting: null })
       else this.back(g, x, y, w, h, ws, t)
     }))
@@ -379,7 +387,7 @@ export class Desktop {
       const shot = a?.kind === 'snip'
       const front = this.front
       if (wide) {
-        const under = this.wins.find((q) => q.open && q.app !== front && (q.screen || isOffice(q.app)))
+        const under = this.wins.find((q) => q.open && q.app !== front && (q.screen || isOffice(q.app) || isWork(q.app)))
         if (under && front) this.window(g, place(1), under, around, 1)
       }
       if (front) this.window(g, place(0), this.win(front)!, around, a?.kind === 'down' ? 1 - smooth(k) : 1, inner)
@@ -389,7 +397,7 @@ export class Desktop {
       if (a?.kind === 'tab') this.switcher(g, x, y, w, inner, a, now)
       if (shot) this.snipping(g, x, y, w, h, now)
       const p = this.pointer(now)
-      if (!still && (this.hands.do === 'mouse' || !front || front === 'browser' || front === 'viewer' || isOffice(front))) this.arrow(g, x + p.x * w, y + p.y * h, p.down && !shot, shot)
+      if (!still && (this.hands.do === 'mouse' || !front || front === 'browser' || front === 'viewer' || isOffice(front) || isWork(front))) this.arrow(g, x + p.x * w, y + p.y * h, p.down && !shot, shot)
     }))
   }
 
@@ -398,6 +406,7 @@ export class Desktop {
     const dy = Math.round((1 - up) * inner)
     r(g, x + 2, y + 2 + dy, w, h, 'rgba(0,0,0,0.3)')
     if (isOffice(win.app)) { if (this.m!.office) drawOfficeApp(g, x, y + dy, w, h, win.app, this.m!.office, o.t, o.now, o.still); return }
+    if (isWork(win.app)) return drawWork(g, x, y + dy, w, h, workView(win.app, this.m!.live, o.now, o.still))
     const s = win.screen
     const mine = !!s && s === this.m!.live.screens[0]
     this.content(g, x, y + dy, w, h, win, { ...o, waiting: mine ? o.waiting : null })
@@ -435,7 +444,7 @@ export class Desktop {
       if (this.win(app)?.open) r(g, ax + (front ? 0 : 2), y + TASKBAR - 1, front ? 7 : 3, 1, '#7ac0ff')
     }
     const d = new Date(now)
-    const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+    const time = fontText(fmtTime(d))
     // On a narrow monitor the programs come first.
     if (this.slotX(apps[apps.length - 1]) + 10 < w - textWidth(time) - 4) drawText(g, time, x + w - textWidth(time) - 4, y + 2, '#e4e8f0')
   }

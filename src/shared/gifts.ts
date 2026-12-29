@@ -63,7 +63,7 @@ export const MAX_EACH = 3
 /** How many the team gives the player each Christmas. */
 export const FROM_TEAM = 3
 
-/** Which Christmas a moment belongs to, by the PC's calendar. */
+/** Which Christmas a moment belongs to, by the PC's calendar, whatever season the player has chosen. */
 export function christmasOf(d: Date): number | null {
-  return seasonOf(d) === 'christmas' ? d.getFullYear() - (d.getMonth() ? 0 : 1) : null
+  return seasonOf(d) === 'christmas' ? d.getFullYear() - (d.getMonth() === 11 ? 0 : 1) : null
 }

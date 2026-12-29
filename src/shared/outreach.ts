@@ -70,6 +70,8 @@ export interface ChannelOption {
   /** What it is when nobody chose. Without one, and not optional, a draft can't go out until somebody did. */
   preset?: string
   optional?: boolean
+  /** It's about the picture or video: only asked when there is one. */
+  withFiles?: true
   /** Only the user can say this. What an agent writes always starts with the preset. */
   yours?: true
   /** Who can see it. For videos that go out by themselves the user chooses it once for the channel, never an agent (Connection.videoSeen). */
@@ -111,11 +113,27 @@ export interface AutoLimit {
   perThread?: number
 }
 
+/**
+ * What it takes to go beyond posting by hand:
+ * - free: there's a way that costs nothing.
+ * - paid: only with something that costs money: a plan of the platform's, or of a service.
+ * - hand: there's no way, whatever somebody pays.
+ */
+export type CostTag = 'free' | 'paid' | 'hand'
+export const COST_LABEL: Record<CostTag, string> = { free: 'Free', paid: 'Paid only', hand: 'By hand' }
+export interface Cost {
+  tag: CostTag
+  /** In words, as the platform or service said on that day. Prices change, so it's never a promise. */
+  price: string
+  /** The day it was looked up. */
+  checked: string
+}
+
 /** How a text by an AI is marked there. */
 export interface AiLabel {
   /**
    * - field: the platform has one. It's the switch `option` in `options`; for kinds that don't have it, it's a line.
-   * - text: AI_NOTE as the last line.
+   * - text: a last line, see noteOf.
    * - none: there's no need for it.
    */
   how: 'field' | 'text' | 'none'
@@ -150,7 +168,7 @@ export interface ChannelInfo {
   /** Marketing and Support each connect it for themselves. */
   perRole?: boolean
   fields: ChannelField[]
-  /** How to get what the fields ask for. With `none`: why it's by hand. */
+  /** What to know before connecting it, or nothing. With `none`: why it's by hand. The steps, with pictures, are in src/shared/guides. */
   setup: string
   setupUrl: string | null
   can: Record<'issues' | 'comments' | DraftKind, Ability>
@@ -160,10 +178,17 @@ export interface ChannelInfo {
   /** Level "automatic": the kinds of draft that can be, and how many. The main process refuses any other. */
   auto?: Partial<Record<DraftKind, AutoLimit>>
   ai: AiLabel
+  /** Only where there's something to say. See costOf. */
+  cost?: Cost
+  /**
+   * What's different when a service (src/shared/services) takes it there: the rest is as above. See channelVia.
+   * The platform's rules count all the same, so it has a `level` and a `why` of its own.
+   */
+  through?: Partial<Omit<ChannelInfo, 'id' | 'name' | 'can'>> & { can: Partial<ChannelInfo['can']> }
   /** The longest text it takes, per kind it can do. No title: that kind has none. */
   max: Partial<Record<DraftKind, { title?: number; body: number; /** The platform doesn't say; the numbers are Switchboard's own. */ ours?: boolean }>>
-  /** How it counts them: characters (the default), what a reader sees as one, or bytes. */
-  counts?: 'characters' | 'graphemes' | 'bytes'
+  /** How it counts them: characters (the default), what a reader sees as one, bytes, or as X does (an address is 23, an emoji 2). */
+  counts?: 'characters' | 'graphemes' | 'bytes' | 'x'
   format: 'markdown' | 'plain' | 'html' | 'bbcode'
   options?: ChannelOption[]
   files?: ChannelFiles[]
@@ -204,11 +229,29 @@ export const abilities = (name: string, can: Partial<ChannelInfo['can']>): Chann
 export function lengthOf(text: string, info: Pick<ChannelInfo, 'counts'>): number {
   if (info.counts === 'bytes') return new TextEncoder().encode(text).length
   if (info.counts === 'graphemes') return [...new Intl.Segmenter().segment(text)].length
+  if (info.counts === 'x') return lengthOnX(text)
   return [...text].length
 }
 
-/** The AI notice, for channels without a field of their own for it. */
-export const AI_NOTE = 'This text was written by an AI.'
+/** https://docs.x.com/fundamentals/counting-characters: an address is 23 whatever its length, an emoji and most letters outside the Latin, Greek, Cyrillic, Arabic and Hebrew ones are 2. */
+function lengthOnX(text: string): number {
+  const rest = text.normalize('NFC').replace(/https?:\/\/[^\s]+/gi, '')
+  const links = text.match(/https?:\/\/[^\s]+/gi)?.length ?? 0
+  const light = (c: number) => c <= 4351 || (c >= 8192 && c <= 8205) || (c >= 8208 && c <= 8223) || (c >= 8242 && c <= 8247)
+  return [...new Intl.Segmenter().segment(rest)].reduce((n, { segment }) => n + (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(segment) ? 2 : [...segment].reduce((m, c) => m + (light(c.codePointAt(0)!) ? 1 : 2), 0)), links * 23)
+}
+
+/** The last line of what goes out by itself, for channels without a field of their own for it. */
+export const AI_NOTE = 'Automated with Switchboard'
+/** The same where the platform's rules want it said that an AI wrote it (AiLabel.required). */
+export const AI_NOTE_FULL = `${AI_NOTE}. This text was written by an AI.`
+/** All there are, the longest first. The last one is from before 0.5.0: drafts can still have it. */
+export const AI_NOTES = [AI_NOTE_FULL, AI_NOTE, 'This text was written by an AI.']
+export const noteOf = (info: Pick<ChannelInfo, 'ai'>): string => (info.ai.required ? AI_NOTE_FULL : AI_NOTE)
+
+const NOTHING: Record<'free' | 'hand', string> = { free: 'It costs nothing.', hand: 'Posting there yourself costs nothing.' }
+export const costOf = (info: Pick<ChannelInfo, 'cost' | 'signIn'>): Pick<Cost, 'tag' | 'price'> & { checked?: string } =>
+  info.cost ?? (info.signIn === 'none' ? { tag: 'hand', price: NOTHING.hand } : { tag: 'free', price: NOTHING.free })
 
 export type ConnectionStatus =
   | 'off'
@@ -225,6 +268,8 @@ export interface Connection {
   /** The channel's id, or for one with `perRole`: `${channel}:${role}`. See connectionId. */
   id: string
   channel: ChannelId
+  /** The service that takes it there (src/shared/services). Null: Switchboard talks to the platform itself. */
+  via: string | null
   /** Whose it is, for a channel with `perRole`. Null: both use it. */
   role: Role | null
   status: ConnectionStatus
@@ -380,8 +425,16 @@ export interface Draft extends DraftInput {
   status: DraftStatus
   /** direct: Switchboard sends it. hand: the user posts it. */
   way: 'direct' | 'hand'
+  /** The service it goes through, or null. See channelVia. */
+  via: string | null
   /** Why it failed, was rejected or lost its approval, what it's waiting for, or what went wrong on the side. */
   reason: string | null
+  /**
+   * What keeps an approved draft from going out right now, besides "everything is stopped", and until when.
+   * - break: the platform asked for one. lost: the last try to reach it failed.
+   * - hour, day, thread: the limits for what goes out by itself (AutoLimit). paused: Connection.autoPaused.
+   */
+  waits: { why: 'break' | 'lost' | 'hour' | 'day' | 'thread' | 'paused'; until: number | null } | null
   /** What the user should look at before approving: an e-mail address, a path on this computer and so on. */
   warnings: string[]
   /** Of these, the ones about what only this one of a group says. Without a group: not there. */
@@ -529,6 +582,30 @@ export interface ReportFile {
 
 /* ---------- All of it ---------- */
 
+/** A service with one key for accounts on several platforms, as one project has it. */
+export interface ServiceState {
+  /** The name of its file in src/shared/services. */
+  id: string
+  status: 'connecting' | 'connected' | 'expired' | 'off'
+  /** Whose key it is. */
+  account: string | null
+  /** Why it isn't connected, or why the accounts couldn't be read again. */
+  error: string | null
+  accounts: ServiceAccount[]
+}
+/** An account the service can post to. Each that the user ticks becomes a connection (Connection.via). */
+export interface ServiceAccount {
+  id: string
+  channel: ChannelId
+  name: string
+  /** Where on the account: a board on Pinterest, a company page. */
+  place: string | null
+  url: string | null
+  /** Why it can't be used right now. */
+  why: string | null
+  used: boolean
+}
+
 /** Everything about one project. Comes as `outreach` events when it changes. */
 export interface OutreachState {
   project: string
@@ -547,6 +624,8 @@ export interface OutreachState {
    * be used yet: don't offer to connect it or to write for it.
    */
   connectable: ChannelId[]
+  /** The services the project has a key for, or is getting one for. */
+  services: ServiceState[]
   /** Only the channels that were set up, or are being set up. CHANNELS has all there are. */
   connections: Connection[]
   /** Newest first. Dropped 30 days after they were read; YouTube's rules ask for that. */
@@ -578,6 +657,8 @@ export interface DutyLook {
 export interface DutyState extends Record<Role, DutyLook> {
   /** One of DEVLOG_EVERY. */
   every: number
+  /** Also devlogs about what's coming in the next version. */
+  ahead: boolean
   /** The program whose window the Marketer may take pictures of: its file's name. Null: none. */
   program: string | null
   /** Whether that's possible on this computer. */

@@ -146,6 +146,7 @@ async function video(line: Line, f: Attachment): Promise<unknown> {
   parts.length = 0
   const size = bareVideo(bytes)
   if (!size) throw new ChannelError('refused', `${f.name} isn’t an MP4 with a picture.`)
+  if ('why' in size) throw new ChannelError('refused', `${f.name} ${size.why}`)
   const auth = await pass(`did:web:${new URL(home).host}`, 'com.atproto.repo.uploadBlob', 30)
   const up = await line.ask(query('app.bsky.video.uploadVideo', { did: me, name: `${newKey()}.mp4` }, VIDEO), { method: 'POST', bytes, headers: { ...auth, 'Content-Type': 'video/mp4' }, timeout: 30 * 60_000, ok: [401, 409] })
   if (up.status === 401) throw new ChannelError('refused', 'Bluesky’s video service didn’t accept the upload.')

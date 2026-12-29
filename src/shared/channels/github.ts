@@ -9,13 +9,13 @@ export default {
     { key: 'repo', label: 'Repository', help: 'owner/name', secret: false },
     { key: 'token', label: 'Access token', help: 'A fine-grained token for only this repository. Public issues can be read without one.', secret: true, optional: true }
   ],
-  setup: 'Make a fine-grained personal access token for only this repository. To read and answer issues it needs the permission “Issues: read and write”. For releases it also needs “Contents: read and write”; leave that out if you don’t want releases to go out from here, because it can change the code as well.',
+  setup: '',
   setupUrl: 'https://github.com/settings/personal-access-tokens/new',
   can: abilities('GitHub', {
     issues: direct(),
     comments: direct([], 'Comments on issues and pull requests. Code reviews and discussions aren’t read.'),
     reply: direct(['token'], 'Needs “Issues: read and write”.'),
-    post: no('Switchboard doesn’t open issues or discussions.'),
+    post: no('The project’s board opens issues, not the Marketer. Discussions can’t be opened.'),
     release: direct(['token'], 'Needs “Contents: read and write”. For a tag that’s on GitHub already and has no release yet. Files can’t be attached.')
   }),
   level: 'automatic',

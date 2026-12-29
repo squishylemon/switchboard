@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { dayOf, MANAGER, type Job, type Made, type OfficeState, type Portfolio, type RoleId } from '../../../shared/office'
+import { fmtDate, fmtMonth, fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { fmtDuration } from '../turns'
@@ -50,8 +51,8 @@ function Folio({ state, who, onFile, onJob }: { state: OfficeState; who: string;
   const lead: Lead = w ? LEAD[w.role] : 'code'
   const t = p.totals
   const stats: [string, ReactNode][] = [
-    [who === MANAGER ? 'Messages' : 'Jobs done', t.jobs.toLocaleString()], ['Files', t.files.toLocaleString()], ['Lines', <Lines added={t.added} removed={t.removed} />],
-    ['Time worked', t.workMs ? fmtDuration(t.workMs) : '0'], ['Applause', t.applause.toLocaleString()], ['Awards', t.awards.toLocaleString()]
+    [who === MANAGER ? 'Messages' : 'Jobs done', fmtNumber(t.jobs)], ['Files', fmtNumber(t.files)], ['Lines', <Lines added={t.added} removed={t.removed} />],
+    ['Time worked', t.workMs ? fmtDuration(t.workMs) : '0'], ['Applause', fmtNumber(t.applause)], ['Awards', fmtNumber(t.awards)]
   ]
   const parts: Record<Lead, ReactNode> = {
     code: <Code key="code" p={p} name={name} lead={lead === 'code'} onFile={onFile} />,
@@ -105,7 +106,7 @@ function Year({ p }: { p: Portfolio }) {
     const busiest = all.reduce((a, b) => (size(b) > size(a) ? b : a))
     return { weeks: Array.from({ length: n }, (_, i) => all.slice(i * 7, i * 7 + 7)), most: size(busiest), busiest, sum: { edits: all.reduce((a, x) => a + x.edits, 0), jobs: all.reduce((a, x) => a + x.jobs, 0) } }
   }, [p, w])
-  const day = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  const day = (d: Date) => fmtDate(d)
   const text = `${many(sum.edits, 'edit')} and ${many(sum.jobs, 'job')} in ${weeks.length} weeks`
   return (
     <section ref={ref}>
@@ -117,7 +118,7 @@ function Year({ p }: { p: Portfolio }) {
           const first = i === 0 ? weeks[1]?.[0].d.getMonth() === m : m !== weeks[i - 1][0].d.getMonth()
           return (
             <span key={i} className="rp-week">
-              <i className="rp-month">{first && i < weeks.length - 1 ? week[0].d.toLocaleDateString(undefined, { month: 'short' }) : ''}</i>
+              <i className="rp-month">{first && i < weeks.length - 1 ? fmtMonth(week[0].d) : ''}</i>
               {week.map((x) => <i key={x.d.getTime()} className={`rp-cell ${x.future ? 'none' : `l${levelFor(x.edits + x.jobs, most)}`}`} title={x.future ? undefined : `${day(x.d)}: ${many(x.edits, 'edit')}, ${many(x.jobs, 'job')}`} />)}
             </span>
           )

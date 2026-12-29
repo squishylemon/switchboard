@@ -7,7 +7,8 @@
 // that one through (`allow`), and the project, the role and the name come from there, never from the agent.
 import { isAbsolute, join } from 'node:path'
 import { CHANNELS } from '../../shared/channels'
-import { DRAFT_KINDS, roleKinds, seenOption, type ChannelInfo, type Connection, type DraftFile, type DraftKind, type GroupKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
+import { channelIn, channelsIn } from '../../shared/services'
+import { AI_NOTE_FULL, DRAFT_KINDS, roleKinds, seenOption, type ChannelInfo, type Connection, type DraftFile, type DraftKind, type GroupKind, type Item, type OutreachState, type ReportInput, type Role } from '../../shared/outreach'
 import { abroad, isIn, looksIntoOurs, placeOf, plainCall } from '../ours'
 import type { Outreach } from './index'
 import { VIDEO_TOOLS } from './videoTools'
@@ -70,7 +71,7 @@ async function itemOf(o: Outreach, p: Pass, id: unknown): Promise<{ item: Item; 
 /** Where drafts can go: connected, or posted by hand. A channel nobody can connect yet isn't one. */
 export function open(state: OutreachState, info: ChannelInfo, role: Role): DraftKind[] {
   const c = state.connections.find((x) => x.channel === info.id && (!x.role || x.role === role) && x.status === 'connected')
-  return roleKinds(role, info).filter((k) => info.max[k] && (info.can[k].way === 'hand' || (info.can[k].way === 'direct' && state.connectable.includes(info.id) && !!c?.able.includes(k))))
+  return roleKinds(role, info).filter((k) => info.max[k] && (info.can[k].way === 'hand' || (info.can[k].way === 'direct' && (!!c?.via || state.connectable.includes(info.id)) && !!c?.able.includes(k))))
 }
 
 const HOW = {
@@ -97,7 +98,7 @@ function whoSees(state: OutreachState, info: ChannelInfo, kind: DraftKind): stri
 }
 /** The same for every channel and kind, in words, for a job. */
 export const howItGoes = (state: OutreachState, role: Role): string =>
-  Object.values(CHANNELS).flatMap((info) => open(state, info, role).filter((k) => info.can[k].way === 'direct').map((k) => { const who = role === 'marketing' ? whoSees(state, info, k) : null; return `- ${info.name}, ${k}: ${HOW[publishes(state, info, k, role)]}.${who ? ` Who can see it: ${who}.` : ''}` })).join('\n')
+  channelsIn(state.connections, role).flatMap((info) => open(state, info, role).filter((k) => info.can[k].way === 'direct').map((k) => { const who = role === 'marketing' ? whoSees(state, info, k) : null; return `- ${info.name}, ${k}: ${HOW[publishes(state, info, k, role)]}.${who ? ` Who can see it: ${who}.` : ''}` })).join('\n')
 
 /** One that goes out by itself can't be looked at first, so what the channel wants to know has to be said. */
 export function mustSay(state: OutreachState, info: ChannelInfo, kind: DraftKind, options: Record<string, string>): void {
@@ -135,7 +136,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
     async run(o, p, a, done) {
       const { item: i, state } = await itemOf(o, p, a.id)
       done.read.add(i.id)
-      const info = CHANNELS[i.channel]
+      const info = channelIn(state.connections, i.channel, 'support')
       return {
         note: OUTSIDE,
         id: i.id, channel: info?.name ?? i.channel, kind: i.kind, at: new Date(i.at).toISOString(), url: i.url, dealtWith: !!i.handledAt,
@@ -188,7 +189,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
     inputSchema: object({ channel: text('The id of one channel') }),
     async run(o, p, a) {
       const state = await o.state(p.project)
-      const list = Object.values(CHANNELS).map((info) => ({ info, kinds: open(state, info, 'marketing') })).filter((x) => x.kinds.length)
+      const list = channelsIn(state.connections).map((info) => ({ info, kinds: open(state, info, 'marketing') })).filter((x) => x.kinds.length)
       if (!a.channel) return { channels: list.map(({ info, kinds }) => ({ id: info.id, name: info.name, kinds: Object.fromEntries(kinds.map((k) => [k, HOW[publishes(state, info, k, 'marketing')]])) })) }
       const it = list.find((x) => x.info.id === a.channel)
       if (!it) throw new Error('This project can’t publish there. Take a channel from the list.')
@@ -213,8 +214,8 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
       files: { type: 'array', description: 'Pictures or videos from the project’s folders', items: object({ role: { type: 'string', enum: ['image', 'video', 'thumbnail'] }, path: text('The whole path'), alt: text('What’s in a picture, for people who can’t see it') }, ['role', 'path']) }
     }, ['channel', 'kind', 'text']),
     async run(o, p, a, done) {
-      const info = CHANNELS[str(a.channel)]
       const state = await o.state(p.project)
+      const info = channelIn(state.connections, str(a.channel))
       if (!info || !open(state, info, 'marketing').includes(a.kind as DraftKind)) throw new Error('This project can’t publish that there. Take a channel and a kind from the list.')
       const files = filesOf(a.files)
       mustSay(state, info, a.kind as DraftKind, strings(a.options))
@@ -229,7 +230,7 @@ const TOOLS: Tool[] = /* @__PURE__ */ (() => [
     inputSchema: object({
       kind: { type: 'string', enum: ['update', 'devlog'] }, title: text('For the channels that have titles. 50 characters or fewer fit everywhere'),
       text: text('The whole text in Markdown. Each channel gets it in its own format. It has to make sense without the title. It’s the exact text people would read, so no notes in it'),
-      short: text('The same message in short, for channels where the text is too long. It has to fit the shortest limit, less 32 characters for the AI notice'),
+      short: text('The same message in short, for channels where the text is too long. It has to fit the shortest limit, less ' + (AI_NOTE_FULL.length + 2) + ' characters for the last line that’s added'),
       files: { type: 'array', description: 'Pictures from the project’s folders. Each channel gets those it takes', items: object({ path: text('The whole path'), alt: text('What’s in the picture, for people who can’t see it') }, ['path']) },
       video: text('The id of a storyboard with a finished video, for the posts that can have one. Where it’s too large, the post goes without it, and the answer says so'),
       options: { type: 'object', description: 'Per channel id: its own options, by their key. A draft without a needed one waits until the user chose it', additionalProperties: { type: 'object', additionalProperties: { type: 'string' } } },

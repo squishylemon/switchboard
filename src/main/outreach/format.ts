@@ -4,6 +4,7 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import type { ChannelInfo } from '../../shared/outreach'
 import { plain } from './text'
+import { tangled } from './unasked'
 
 /** A part of a Markdown text, as the parser gives it. */
 interface Node {
@@ -31,6 +32,8 @@ const whole = (url: string | undefined): string | null => (url && /^(?:https?:\/
 export function written(markdown: string, format: ChannelInfo['format']): string {
   if (format === 'markdown') return markdown
   const html = format === 'html'
+  // One that would stop the whole window for a while goes out as it's written.
+  if (tangled(markdown, 8000)) return html ? markdown.split(/\n{2,}/).map((p) => `<p>${escaped(p)}</p>`).join('\n\n') : markdown
   const tree = parser.parse(markdown.replace(/\r\n?/g, '\n')) as Node
   const targets = new Map<string, string>()
   const gather = (n: Node): void => {

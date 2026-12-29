@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type Rea
 import { create } from 'zustand'
 import { ChevronDown, ChevronRight, ExternalLink, Play } from 'lucide-react'
 import { CHANNELS } from '../../../shared/channels'
+import { SERVICES, channelVia } from '../../../shared/services'
 import { LEVEL_LABEL, connectionId, type ChannelId, type Connection, type Draft, type DraftInput, type Item, type Level, type OutreachState, type Role, type Untrusted } from '../../../shared/outreach'
+import { fmtWhen } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { fmtRel } from '../util'
@@ -14,12 +16,35 @@ export const nameOf = (id: ChannelId | null): string => (id && CHANNELS[id]?.nam
 export const connectionOf = (o: OutreachState, channel: ChannelId, role: Role): Connection | undefined =>
   CHANNELS[channel] && o.connections.find((c) => c.id === connectionId(CHANNELS[channel], role))
 /** Whether Switchboard can work with a channel at all: by hand always, otherwise once there's code for it. */
-export const isReady = (o: OutreachState, channel: ChannelId): boolean => CHANNELS[channel]?.signIn === 'none' || o.connectable.includes(channel)
+export const isReady = (o: OutreachState, channel: ChannelId): boolean => CHANNELS[channel]?.signIn === 'none' || o.connectable.includes(channel) || o.connections.some((c) => c.channel === channel && !!c.via)
+export const serviceName = (id: string | null): string => (id && SERVICES[id]?.name) || id || ''
 /** One that has been set up, even if it needs a new sign-in. */
 export const isSetUp = (c: Connection | undefined): c is Connection => !!c && (c.status === 'connected' || c.status === 'expired')
 /** "5m ago"; an older one is a date. */
 export const ago = (at: number): string => fmtRel(at).replace(/^\d+[mhd]$/, '$& ago').replace(/^now$/, 'just now')
-export const when = (at: number): string => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+export const when = (at: number): string => fmtWhen(at)
+
+const COUNTED: Record<Draft['kind'], [string, string]> = { reply: ['reply', 'replies'], post: ['post', 'posts'], release: ['release', 'releases'], video: ['video', 'videos'] }
+/** Why an approved draft doesn't go out yet. Null: nothing keeps it. */
+export function whyWaits(state: OutreachState, d: Draft): string | null {
+  if (d.status !== 'approved' || d.way !== 'direct') return null
+  if (state.stopped) return 'It waits, because everything is stopped.'
+  if (!d.waits) return null
+  const { why, until } = d.waits
+  const name = nameOf(d.channel)
+  if (why === 'break') return `It waits, because ${name} asked for a break${until ? ` until ${when(until)}. It goes out after that` : ''}.`
+  if (why === 'lost') {
+    const error = d.reason ? null : connectionOf(state, d.channel, d.role)?.error
+    return `It waits, because the last try to reach ${name} failed.${error ? ` ${visible(error)}` : ''}${until ? ` The next try is after ${when(until)}.` : ''}`
+  }
+  if (why === 'paused') return `It waits, because automatic is off on ${name} until you turn it on again.`
+  const limit = channelVia(d.channel, d.via)?.auto?.[d.kind]
+  const most = (why === 'hour' ? limit?.perHour : why === 'day' ? limit?.perDay : limit?.perThread) ?? 0
+  const span = why === 'hour' ? 'an hour' : why === 'day' ? 'a day' : 'a day in the same conversation'
+  return `It waits for the limit: at most ${most} automatic ${COUNTED[d.kind][most === 1 ? 0 : 1]} ${span} on ${name}.${until ? ` The next one can go out after ${when(until)}.` : ''}`
+}
+/** The draft's own reason, unless `whyWaits` says it better. */
+export const reasonOf = (d: Draft): string | null => (d.status === 'approved' && d.waits && ['hour', 'day', 'thread'].includes(d.waits.why) ? null : d.reason)
 
 /** Runs what a button asks for: busy while it does, and what went wrong, to show next to the button. */
 export function useRun() {

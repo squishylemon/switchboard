@@ -2,25 +2,29 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { RULE_RE, type AgentRun, type Attachment, type Block, type PermissionDecision, type PermissionMode, type Account, type PermissionRequest, type QueuedMessage, type SendRequest, type SessionPrefs, type SessionQueue, type SessionRuntime, type SessionSummary, type TranscriptItem } from '../shared/types'
-import { AGENT_TOOLS, fmtReset, toolSummary } from '../shared/tools'
+import { AGENT_TOOLS, fmtReset, jobName, toolSummary } from '../shared/tools'
 import { AccountManager, parseResetTime } from './accounts'
 import { ClaudeProcess, type SpawnSpec } from './cli'
-import { agentsText, BUSY, busyNext, Continuer, continueText, isBusy, isUsageLimit, limitIn, MAX_TRIES, PROGRESS, type Busy } from './continuing'
+import { agentsText, BUSY, busyNext, CLOSED, Continuer, continueText, isBusy, isUsageLimit, limitIn, MAX_TRIES, PROGRESS, type Busy } from './continuing'
 import { emit } from './events'
 import { log } from './log'
+import { canFollow, leadsTo, makeLogin, moveLogin, SETTLE, staysBehind, type Login } from './logins'
+import type { SessionNet } from './network'
 import { cliEnv } from './paths'
-import { autoAllowCategory } from './permissions'
+import { autoAllowCategory, leadsOutside } from './permissions'
 import { mcpConfigFile, projectKey } from './mcp'
 import { imageUrl } from './media'
 import { LEFT, type Studio } from './officeTeam'
 import { MessageQueue, type StoredMessage } from './queue'
 import { endOwnWork, ownAnswer, ownSpec, ownWorkOf } from './ownWork'
+import { QUIET_ENV } from './front'
 import { homeOf, isOutside, LOCKED_ENV, LOCKED_HOOKS, lockDown, markOutside, outsideHook } from './outside'
 import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, tooDeep, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
 import { BackgroundTasks } from './tasks'
 import { opensStrangers } from './strangers'
+import { folderLook } from './trust'
 
 const IDLE_CLOSE_MS = 15 * 60 * 1000
 /** After an agent in the background ended, Claude usually starts a turn by itself to look at what it did. */
@@ -29,6 +33,8 @@ const FOLLOW_UP_MS = 4000
 /** A message can't go out right now, but could wait for that. */
 class MustWait extends Error {}
 
+/** For so long after a change of accounts, answers to requests from before it can still arrive. */
+const LATE_ANSWERS = 20_000
 const isLimited = (a: Account): boolean => (a.limitedUntil ?? 0) > Date.now()
 
 /** Without what only the main process needs. */
@@ -92,8 +98,12 @@ interface Live {
   /** Agents in the background that a usage limit cut off: tool call → what they were for. */
   cut: Map<string, string>
   cutTimer: NodeJS.Timeout | null
+  /** The running CLI is changing accounts, so nothing else starts here for a few seconds. */
+  moving: boolean
+  /** When it did that last, and until when the account before is at its limit. */
+  moved: { at: number; until: number } | null
   /** The last message was an automatic one, sent after a limit: when, and how many before it got nowhere. */
-  auto: { at: number; tries: number; busy?: Busy } | null
+  auto: { at: number; tries: number; busy?: Busy; closed?: boolean } | null
   /** The user stopped it, so it doesn't go on by itself. */
   stopped: boolean
   /** When a turn or an agent in the background ended last. */
@@ -106,6 +116,8 @@ interface Live {
   checking: Promise<void> | null
   /** Its settings turned bypass off, since the user last wanted it. */
   forbidden: boolean
+  /** What was said about the programs its folder brings, to say it once. */
+  folderSaid?: string
 }
 
 // $ per million tokens (input, output, and cache reads where they aren't a tenth of input). An estimate of the API-equivalent cost only.
@@ -209,7 +221,7 @@ export class SessionRunner {
       },
       occupied: (id) => {
         const l = this.live.get(id)
-        return !!l && (!!l.proc?.busy || l.runtime.pending.length > 0)
+        return !!l && (!!l.proc?.busy || l.moving || l.runtime.pending.length > 0)
       },
       carryOn: async (id, accountId) => this.carryOn(id, accountId, false),
       dropped: (id, cwd, why) => {
@@ -234,7 +246,12 @@ export class SessionRunner {
       )
     })
     for (const [id, q] of Object.entries(this.queue.all())) this.getLive(id, q.messages[0].cwd)
-    for (const [id, w] of this.continuer.all()) this.showWaiting(this.getLive(id, w.cwd))
+    for (const [id, w] of this.continuer.all()) {
+      const l = this.getLive(id, w.cwd)
+      // Claude resumes these, and then they have to be known.
+      if (w.closed) l.runtime.agents = w.closed.agents.map((a) => ({ ...a, status: 'stopped', endedAt: a.endedAt ?? w.since ?? w.at }))
+      this.showWaiting(l)
+    }
     accounts.liveCount = (id) => [...this.live.values()].filter((l) => l.proc?.alive && l.runtime.accountId === id).length
   }
 
@@ -266,6 +283,8 @@ export class SessionRunner {
         limit: null,
         cut: new Map(),
         cutTimer: null,
+        moving: false,
+        moved: null,
         auto: null,
         stopped: false,
         endedAt: 0,
@@ -366,19 +385,20 @@ export class SessionRunner {
     return l.runtime.agents.find((a) => (toolUseId && a.toolUseId === toolUseId) || (taskId && a.taskId === taskId))
   }
 
-  private startAgent(l: Live, toolUseId: string, input: any): void {
+  private startAgent(l: Live, toolUseId: string, input: any, by?: string): void {
     if (this.agent(l, toolUseId)) return
     l.runtime.agents.push({
       toolUseId,
       taskId: null,
-      description: String(input?.description ?? 'Agent'),
+      description: jobName(input?.description ?? 'Agent'),
       type: String(input?.subagent_type ?? 'general-purpose'),
       status: 'running',
       background: !!input?.run_in_background,
       tokens: 0,
       toolUses: 0,
       startedAt: Date.now(),
-      endedAt: null
+      endedAt: null,
+      ...(by ? { by } : {})
     })
     this.follow((o) => o.run(l.sessionId, l.runtime.agents[l.runtime.agents.length - 1], input))
     // Keep recent ones for their cards; never drop one that's working.
@@ -441,7 +461,7 @@ export class SessionRunner {
         if (b.kind !== 'tool_use') continue
         l.calls.set(b.id, { name: b.name, input: b.input, ts: Date.now() })
         if (run) run.toolUses++
-        if (AGENT_TOOLS.has(b.name)) this.startAgent(l, b.id, b.input) // agents can start agents
+        if (AGENT_TOOLS.has(b.name)) this.startAgent(l, b.id, b.input, id) // agents can start agents
       }
       if (blocks.length) {
         this.emitItem(l, { id: msg.id ?? randomUUID(), role: 'assistant', blocks, ts: Date.now(), accountId: proc.spec.accountId, apiError: m.error ?? null, usage: real ? toTokenUsage(msg.usage) : undefined }, id)
@@ -558,7 +578,7 @@ export class SessionRunner {
     if (this.continuer.get(sessionId)) return true
     if (!l) return false
     const follows = !!l.proc?.alive && l.runtime.agents.some((a) => a.background) && Date.now() - l.endedAt < FOLLOW_UP_MS
-    return this.working(l) || l.runtime.pending.length > 0 || !!l.cutTimer || follows
+    return this.working(l) || l.moving || l.runtime.pending.length > 0 || !!l.cutTimer || follows
   }
 
   private problem(sessionId: string, m: StoredMessage): string | null {
@@ -637,6 +657,11 @@ export class SessionRunner {
     return strategy !== 'message-least-used' && sticky && this.accounts.usable(sticky) && !limited(sticky) ? sticky : others()
   }
 
+  /** The CLI processes that run, with their sessions. */
+  clis(): { pid: number; session: string }[] {
+    return [...this.live.values()].flatMap((l) => (l.proc?.alive && l.proc.child.pid ? [{ pid: l.proc.child.pid, session: l.sessionId }] : []))
+  }
+
   /** Whether it goes on by itself, after a usage limit. */
   goesOn(sessionId: string): boolean {
     return !!this.continuer.get(sessionId)
@@ -690,8 +715,8 @@ export class SessionRunner {
     const busy = this.live.get(sessionId)?.proc
     const account = busy?.alive && busy.busy ? null : how.account ? this.pickedAccount(how.account) : await this.freeAccount(req, sessionId, !!auto)
     const l = this.getLive(sessionId, req.cwd)
-    if (!account || (l.proc?.alive && l.proc.busy)) {
-      if (!req.interject || !l.proc?.alive) throw new MustWait('Claude is still working on the last message. Wait for it or press Stop.')
+    if (!account || l.moving || (l.proc?.alive && l.proc.busy)) {
+      if (!req.interject || !l.proc?.alive || l.moving) throw new MustWait('Claude is still working on the last message. Wait for it or press Stop.')
       // Into the running turn, on the process that's running it: switching account or settings
       // now would restart the CLI and stop the turn. The CLI gives the message to Claude at its
       // next step, and the turn's single result covers both.
@@ -727,9 +752,13 @@ export class SessionRunner {
     l.cwd = req.cwd
     this.follow((o) => o.bind(sessionId, l.cwd, isNew && !!req.office))
     if (req.office) this.follow((o) => o.assign(sessionId, true))
+    // Before anything else changes: without its rule for the network, the session doesn't start.
+    if (this.office?.network?.needs(sessionId)) await this.office.network.ready(sessionId)
+    const without = this.leavesOut(l, req.permissionMode === 'bypassPermissions')
     let spec: SpawnSpec = {
       accountId: acc.id,
       cwd: l.cwd,
+      without,
       sessionId,
       resume: !isNew || !!sessionFile(sessionId),
       model: req.model,
@@ -739,11 +768,17 @@ export class SessionRunner {
       denyRules: cleanRules(store.data.settings.denyRules),
       fast: !!req.fast,
       instructionsFile: instructionsFile(sessionId, l.cwd),
-      mcpConfig: mcpConfigFile(acc.dir, l.cwd),
+      mcpConfig: mcpConfigFile(acc.dir, l.cwd, without),
       office: this.ask((o) => o.team(sessionId), null)?.key ?? null
     }
     if (ownWorkOf(sessionId)) spec = ownSpec(spec)
     const { content, display } = buildUserContent(req.text, req.attachments ?? [])
+    // It waited for a limit, and agents or commands of its still run on the account that has none left.
+    if (auto && !auto.busy && !auto.closed && l.proc && l.proc.spec.accountId !== acc.id && this.canMove(l, l.proc)) {
+      await this.move(l, l.proc, acc)
+      // Pressed Stop meanwhile
+      if (l.stopped) return sessionId
+    }
     this.ensureProcess(l, spec, claude)
     this.keepMode(l)
     if (l.idleTimer) clearTimeout(l.idleTimer)
@@ -761,10 +796,31 @@ export class SessionRunner {
     return sessionId
   }
 
+  /**
+   * Whether it starts without the programs its folder brings along. The window has asked before, so this only
+   * says what became of them when nobody could be asked: bypass never asks, and nor does what starts by itself.
+   */
+  private leavesOut(l: Live, bypass: boolean): boolean {
+    if (l.runtime.outside || ownWorkOf(l.sessionId)) return false // restricted: these start without them anyway
+    const { state, items, print, changed } = folderLook(l.cwd, l.sessionId)
+    if (state !== 'ask') return state === 'without'
+    const without = !bypass
+    if (l.folderSaid !== `${print} ${without}`) {
+      l.folderSaid = `${print} ${without}`
+      const names = [...new Set(items.map((i) => (i.kind === 'hook' ? `hook ${i.name}` : i.name)))]
+      const what = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '')
+      const text = without
+        ? `This folder brings its own programs (${what})${changed ? ', and they changed' : ''}. Claude works without them until you decide.`
+        : `This folder brings its own programs (${what}), and they run in this session, because Bypass permissions is on.`
+      this.emitItem(l, { id: `notice-${randomUUID()}`, role: 'notice', blocks: [{ kind: 'text', text }], ts: Date.now(), level: 'warn', folder: l.cwd })
+    }
+    return without
+  }
+
   private sameSpec(a: SpawnSpec, b: SpawnSpec): boolean {
     return a.accountId === b.accountId && a.cwd === b.cwd && a.sessionId === b.sessionId && (a.model ?? '') === (b.model ?? '') &&
       (a.effort ?? '') === (b.effort ?? '') && (a.permissionMode ?? '') === (b.permissionMode ?? '') &&
-      !!a.restricted === !!b.restricted && (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n') &&
+      !!a.restricted === !!b.restricted && !!a.without === !!b.without && (a.allowRules ?? []).join('\n') === (b.allowRules ?? []).join('\n') && (a.denyRules ?? []).join('\n') === (b.denyRules ?? []).join('\n') &&
       !!a.fast === !!b.fast
   }
 
@@ -775,10 +831,11 @@ export class SessionRunner {
     const updated = !!cur && !l.tasks.size && l.cliVersion !== this.cliVersion()
     const connectors = !!cur && !l.tasks.size && (cur.spec.mcpConfig ?? '') !== (spec.mcpConfig ?? '')
     // Once Claude knows the studio is out of it, there's nothing left to change.
+    const net = !!cur && ((!l.tasks.size && !!cur.spec.net !== !!this.office?.network?.needs(l.sessionId)) || (!!cur.spec.net && !!this.office?.network?.lost(cur.spec.net)))
     const team = !!cur && !l.tasks.size && (cur.spec.office ?? null) !== (spec.office ?? null) && !(cur.spec.office === LEFT.key && !spec.office)
-    if (cur && cur.alive && !updated && !connectors && !team && (this.sameSpec({ ...cur.spec, permissionMode: l.mode ?? undefined }, spec) || (this.sameSpec(cur.spec, spec) && !laxer(l.mode, spec.permissionMode)))) return
+    if (cur && cur.alive && !updated && !connectors && !net && !team && (this.sameSpec({ ...cur.spec, permissionMode: l.mode ?? undefined }, spec) || (this.sameSpec(cur.spec, spec) && !laxer(l.mode, spec.permissionMode)))) return
     if (cur && cur.alive) {
-      const why = updated ? 'Claude Code was updated' : connectors ? 'Connectors changed' : team ? (spec.office && spec.office !== LEFT.key ? 'The studio’s team takes over' : 'The studio no longer works on this') : 'Settings or account changed'
+      const why = updated ? 'Claude Code was updated' : connectors ? 'Connectors changed' : net ? 'The studio’s network rule changed' : team ? (spec.office && spec.office !== LEFT.key ? 'The studio’s team takes over' : 'The studio no longer works on this') : 'Settings or account changed'
       log({ kind: 'info', procId: cur.id, sessionId: l.sessionId, summary: `${why}; restarting the CLI with --resume` })
       if (l.tasks.size) {
         const n = l.tasks.size
@@ -799,13 +856,32 @@ export class SessionRunner {
     // Ask the CLI to report when it starts and stops working (system/session_state_changed),
     // including turns it starts by itself after a background task, and to pass on what its
     // agents say as well as the tools they use.
-    const proc = new ClaudeProcess(claude, spec, { ...cliEnv(acc.dir), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1', ...(closed ? LOCKED_ENV : {}) })
+    const login = this.linkFor(l, spec, closed, acc)
+    const base = { ...cliEnv(login?.link ?? acc.dir), ...QUIET_ENV }
+    // Throws when its rule for the network can't be applied: then nothing starts.
+    let net: SessionNet | null = null
+    let proc: ClaudeProcess
+    try {
+      // The hook that applies the rule for the network comes with the team.
+      if (!team && this.office?.network?.ruled(l.sessionId)) throw new Error('Claude didn’t start, because the studio’s network rule can’t be applied without its team, and that couldn’t be read. Try again.')
+      net = this.office?.network?.begin(l.sessionId, base) ?? null
+      spec.net = net && { vars: net.vars, file: net.file }
+      proc = new ClaudeProcess(claude, spec, { ...(net?.env ?? base), CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1', ...(closed ? LOCKED_ENV : {}) })
+    } catch (e) {
+      net?.over()
+      login?.over()
+      throw e
+    }
+    if (net) proc.once('exit', net.over)
+    if (login) proc.once('exit', login.over)
+    proc.login = login?.link ?? null
     l.cliVersion = this.cliVersion()
     l.tasks.clear()
     this.tasks.ended(l.sessionId)
     this.follow((o) => o.gone?.(l.sessionId))
     l.asked = false
     l.limit = null
+    l.moved = null
     l.mode = spec.permissionMode ?? null
     l.runtime.mode = closed ? 'default' : null
     l.runtime.accountId = acc.id
@@ -833,6 +909,13 @@ export class SessionRunner {
       proc.hold(proc.request('initialize', { agents: team.agents, hooks: team.hooks, ...(team.servers ? { sdkMcpServers: team.servers } : {}) }, 45000).then((r) => {
         this.follow((o) => o.knows(l.sessionId, Array.isArray(r?.agents) ? r.agents.map((a: any) => String(a?.name)) : []))
       }).catch((e) => {
+        // The hook that applies the rule for the network came with the team.
+        if (net || this.office?.network?.ruled(l.sessionId)) return new Promise((gone) => {
+          this.notice(l, `The studio’s network rule couldn’t be applied, so Claude didn’t start (${(e as Error).message}).`, 'error')
+          l.runtime.status = 'error'
+          proc.once('exit', gone)
+          proc.kill()
+        })
         this.notice(l, `The studio’s team couldn’t join this session (${(e as Error).message}). Claude works alone.`, 'warn')
       }))
     }
@@ -854,10 +937,9 @@ export class SessionRunner {
     l.usageTimer = setTimeout(() => {
       l.usageTimer = null
       if (!proc.alive) return
-      proc
-        .request('get_usage', { skip_behaviors: true }, 30000)
-        .then((u) => this.accounts.applyUsage(proc.spec.accountId, u))
-        .catch(() => {})
+      const id = proc.spec.accountId
+      // For a while after it changed accounts, it can still answer with what it knew of the one before.
+      void (Date.now() - proc.changedAt < 75_000 ? this.accounts.refresh(id) : this.accounts.readUsage(id, proc, 30000)).catch(() => {})
     }, delay)
   }
 
@@ -982,6 +1064,12 @@ export class SessionRunner {
         if (info.status === 'rejected' && !info.isUsingOverage) {
           l.apiError = 'rate_limit'
           const until = parseResetTime(info.resetsAt)
+          // The answer to a request from before the account changed. It says nothing about this one.
+          if (until && l.moved && Date.now() - l.moved.at < LATE_ANSWERS && Math.abs(until - l.moved.until) < 1000) {
+            l.apiError = 'rate_limit'
+            break
+          }
+          l.moved = null
           if (/^(five_hour|seven_day)/.test(info.rateLimitType ?? '')) l.limit = { type: info.rateLimitType, until: until ?? Date.now() + 60_000 }
           // When the servers are busy, it names neither a limit nor a time. What Claude says next tells which it is.
           if (until || info.rateLimitType) this.accounts.markLimited(proc.spec.accountId, until, info.rateLimitType ?? 'usage limit')
@@ -1022,10 +1110,17 @@ export class SessionRunner {
     l.endedAt = Date.now()
 
     const text = String(m.result ?? '')
+    // What comes after the change of accounts asks Claude to go on anyway.
+    if (l.moving) return this.emitRuntime(l)
     const busy = !!m.is_error && isBusy(text)
     const limited = !busy && (l.apiError === 'rate_limit' || (m.is_error && /usage limit|rate limit|limit reached/i.test(text)))
     const authFailed = !!l.apiError && AUTH_ERRORS.has(l.apiError)
-    if (m.is_error && (limited || authFailed)) {
+    if (m.is_error && limited && this.leftOver(l)) {
+      // It was asked on the new account, and still got the old one's answer.
+      staysBehind(l.cliVersion)
+      log({ kind: 'warn', procId: proc.id, accountId, sessionId: l.sessionId, summary: `Claude Code ${l.cliVersion} doesn’t change accounts while it runs; restarting it instead` })
+      if (this.restartOn(l, proc, this.accounts.get(accountId)!)) return
+    } else if (m.is_error && (limited || authFailed)) {
       if (limited) {
         this.keepLimited(l, accountId, text)
       } else {
@@ -1038,7 +1133,7 @@ export class SessionRunner {
         }
       }
       const waits = limited && this.byUsageLimit(l, text) && this.mayWait(l)
-      if (store.data.settings.autoFailover && !l.stopped && this.failover(l, proc, limited ? 'hit its usage limit' : `failed to authenticate (${l.apiError})`, waits)) return
+      if (store.data.settings.autoFailover && !l.stopped && this.failover(l, proc, limited ? 'hit its usage limit' : `failed to authenticate (${l.apiError})`, waits, limited && this.byUsageLimit(l, text))) return
       if (waits) this.waitForReset(l, proc, text)
     } else if (busy && this.mayWait(l)) this.waitForServers(l, proc)
     else if (l.cut.size) this.afterCut(l)
@@ -1056,7 +1151,7 @@ export class SessionRunner {
   }
 
   /** Move a session to another account after a limit or auth failure and ask Claude to carry on. */
-  private failover(l: Live, proc: ClaudeProcess, why: string, waits = false): boolean {
+  private failover(l: Live, proc: ClaudeProcess, why: string, waits = false, byLimit = false): boolean {
     const from = proc.spec.accountId
     const claude = this.claudePath()
     if (!claude) return false
@@ -1075,22 +1170,132 @@ export class SessionRunner {
     store.data.sessionAccounts[l.sessionId] = next.id
     store.save()
     this.notice(l, `“${this.label(from)}” ${why}${resets}. Continuing on “${next.label}”.`, 'warn')
+    if (byLimit && this.canMove(l, proc)) {
+      void this.moveOn(l, proc, next)
+      return true
+    }
+    return this.restartOn(l, proc, next)
+  }
+
+  /** Start the CLI again on this account, and ask Claude to carry on. Ends what still ran in the background. */
+  private restartOn(l: Live, proc: ClaudeProcess, next: Account): boolean {
+    const claude = this.claudePath()
+    if (!claude) return false
+    const running = l.tasks.size > 0
+    if (running) this.notice(l, `Changing the account stopped ${l.tasks.size} background ${l.tasks.size === 1 ? 'task' : 'tasks'}. Claude is asked to see to ${l.tasks.size === 1 ? 'it' : 'them'}.`, 'warn')
+    for (const a of l.runtime.agents) if (a.status === 'running' && a.background) {
+      l.cut.set(a.toolUseId, a.description)
+      this.endAgent(l, a, 'stopped')
+    }
+    const without = !proc.spec.restricted && this.leavesOut(l, this.modeOf(l) === 'bypassPermissions')
     let spec: SpawnSpec = {
-      ...proc.spec, permissionMode: this.modeOf(l), accountId: next.id, resume: true, instructionsFile: instructionsFile(l.sessionId, l.cwd), mcpConfig: mcpConfigFile(next.dir, l.cwd)
+      ...proc.spec, without, permissionMode: this.modeOf(l), accountId: next.id, resume: true, instructionsFile: instructionsFile(l.sessionId, l.cwd), mcpConfig: mcpConfigFile(next.dir, l.cwd, without)
     }
     if (ownWorkOf(l.sessionId)) spec = ownSpec(spec)
-    proc.close()
-    l.proc = this.spawn(l, spec, claude)
+    // Agents of the old one mustn't work on beside the new one.
+    if (running) proc.kill()
+    else proc.close()
+    try {
+      l.proc = this.spawn(l, spec, claude)
+    } catch (e) {
+      this.notice(l, (e as Error).message, 'error')
+      return false
+    }
+    this.askToGoOn(l, l.proc)
+    return true
+  }
+
+  private askToGoOn(l: Live, proc: ClaudeProcess): void {
     l.sawOutput = false
     l.apiError = null
-    l.proc.sendUser(`Continue from where you left off.${agentsText([...l.cut.values()])}`)
-    l.cut.clear()
+    proc.sendUser(`Continue from where you left off.${agentsText([...l.cut.values()])}${l.tasks.size ? ' What still runs in the background isn’t affected: leave it running, and don’t start it again.' : ''}`)
     this.stopWaiting(l)
     l.runtime.status = 'running'
     l.runtime.startedAt = Date.now()
     this.emitRuntime(l)
     this.accounts.broadcast()
-    return true
+  }
+
+  /* ---------- Another account for a CLI that runs ---------- */
+
+  /** The link its CLI gets to the account's folder. Without one to use when there's nowhere to change to, or it isn't wanted. */
+  private linkFor(l: Live, spec: SpawnSpec, closed: boolean, acc: Account): Login | null {
+    const { autoFailover, keepAgents } = store.data.settings
+    if (closed || process.platform !== 'win32') return null
+    const follows = autoFailover && keepAgents && canFollow(this.cliVersion()) && this.accounts.accounts.some((a) => a.id !== spec.accountId && a.enabled && a.loggedIn)
+    // An earlier CLI may have had one, and its paths are in the conversation.
+    if (!follows && !spec.resume) return null
+    try {
+      return makeLogin(acc.dir, l.sessionId, follows)
+    } catch (e) {
+      log({ kind: 'warn', accountId: acc.id, sessionId: spec.sessionId ?? undefined, summary: `No link for this session, so a change of accounts restarts it: ${(e as Error).message}` })
+      return null
+    }
+  }
+
+  /** Whether it changes accounts as it runs. With nothing in the background, a restart loses nothing and is the surer way. */
+  private canMove(l: Live, proc: ClaudeProcess): boolean {
+    const { autoFailover, keepAgents } = store.data.settings
+    return proc.alive && !!proc.login && l.tasks.size > 0 && autoFailover && keepAgents && canFollow(l.cliVersion)
+  }
+
+  /** Sign its CLI in to this account. True when that worked and the CLI had time to notice; nothing else starts here until then. */
+  private async move(l: Live, proc: ClaudeProcess, next: Account): Promise<boolean> {
+    const from = this.accounts.get(proc.spec.accountId)
+    if (!from || !proc.login) return false
+    l.moving = true
+    proc.movesTo = next.id
+    l.runtime.status = 'running'
+    l.runtime.startedAt = Date.now()
+    this.emitRuntime(l)
+    try {
+      this.accounts.prepare(next)
+      const wanted = () => proc.alive && l.proc === proc && !l.stopped && this.accounts.usable(next)
+      if (!(await moveLogin(proc.login, from.dir, next.dir, wanted))) return false
+      l.moved = { at: Date.now(), until: from.limitedUntil ?? 0 }
+      l.limit = null
+      proc.changedAt = Date.now()
+      proc.spec.accountId = l.runtime.accountId = next.id
+      log({ kind: 'info', procId: proc.id, accountId: next.id, sessionId: l.sessionId, summary: `Changed the account of the running CLI; ${l.tasks.size} in the background go on` })
+      this.accounts.broadcast()
+      await new Promise((r) => setTimeout(r, SETTLE))
+      return true
+    } catch (e) {
+      log({ kind: 'warn', procId: proc.id, sessionId: l.sessionId, summary: `Changing the account: ${(e as Error).message}` })
+      return false
+    } finally {
+      l.moving = false
+      proc.movesTo = null
+    }
+  }
+
+  private async moveOn(l: Live, proc: ClaudeProcess, next: Account): Promise<void> {
+    const moved = await this.move(l, proc, next)
+    // Whoever ended it has said so.
+    if (l.proc !== proc || !proc.alive) return
+    if (l.stopped) {
+      l.runtime.status = proc.busy ? 'running' : 'idle'
+      return this.emitRuntime(l)
+    }
+    if (moved) return this.askToGoOn(l, proc)
+    const other = this.accounts.usable(next) ? next : this.accounts.pick([proc.spec.accountId])
+    if (other) {
+      store.data.sessionAccounts[l.sessionId] = other.id
+      store.save()
+      if (this.restartOn(l, proc, other)) return
+    } else {
+      if (this.mayWait(l)) this.waitForReset(l, proc, '')
+      // Nobody can say which account it's on, so it doesn't go on later as it is.
+      const from = this.accounts.get(proc.spec.accountId)
+      if (!from || !leadsTo(proc.login!, from.dir)) proc.kill()
+    }
+    l.runtime.status = 'error'
+    this.emitRuntime(l)
+  }
+
+  /** Whether a limit it just ran into is that of the account before: it would have reported a new one. */
+  private leftOver(l: Live): boolean {
+    return !!l.moved && Date.now() - l.moved.at < LATE_ANSWERS
   }
 
   /* ---------- Going on by itself after a usage limit ---------- */
@@ -1177,7 +1382,8 @@ export class SessionRunner {
     const proc = l.proc, mode = this.modeOf(l)
     if (mode === 'bypassPermissions') void this.checkBypass(l, proc)
     // A CLI that started in bypass doesn't ask any more, so it has to hear that this changed.
-    else if (proc.spec.permissionMode === 'bypassPermissions') proc.request('set_permission_mode', { mode }).catch(() => {})
+    // Nor does one that's in the middle of something in a mode that allows more than what's shown now.
+    else if (proc.spec.permissionMode === 'bypassPermissions' || laxer(l.mode, mode)) proc.request('set_permission_mode', { mode }).catch(() => {})
   }
 
   /** What a session goes on with when it's opened again. */
@@ -1299,9 +1505,11 @@ export class SessionRunner {
       l.cutTimer = null
       const proc = l.proc
       // The others either finish or run into the limit too, and then this comes again.
-      if (!proc?.alive || proc.busy || !l.cut.size || !this.mayWait(l) || this.continuer.get(l.sessionId) || l.runtime.agents.some((a) => a.background && a.status === 'running')) return
+      if (!proc?.alive || proc.busy || l.moving || !l.cut.size || !this.mayWait(l) || this.continuer.get(l.sessionId)) return
+      if (!this.canMove(l, proc) && l.runtime.agents.some((a) => a.background && a.status === 'running')) return
+      if (this.leftOver(l)) return this.askToGoOn(l, proc)
       this.keepLimited(l, proc.spec.accountId, '')
-      if (store.data.settings.autoFailover && this.failover(l, proc, 'hit its usage limit', true)) return
+      if (store.data.settings.autoFailover && this.failover(l, proc, 'hit its usage limit', true, true)) return
       this.waitForReset(l, proc, '')
     }, 3000)
   }
@@ -1314,15 +1522,15 @@ export class SessionRunner {
       // Its conversation was deleted
       if (!sessionFile(sessionId)) return this.stopWaiting(l)
       await this.send({
-        sessionId, cwd: w.cwd, text: continueText(w.agents, now, !!w.busy), attachments: [], accountId,
+        sessionId, cwd: w.cwd, text: continueText(w, now), attachments: [], accountId,
         model: w.model, effort: w.effort, permissionMode: w.permissionMode, fast: w.fast
         // Only the ones that go out by themselves count as tries.
-      }, { auto: { at: Date.now(), tries: now && !w.busy ? w.tries - 1 : w.tries, ...(w.busy ? { busy: w.busy } : {}) } })
+      }, { auto: { at: Date.now(), tries: (now || w.closed) && !w.busy ? w.tries - 1 : w.tries, ...(w.busy ? { busy: w.busy } : {}), ...(w.closed ? { closed: true } : {}) } })
     } catch (e) {
       this.stopWaiting(l)
       this.queue.hold(sessionId, 'failed')
       if (now) throw e
-      this.notice(l, `Claude couldn’t continue ${w.busy ? 'after the servers were busy' : 'after the usage limit'}: ${(e as Error).message}`, 'error')
+      this.notice(l, `Claude couldn’t continue ${w.closed ? 'after Switchboard was closed' : w.busy ? 'after the servers were busy' : 'after the usage limit'}: ${(e as Error).message}`, 'error')
     }
   }
 
@@ -1393,6 +1601,7 @@ export class SessionRunner {
         suggestions: l.runtime.outside ? [] : req.permission_suggestions ?? [],
         reason: str(req.decision_reason),
         blockedPath: req.blocked_path ?? null,
+        blockedOutside: typeof req.blocked_path === 'string' && leadsOutside(req.blocked_path, l.cwd),
         title: str(req.title),
         displayName: str(req.display_name),
         description: str(req.description),
@@ -1606,8 +1815,31 @@ export class SessionRunner {
     this.accounts.broadcast()
   }
 
+  /** Switchboard closes, perhaps for an update: what's in the middle of something goes on after the next start. */
+  private keepForLater(l: Live): void {
+    const proc = l.proc
+    // What Switchboard started by itself, it starts again by itself.
+    if (!proc?.alive || proc.goesOn || l.stopped || l.runtime.outside || ownWorkOf(l.sessionId)) return
+    const agents = l.runtime.agents.filter((a) => a.status === 'running')
+    // A server in the background is no reason to go on.
+    if (!proc.busy && !l.moving && !l.cut.size && !agents.length) return
+    proc.goesOn = true
+    const had = this.continuer.get(l.sessionId)
+    const own = new Set(agents.map((a) => a.taskId))
+    const closed = { turn: proc.busy || l.moving, agents: agents.map((a) => ({ ...a })), commands: [...l.tasks].filter(([id]) => !own.has(id)).map(([, what]) => what) }
+    const { spec } = proc
+    const now = Date.now()
+    this.continuer.set(l.sessionId, had ? { ...had, closed } : {
+      at: now, earliest: now, guess: false, accountId: spec.accountId, limit: CLOSED, tries: 0, cwd: l.cwd,
+      model: spec.model ?? 'default', effort: (spec.effort ?? 'default') as SendRequest['effort'], permissionMode: this.modeOf(l), fast: !!spec.fast,
+      agents: [...l.cut.values()], closed
+    })
+    this.usePicked(l)
+  }
+
   shutdown(): void {
     this.continuer.stop()
+    if (store.data.settings.autoContinue) for (const l of this.live.values()) this.keepForLater(l)
     this.queue.stop()
     this.tasks.shutdown()
   }

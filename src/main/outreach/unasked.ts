@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { CHANNELS } from '../../shared/channels'
-import { AI_NOTE, type ChannelInfo } from '../../shared/outreach'
+import { AI_NOTE, AI_NOTES, type ChannelInfo } from '../../shared/outreach'
 
 type Format = ChannelInfo['format']
 
@@ -45,12 +45,14 @@ const ENDINGS = /* @__PURE__ */ (() => (
   'سودان همراه عراق مليسيا 澳門 닷컴 政府 شبكة عرب გე ไทย سورية рус рф تونس ລາວ みんな ευ ελ ഭാരതം ਭਾਰਤ 网址 닷넷 コム مصر قطر இலங்கை இந்தியா հայ 新加坡 فلسطين 政务'
 ).split(' ').join('|'))()
 /** An address without https:// in front. Many sites make a link of it, whatever stands around it. */
-const BARE = /* @__PURE__ */ (() => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:www\.[^\s]|xn--[a-z\d]|(?:[\p{L}\p{M}\p{N}-]+\.)+(?:\p{L}{2,}\/|(?:${ENDINGS})(?![\p{L}\p{N}])))`, 'iu'))()
+const BARE = /* @__PURE__ */ (() => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:www\.[^\s]|xn--[a-z\d])|[\p{L}\p{M}\p{N}-]\.(?:\p{L}{2,}\/|(?:${ENDINGS})(?![\p{L}\p{N}]))`, 'iu'))()
 /** Where money can be sent, and can't be got back from: Bitcoin and Ethereum. */
 const WALLET = /(?<![\p{L}\p{N}])(?:[13][1-9A-HJ-NP-Za-km-z]{25,34}|(?:bc1|BC1)[02-9ac-hj-np-zAC-HJ-NP-Z]{11,87})(?![\p{L}\p{N}])|0x[\da-f]{40}/iu
-const PHONE = /[+\uff0b][^\p{L}\p{N}\n]{0,3}(?:\p{Nd}[^\p{L}\p{N}\n]{0,3}){7}\p{Nd}/u
+const PHONE = /(?:[+\uff0b]|(?<![\p{L}\p{N}.,:-])00(?=[^\p{L}\p{N}\n]?[1-9]))[^\p{L}\p{N}\n]{0,3}(?:\p{Nd}[^\p{L}\p{N}\n]{0,3}){7}\p{Nd}|(?<![\p{L}\p{N}-])\(?\d{3}\)?[ .-]{1,2}\d{3}[ .-]\d{4}(?![\p{L}\p{N}-])/u
+/** A computer's address in numbers. v1.2.3.4 is a version. */
+const NUMBERS = /(?<![\p{L}\p{N}.])(?:\d{1,3}\.){3}\d{1,3}(?![\p{L}\p{N}]|\.\d)|(?<![\p{L}\p{N}])0x[\da-f]{8}[/:]|\[[\da-f]{0,4}(?::[\da-f]{0,4}){3,}(?:%\w+)?\]/iu
 /** What starts an address, also when it's written wrong: browsers put https:/x and http:x right. */
-const SCHEME = /(?<![\p{L}\p{N}])(?:https?|h[tx]{2}ps?|ftps?|file|mailto|tel|sms|javascript|vbscript|data|blob|steam|discord|intent|market):\S/iu
+const SCHEME = /(?<![\p{L}\p{N}])(?:https?|h[tx]{2}ps?|ftps?|file|mailto|tel|sms|javascript|vbscript|data|blob|steam|discord|intent|market|ms-[a-z\d-]{1,40}|search-ms|zoommtg|zoomus|slack|tg|whatsapp|skype|viber|facetime|callto|smsto|sips?|xmpp|ircs?|matrix|magnet|itms[a-z-]{0,40}|vscode|shell|bitcoin|ethereum):\S/iu
 const AWAY = 'There’s a link in it that leads outside the project’s own pages.'
 
 /** A part of a Markdown text, as the parser gives it. */
@@ -63,14 +65,34 @@ interface Node {
 }
 
 const parser = /* @__PURE__ */ (() => unified().use(remarkParse).use(remarkGfm))()
+/** What costs the parser time, more than the length: signs that can mean something, and lines. */
+const SIGNS = /[*_~`|[\]<>@:&\\!#=+\n]|www|(?:-|\d[.)])[ \t]/gi
+const MOST_SIGNS = 1200
+/** Whether a text would keep the parser busy for long, as one that's made for it. */
+export function tangled(text: string, most: number): boolean {
+  let n = 0
+  // Brackets that stay open cost the most: the parser goes back to each.
+  let open = 0
+  for (const [c] of text.matchAll(SIGNS)) {
+    open = c === '[' ? open + 1 : c === ']' && open ? open - 1 : open
+    if (++n > most || open > 10) return true
+  }
+  // Lists and quotes in each other.
+  return /^(?:(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])){12}|[ \t]{24,}(?:>|[-*+]|\d{1,9}[.)])[ \t])/m.test(text)
+}
+/** One text is looked at more than once. */
+let last: { text: string; tree: Node | null } | null = null
 /** The same parser as the preview's. Null when a text is made to keep it busy, or it fails. */
 function parsed(text: string): Node | null {
-  if (text.length > 20_000 || /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])){40}/m.test(text)) return null
+  if (last?.text === text) return last.tree
+  let tree: Node | null = null
   try {
-    return parser.parse(text) as Node
+    if (text.length <= 20_000 && !tangled(text, MOST_SIGNS)) tree = parser.parse(text) as Node
   } catch {
-    return null
+    /* it can't be checked */
   }
+  last = { text, tree }
+  return tree
 }
 function* every(n: Node): Generator<Node> {
   yield n
@@ -83,19 +105,24 @@ const wordsIn = (n: Node): string => (n.type === 'break' ? '\n' : n.value ?? n.c
 /** Lines that say nothing push what follows out of sight. */
 const pushes = (text: string): boolean => /(?:^|\n)(?:[^\p{L}\p{N}\n]*\n){4}/u.test(text)
 
-const OWN_NOTE = /* @__PURE__ */ (() => new RegExp(`(?:\\s*(?:<p>)?${AI_NOTE.replace('.', '\\.')}(?:</p>)?)*\\s*$`))()
+const OWN_NOTES = AI_NOTES.flatMap((n) => [`<p>${n}</p>`, `<p>${n}`, `${n}</p>`, n])
 /** The notice as it's added: at the end, after an empty line. */
-export const withNote = (body: string): string => {
-  const t = body.replace(OWN_NOTE, '')
-  return t ? `${t}\n\n${AI_NOTE}` : AI_NOTE
+export const withNote = (body: string, note = AI_NOTE): string => {
+  let t = body.trimEnd()
+  for (let end; (end = OWN_NOTES.find((n) => t.endsWith(n))); ) t = t.slice(0, -end.length).trimEnd()
+  return t ? `${t}\n\n${note}` : note
 }
 
-/** The AI notice is there to be seen: a last paragraph of its own, and nothing before it that hides it. */
-export function noted(body: string, format: Format): boolean {
-  const note = format === 'html' ? body.replace(/\s*<p>([^<>]*)<\/p>\s*$/i, '\n\n$1') : body
-  if (note === AI_NOTE) return true
-  if (!note.endsWith(`\n\n${AI_NOTE}`)) return false
-  const rest = note.slice(0, -AI_NOTE.length)
+/**
+ * The last line is there to be seen: a paragraph of its own, and nothing before it that hides it.
+ * `full`: it has to say that an AI wrote the text.
+ */
+export function noted(body: string, format: Format, full = false): boolean {
+  const note = format === 'html' ? body.replace(/(?<!\s)\s*<p>([^<>]*)<\/p>\s*$/i, '\n\n$1') : body
+  const line = AI_NOTES.find((n) => note === n || note.endsWith(`\n\n${n}`))
+  if (!line || (full && line === AI_NOTE)) return false
+  if (note === line) return true
+  const rest = note.slice(0, -line.length)
   if (pushes(rest)) return false
   if (format === 'plain') return true
   if (format === 'markdown') {
@@ -103,12 +130,12 @@ export function noted(body: string, format: Format): boolean {
     if (/^\s*>>>/m.test(rest)) return false
     const tree = parsed(note)
     const last = tree?.children?.[tree.children.length - 1]
-    if (!tree || last?.type !== 'paragraph' || last.children?.length !== 1 || last.children[0].type !== 'text' || last.children[0].value !== AI_NOTE) return false
+    if (!tree || last?.type !== 'paragraph' || last.children?.length !== 1 || last.children[0].type !== 'text' || last.children[0].value !== line) return false
     if (![...every(tree)].some((n) => n.type === 'html')) return true
   }
   if (format === 'bbcode' && /\[\/?[a-z*]/i.test(rest)) return false
-  const shown = rest.replace(/<!--[\s\S]*?-->/g, '')
-  if (/<[!?]/.test(shown) || /(?:<\/?(?:p|br|hr|h[1-6]|li|ul|ol|pre|blockquote)\b[^>]*>(?:\s|&nbsp;|&#\w+;)*){9}/i.test(shown)) return false
+  const shown = rest.replace(/<!--[\s\S]*?(-->|$)/g, (_, end) => (end ? '' : '<!'))
+  if (/<[!?]/.test(shown) || /(?:<\/?(?:p|br|hr|h[1-6]|li|ul|ol|pre|blockquote)\b[^<>]*>(?:\s|&nbsp;|&#\w+;)*){9}/i.test(shown.replace(/<(\/?[a-z][\w-]*)[^>]*>?/gi, '<$1>'))) return false
   const open: string[] = []
   for (const [, end, tag] of shown.matchAll(/<(\/?)([a-z][\w-]*)/gi)) {
     const name = tag.toLowerCase()
@@ -136,33 +163,72 @@ function own(url: string, pages: string[]): boolean {
     const root = base.pathname.replace(/\/+$/, '')
     if (at === root) return true
     if (base.search || !u.pathname.startsWith(root + '/')) return false
+    const below = u.pathname.slice(root.length)
     // Under a repository's address there are also files and commits that strangers put there.
-    return u.host !== 'github.com' || /^\/(?:(?:issues|pull|discussions)(?:\/\d+)?|releases(?:\/latest|\/(?:tag|download)(?:\/[\w.-]+)+)?)\/?$/.test(u.pathname.slice(root.length))
+    if (u.host === 'github.com') return /^\/(?:(?:issues|pull|discussions)(?:\/\d+)?|releases(?:\/latest|\/(?:tag|download)(?:\/[\w.-]+)+)?)\/?$/.test(below)
+    if (/^(?:gitlab\.com|codeberg\.org|bitbucket\.org)$/.test(u.host)) return /^\/(?:-\/)?(?:(?:issues|merge_requests|pulls)(?:\/\d+)?|releases(?:\/(?:tag\/)?[\w.-]+)?)\/?$/.test(below)
+    // The name of a game behind its number.
+    if (u.host === 'store.steampowered.com') return /^\/app\/\d+$/.test(root) && /^\/[\w-]+\/?$/.test(below)
+    // On sites for everybody a stranger's post can have an address below somebody else's: x.com/anybody/status/1 opens 1, whoever wrote it.
+    if ((SHARED.test(u.host) && !NAMED.test(u.host)) || /(?:^|\/)@/.test(u.pathname)) return false
+    return !below.split('/').some((p) => ANYWHERE.test(p) || VISITORS.test(p))
   })
 }
 
-const END = /[)\]}>.,;:!?'"*_~|]+$/
+/** Parts of a site where its visitors usually write, or put files. */
+const VISITORS = /^(?:forums?|boards?|community|comments?|discussions?|topics?|threads?|users?|u|members?|profiles?|people|guestbook|uploads?|wiki|go|goto|exit|logout)$/i
+
+/** An address without what only ends the sentence or the brackets around it. */
+function ended(l: string): string {
+  let n = l.length
+  while (n && ')]}>.,;:!?\'"*_~|'.includes(l[n - 1])) n--
+  return l.slice(0, n)
+}
 
 /** The names of platforms that look like an address. Said alone, they're only a name. */
 const NAMES: RegExp[] = /* @__PURE__ */ (() => Object.values(CHANNELS).map((c) => c.name).filter((n) => n.includes('.')).map((n) => new RegExp(`(?<![\\p{L}\\p{N}_@/.:-])${n.replace(/\./g, '\\.')}(?![\\p{L}\\p{N}_/:@?#-]|\\.[\\p{L}\\p{N}])`, 'giu')))()
+
+/** Without heaps of accents on one letter: putting those in order takes very long. */
+const few = (text: string): string => text.replace(/(\p{M}{9})\p{M}+/gu, '$1')
+/** Signs in the middle of a line that read as a full stop, or that stand for one. */
+const STOPS = /[\u00b7\u2022\u2027\u2219\u22c5\u30fb\uff65\u{10a50}]|&(?:#0*46|#x0*2e|period);|%2e/giu
+/**
+ * How a person reads letters that only look like others, and signs put between them: evil[.]com, or with a
+ * letter from another alphabet. Words in one alphabet stay as they are.
+ */
+const plainly = (text: string): string =>
+  few(text).normalize('NFKC').replace(STOPS, '.').replace(/[*~`_\\]/g, '')
+    .replace(/[ \t]{0,3}[[({<][ \t]{0,3}(?:\.|d[o0]t|punkt|point|punto)[ \t]{0,3}[\])}>][ \t]{0,3}/gi, '.').replace(/[ \t]\.[ \t]|[ \t]d0t[ \t]/gi, '.')
+    .replace(/\S+/g, (w) => (/[^\0-\x7f]/.test(w) && /[a-z]/i.test(w) ? [...w].map((c) => LATIN[LOOKS.indexOf(c.toLowerCase())] ?? c).join('') : w))
 
 /** Why some words can't go out: addresses, and calls to people. Links that are the project's own are fine. */
 function said(text: string, pages: string[], to: string | null): string | null {
   // Every full stop there is ends a name, too.
   let t = text.replace(/[\u3002\uff0e\uff61\u2024]/g, '.').replace(/[\uff0f\u2044\u2215]/g, '/')
-  for (const [l] of t.matchAll(/[a-z][a-z\d+.-]*:\/\/\S*/gi)) if (!own(l.replace(END, ''), pages)) return AWAY
-  t = t.replace(/[a-z][a-z\d+.-]*:\/\/\S*/gi, ' ')
+  let away = false
+  // Every run of such characters is read once, also one that isn't an address: a long text can be made of them.
+  t = t.replace(/([a-z\d+.-]+)(:\/\/\S*)?/gi, (all, name: string, rest?: string) => {
+    if (!rest) return all
+    // Without a letter it's no address, but what follows could hide one.
+    const from = Math.max(0, name.search(/[a-z]/i))
+    away ||= !own(ended(all.slice(from)), pages)
+    return `${all.slice(0, from)} `
+  })
+  if (away) return AWAY
   // The project's own pages without https:// in front, and names of platforms.
-  t = t.replace(/(?<![\p{L}\p{N}_@/.:-])[a-z\d-]+(?:\.[a-z\d-]+)+(?:[/?#]\S*)?/giu, (l) => (own(`https://${l.replace(END, '')}`, pages) ? ' ' : l))
+  t = t.replace(/(?<![\p{L}\p{N}_@/.:-])[a-z\d-]+(?:\.[a-z\d-]+)+(?:[/?#]\S*)?/giu, (l) => (own(`https://${ended(l)}`, pages) ? ' ' : l))
   for (const n of NAMES) t = t.replace(n, ' ')
-  if (BARE.test(t.replaceAll('_', ' ')) || SCHEME.test(t) || /\bdot\W{1,3}(?:com|net|org|io)\b/i.test(t) || /(?:^|[^:\p{L}\p{N}])[\\/]{2}[\p{L}\p{N}]/u.test(t)) return 'There’s an address in it that leads outside the project’s own pages.'
+  const read = plainly(t)
+  if (BARE.test(t.replaceAll('_', ' ')) || BARE.test(read) || NUMBERS.test(read) || SCHEME.test(t) || SCHEME.test(read) || /\bdot\W{1,3}(?:com|net|org|io)\b/i.test(t) || /(?:^|[^:\p{L}\p{N}])[\\/]{2}[\p{L}\p{N}]/u.test(t)) return 'There’s an address in it that leads outside the project’s own pages.'
   if (WALLET.test(t)) return 'There’s an address in it that money can be sent to.'
-  if (PHONE.test(t)) return 'There’s a phone number in it.'
+  if (PHONE.test(t) || PHONE.test(read)) return 'There’s a phone number in it.'
   // Whoever it answers can be called by their name, and nobody else.
   const name = to?.trim().replace(/^@/, '').toLowerCase()
   const called = t.replace(/(?<![\p{L}\p{N}_.-])@([\p{L}\p{N}_](?:[\p{L}\p{N}_.\-/@]*[\p{L}\p{N}_])?)/gu, (all, who: string) => (name && !name.includes('/') && who.toLowerCase() === name ? '' : all))
   if (/[@\uff20\ufe6b]/.test(called)) return 'It mentions somebody.'
-  if (/\b[\w.-]+\/[\w.-]+ ?#\d/.test(t)) return 'It points to another project.'
+  // Reddit makes links of these, and tells the person.
+  for (const [, l] of t.matchAll(/(?<![\p{L}\p{N}_/.-])\/?([ur]\/[\w-]{3,})/giu)) if (!own(`https://www.reddit.com/${l}`, pages) && !own(`https://reddit.com/${l}`, pages)) return 'It mentions somebody.'
+  if (/[\w.-]\/[\w.-]{1,100} ?[#!]\d/.test(t)) return 'It points to another project.'
   return null
 }
 
@@ -174,7 +240,7 @@ export function unusual(text: string, format: Format, pages: string[], to: strin
   let t = text
   if (format === 'html') {
     for (const [, target] of t.matchAll(LINK_TAG)) if (target !== undefined && !own(target, pages)) return AWAY
-    const why = said(t.replace(INSIDE, '').replace(PLAIN_TAG, ' '), pages, to)
+    const why = t.includes('<') ? said(t.replace(INSIDE, '').replace(PLAIN_TAG, ' '), pages, to) : null
     if (why) return why
     t = t.replace(LINK_TAG, ' ').replace(PLAIN_TAG, ' ')
   }
@@ -212,21 +278,28 @@ export const tight = (captions: string): string =>
 const LOOKS = '\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u04bb\u0501\u051b\u051d\u043a\u043c\u0442\u0432\u043d\u03b1\u03b5\u03bf\u03c1\u03c5\u03bd\u03b9\u03ba\u03c4\u03b7\u03c7\u03b3\u0475\u0261\u0131\u04cf'
 const LATIN = 'aeopcyxijshdqwkmtbhaeopuviktnxyvgil'
 /** Only the letters and numbers. */
-const letters = (text: string): string[] => [...text.replaceAll(AI_NOTE, '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')].map((c) => LATIN[LOOKS.indexOf(c)] ?? c)
+const letters = (text: string): string[] => [...few(AI_NOTES.reduce((t, n) => t.replaceAll(n, ''), text)).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')].map((c) => LATIN[LOOKS.indexOf(c)] ?? c)
 
-function groups(of: string[], n: number): Map<string, number> {
-  const found = new Map<string, number>()
-  for (let i = 0; i + n <= of.length; i++) {
-    const g = of.slice(i, i + n).join('')
-    found.set(g, (found.get(g) ?? 0) + 1)
+/** Every group of n letters as a number, in order: comparing long texts letter by letter would take too long. */
+function groups(of: string[], n: number): Int32Array {
+  const codes = of.map((c) => c.codePointAt(0)!)
+  const found = new Int32Array(Math.max(0, codes.length - n + 1))
+  for (let i = 0; i < found.length; i++) {
+    let g = 0
+    for (let k = i; k < i + n; k++) g = Math.imul(g ^ codes[k], 0x01000193) + 0x9e3779b9 | 0
+    found[i] = g
   }
-  return found
+  return found.sort()
 }
 /** How many groups of n letters two texts have in common. */
 function common(x: string[], y: string[], n: number): number {
   const [a, b] = [groups(x, n), groups(y, n)]
   let same = 0
-  for (const [g, count] of a) same += Math.min(count, b.get(g) ?? 0)
+  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
+    if (a[i] === b[j]) same++, i++, j++
+    else if (a[i] < b[j]) i++
+    else j++
+  }
   return same
 }
 

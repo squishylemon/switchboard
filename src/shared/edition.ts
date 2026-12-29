@@ -1,7 +1,7 @@
 // Switchboard comes in two editions, built from the same code:
 //
 //   Switchboard       everything
-//   Switchboard Lite  everything but the games, which are the room and the office
+//   Switchboard Lite  everything but the game, which is the office
 //
 // `npm run build` makes the first and `npm run build:lite` the second. What only one of them has
 // sits behind LITE, so the other one is built without it.

@@ -2,6 +2,7 @@
 import type { Screen, Workspace } from '../../../shared/office'
 import { drawText, fit, fontText, textWidth, wrap } from '../room/font'
 import { ROLE_APP_NAME, type RoleApp } from './roleScreens'
+import { WORK_APP_NAME, type WorkApp } from './workScreens'
 
 type G = CanvasRenderingContext2D
 const r = (g: G, x: number, y: number, w: number, h: number, c: string): void => {
@@ -144,8 +145,8 @@ const words = (s: string) => fontText(s.replace(/\t/g, '  '))
 
 /* ---------- Windows up close ---------- */
 
-export type AppId = 'editor' | 'terminal' | 'browser' | 'viewer' | 'notes' | 'chat' | 'payroll' | 'team' | RoleApp
-export const APP_NAME: Record<AppId, string> = { editor: 'Editor', terminal: 'Terminal', browser: 'Browser', viewer: 'Pictures', notes: 'Notes', chat: 'Chat', payroll: 'Paybook', team: 'Hallway', ...ROLE_APP_NAME }
+export type AppId = 'editor' | 'terminal' | 'browser' | 'viewer' | 'notes' | 'chat' | 'payroll' | 'team' | RoleApp | WorkApp
+export const APP_NAME: Record<AppId, string> = { editor: 'Editor', terminal: 'Terminal', browser: 'Browser', viewer: 'Pictures', notes: 'Notes', chat: 'Chat', payroll: 'Paybook', team: 'Hallway', ...ROLE_APP_NAME, ...WORK_APP_NAME }
 /** The program somebody has something open in. */
 export function appOf(s: Screen): AppId {
   switch (s.kind) {

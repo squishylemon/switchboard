@@ -2,12 +2,13 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { Brain, ChevronDown, ChevronRight, ChevronUp, CircleCheck, CircleX, FileText, Globe, ImageIcon, Info, ListChecks, LoaderCircle, MessageCircleQuestion, Pencil, Plug, Search, ShieldQuestion, SquareTerminal, TriangleAlert, Wrench } from 'lucide-react'
 import { toolLabel } from '../../../shared/connectors'
 import type { Block, SessionRuntime, TokenUsage, TranscriptItem } from '../../../shared/types'
-import { useApp } from '../state'
+import { useApp, useFormats } from '../state'
 import { AGENT_TOOLS } from '../../../shared/tools'
 import { buildTurns, fmtDuration, summarizeTurn, type ToolResult, type ToolUse, type Turn, type TurnList } from '../turns'
 import { numbered } from '../code/lines'
 import { langOfFile } from '../code/langs'
 import { accountColor, basename, fmtTokens, toolSummary, usageTitle, usageTotal } from '../util'
+import { openFolderAsk } from './FolderAsk'
 import { AgentCard } from './AgentCard'
 import { AnimatedNumber } from './AnimatedNumber'
 import { CodeBlock, EditDiff, Patch } from './Code'
@@ -178,6 +179,7 @@ function Notice({ item }: { item: TranscriptItem }) {
     <div className={`notice ${item.level ?? 'info'}`}>
       {item.level === 'info' ? <Info size={13} /> : <TriangleAlert size={13} />}
       <span>{item.blocks.map((b) => (b.kind === 'text' ? b.text : '')).join(' ')}</span>
+      {item.folder && <button type="button" className="btn small" onClick={() => void openFolderAsk(item.folder!)}>Look and decide…</button>}
     </div>
   )
 }
@@ -220,6 +222,7 @@ const TURN_WINDOW = 25
 const STEP_WINDOW = 60
 
 const TurnView = memo(function TurnView({ turn, live, stick }: { turn: Turn; live: boolean; stick: RefObject<boolean> }) {
+  useFormats()
   const [open, setOpen] = useState(live)
   const [wasLive, setWasLive] = useState(live)
   // Collapse when the turn finishes, unless the user has scrolled up to read it.

@@ -11,9 +11,11 @@
  */
 import { LEGENDS } from '../../../shared/legends'
 import { CLAUDES_DESK, MANAGER, YOU, type RoleId, type Trait, type Workspace } from '../../../shared/office'
-import { seasonOf, type Season } from '../../../shared/season'
+import type { Season } from '../../../shared/season'
+import { clockHour, fmtClock, fmtDate } from '../../../shared/format'
 import { drawText, fit, fontText, textWidth, wrap } from '../room/font'
 import { LOCK } from './lines'
+import { seasonNow, snows } from './when'
 
 type G = CanvasRenderingContext2D
 type Px = (x: number, y: number, w: number, h: number, c: string) => void
@@ -91,6 +93,7 @@ function art(px: Px, x: number, y: number, rows: string[], key: Record<string, s
 const DIGIT = ['####.##.##.####', '.#.##..#..#.###', '###..#####..###', '###..####..####', '#.##.####..#..#', '####..###..####', '####..####.####', '###..#..#..#..#', '####.#####.####', '####.####..####']
 function digits(px: Px, s: string, x: number, y: number, k: number, c: string): void {
   for (const ch of s) {
+    if (ch === ' ') { x += 4 * k; continue }
     if (ch === ':') { px(x, y + k, k, k, c); px(x, y + 3 * k, k, k, c); x += 2 * k; continue }
     const d = DIGIT[Number(ch)]
     for (let i = 0; i < 15; i++) if (d[i] === '#') px(x + (i % 3) * k, y + F(i / 3) * k, k, k, c)
@@ -98,10 +101,8 @@ function digits(px: Px, s: string, x: number, y: number, k: number, c: string): 
   }
 }
 const two = (n: number): string => String(n).padStart(2, '0')
-const clock = (d: Date): string => `${two(d.getHours())}:${two(d.getMinutes())}`
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const dateOf = (d: Date, w: number): string => { const long = `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`; return textWidth(long) < w - 8 ? long : `${DAYS[d.getDay()].slice(0, 3)}, ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}` }
+const clock = fmtClock
+const dateOf = (d: Date, w: number): string => { const long = fmtDate(d, { weekday: 'long', month: 'long' }); return textWidth(long) < w - 8 ? long : fmtDate(d, { weekday: 'short' }) }
 /** Text that can be read on any picture. */
 function clear(g: G, s: string, x: number, y: number, c = '#ffffff'): void {
   drawText(g, s, x + 1, y + 1, 'rgba(8,10,24,0.7)')
@@ -262,7 +263,7 @@ const DESIGNS = {
     time: 'own',
     live: ({ g, px, w, h, own, now, tiny, away }) => {
       px(0, 0, w, h, own[0])
-      const s = clock(now)
+      const s = clock(now).padStart(5)
       if (w < 17 || (!tiny && w < h)) {
         const k = tiny ? 1 : F(Math.min((w - 12) / 7, (h - (away ? 34 : 18)) / 11))
         const y = R((h - 11 * k) / 2) - (tiny ? 0 : away ? 13 : 6)
@@ -339,7 +340,7 @@ const DESIGNS = {
       // Sun and moon go over from left to right
       const k = night ? mod(o - 21, 24) / 8.5 : (o - 5.5) / 15.5
       disc(px, w * (0.1 + k * 0.8), h * (0.55 - Math.sin(k * Math.PI) * 0.4), tiny ? 1.5 : 6, night ? '#f4ecd0' : '#fff0a8')
-      const snow = season === 'christmas'
+      const snow = season === 'christmas' && snows()
       hills(px, w, h, h * 0.62, h * 0.09, w / 9, 4, a)
       hills(px, w, h, h * 0.76, h * 0.06, w / 7, 40, snow ? (night ? '#8f9cc4' : '#dfe8f4') : b)
       if (!tiny) for (let i = 0; i < w / 9; i++) { const x = F(chance(i, 9) * w); const y = R(h * 0.8 + chance(i, 4) * 6); for (let j = 0; j < 8; j++) px(x - (j >> 1), y - 8 + j, (j >> 1) * 2 + 1, 1, snow && j < 3 ? '#ffffff' : c) }
@@ -548,7 +549,7 @@ const DESIGNS = {
       px(0, 0, w, h, tiny ? own[0] : '#10131f')
       const [b, pw, ph] = tiny ? [1, 1, 4] : [4, 4, 17]
       for (let y = 0; y < h; y += tiny ? 3 : 8) px(F(w / 2), y, tiny ? 1 : 2, tiny ? 1 : 4, tiny ? own[1] : '#3a4260')
-      if (!tiny) { const top = season === 'christmas' ? 11 : 7; digits(px, two(now.getHours()), w / 2 - 28, top, 3, '#d8def0'); digits(px, two(now.getMinutes()), w / 2 + 9, top, 3, '#d8def0') }
+      if (!tiny) { const top = season === 'christmas' ? 11 : 7; digits(px, two(clockHour(now)), w / 2 - 28, top, 3, '#d8def0'); digits(px, two(now.getMinutes()), w / 2 + 9, top, 3, '#d8def0') }
       const [bw, bh] = [w - pw * 2 - b - (tiny ? 0 : 8), h - b]
       const edge = tiny ? pw : pw + 4
       const x = edge + bounce(t * (tiny ? 9 : 52), bw)
@@ -718,7 +719,7 @@ function penFor(g: G, w: number, h: number, o: Owner, n: number, t: number, now:
   const id = hash(o.id, 3)
   return {
     g, px: brush(g), w, h, t: t + 20 + (id % 300) + n * 31, now, own: PALETTES[(id >>> 5) % PALETTES.length], n: (id % 5040) + n, tiny: w < 50,
-    season: hash(o.id, 900 + now.getFullYear()) % 5 < 3 ? seasonOf(now) : null, studio: o.studio?.() ?? 'Studio', legend: o.legend ?? '', words, away
+    season: hash(o.id, 900 + now.getFullYear()) % 5 < 3 ? seasonNow(now) : null, studio: o.studio?.() ?? 'Studio', legend: o.legend ?? '', words, away
   }
 }
 
@@ -759,7 +760,7 @@ export function drawLock(g: G, x: number, y: number, w: number, h: number, ws: W
   const d = new Date(now)
   const id = only ?? lockOf(o, n, d)
   const { time } = DESIGNS[id] as Design
-  const season = seasonOf(d)
+  const season = seasonNow(d)
   // One that fits, and another one for the next break
   const room = w - (season === 'halloween' || season === 'easter' ? (time === 'corner' ? 40 : season === 'easter' ? 72 : 52) : 14)
   const fits = LOCK.status.map(fontText).filter((s) => textWidth(s) + 8 <= room)

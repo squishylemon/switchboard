@@ -2,8 +2,9 @@
 // people outside wrote is only ever plain text here, and their links ask before they open.
 import { useState } from 'react'
 import { Check, RefreshCw, Reply, Undo2 } from 'lucide-react'
-import { CHANNELS } from '../../../shared/channels'
+import { channelIn, channelVia } from '../../../shared/services'
 import type { Item, OutreachEvent, OutreachState, Role } from '../../../shared/outreach'
+import { fmtDate, fmtTime } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { StartTasks } from './OutreachStart'
@@ -26,7 +27,7 @@ export function InboxPage({ state }: { state: OutreachState }) {
   const [channel, setChannel] = useState('')
   const [shown, setShown] = useState(PAGE)
   const { busy, error, run } = useRun()
-  const readable = state.connections.filter((c) => c.status === 'connected' && (CHANNELS[c.channel]?.can.issues.way === 'direct' || CHANNELS[c.channel]?.can.comments.way === 'direct'))
+  const readable = state.connections.filter((c) => c.status === 'connected' && (channelVia(c.channel, c.via)?.can.issues.way === 'direct' || channelVia(c.channel, c.via)?.can.comments.way === 'direct'))
   const from = [...new Set(state.items.map((i) => i.channel))]
   const list = state.items.filter((i) => !!i.handledAt === done && (!channel || i.channel === channel))
   const read = Math.max(0, ...readable.map((c) => c.readAt ?? 0))
@@ -75,7 +76,7 @@ export function InboxPage({ state }: { state: OutreachState }) {
 
 function Incoming({ i, state }: { i: Item; state: OutreachState }) {
   const { busy, error, run } = useRun()
-  const info = CHANNELS[i.channel]
+  const info = channelIn(state.connections, i.channel, 'support')
   const role: Role = 'support'
   const c = connectionOf(state, i.channel, role)
   const draft = state.drafts.find((d) => d.answers === i.id && d.status !== 'rejected')
@@ -109,7 +110,7 @@ export function LogPage({ state }: { state: OutreachState }) {
   const list = state.log.filter((e) => !out || e.what === 'sent')
   const days = new Map<string, OutreachEvent[]>()
   for (const e of list.slice(0, shown)) {
-    const day = new Date(e.at).toLocaleDateString([], { dateStyle: 'full' })
+    const day = fmtDate(e.at, { weekday: 'long', month: 'long', year: true })
     days.set(day, [...(days.get(day) ?? []), e])
   }
   return (
@@ -126,7 +127,7 @@ export function LogPage({ state }: { state: OutreachState }) {
             <ul className="out-log">
               {events.map((e, n) => (
                 <li key={`${e.at} ${n}`}>
-                  <time>{new Date(e.at).toLocaleTimeString([], { timeStyle: 'short' })}</time>
+                  <time>{fmtTime(e.at)}</time>
                   <span className={`pill ${WHAT[e.what][0]}`}>{WHAT[e.what][1]}</span>
                   <div>
                     <p>{visible(e.text)}</p>

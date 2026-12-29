@@ -3,8 +3,9 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { partsOf } from '../../../shared/catalog'
 import { find, styleOf, WARE_OF, WARES, type Found, type Hit, type Ware } from '../../../shared/catalog/search'
 import { STYLE, STYLES } from '../../../shared/catalog/styles'
-import { findSpot, ITEM, KINDS, NOTES, SELL, turned, YOU, type Item, type ItemKind, type OfficeState } from '../../../shared/office'
+import { findSpot, freeFunds, ITEM, KINDS, NOTES, SELL, turned, YOU, type Item, type ItemKind, type OfficeState } from '../../../shared/office'
 import { findOutside, noRoomFor, placeOf, swapCost } from '../../../shared/plot'
+import { useFormats } from '../state'
 import { api } from '../api'
 import { DECORATE } from '../office/lines'
 import { Decorate, DecorateEntry, onlyOnce, useMoving } from './OfficeDecorate'
@@ -14,7 +15,7 @@ import { oops } from './OfficePeople'
 import { PetsTab } from './OfficePets'
 import { SetLine, SetsTab } from './OfficeSets'
 import { Price, Tabs } from './OfficeShops'
-import { Btn, Ico, Pick } from './OfficeUi'
+import { Btn, Ico, Pick, tooDear } from './OfficeUi'
 import './catalog.css'
 
 /** What the player holds while building; with an id it's something that already stood there. */
@@ -108,7 +109,7 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
   const was = there ? ITEM[there.item] : null
   const change = was ? swapCost(was.price, item.price) : 0
   const cost = there ? change : item.price
-  const poor = cost > state.funds
+  const poor = tooDear(state, cost)
   const moving = useMoving()
   const spot = useMemo(() => (there ? null : spotFor(hand.item, hand.turn, state)), [hand.item, hand.turn, !there, state.items, state.tier, state.lot?.level])
   const [busy, setBusy] = useState(false)
@@ -122,7 +123,7 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
     onHand(null)
   })
   const says = moving ? `${DECORATE.wait.title}. ${DECORATE.wait.text}.`
-    : poor ? `${short(cost - state.funds)} more than there is in the safe. You can still try it out.`
+    : poor ? `${poor} You can still try it out.`
     : there ? (item.id !== was!.id ? 'Restyle it where it stands, or click a new place for it: that restyles it too.' : 'Click where it should go.')
     : spot ? 'Click a free spot to buy it. Hold Shift to place several.' : noRoomFor(hand.item, state.items, state.tier, state.lot) ?? (placeOf(hand.item) ? 'There’s no free spot for it out there right now.' : 'There’s no free spot for it in here right now.')
   return (
@@ -132,7 +133,7 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
         <div>
           <h3 className="o-text">{owner || item.name}</h3>
           <div className="o-row">
-            {!there && <Price n={item.price} funds={state.funds} />}
+            {!there && <Price n={item.price} funds={freeFunds(state)} />}
             {hand.id !== NOTES && <span className="o-dim">{item.w} by {item.h}{WHERE[ware?.aisle ?? ''] ?? ''}</span>}
           </div>
           <p className={poor || (!there && !spot && !moving) ? 'o-bad' : 'o-dim'} role="status">{says}</p>
@@ -142,9 +143,9 @@ export function HandCard({ state, hand, onHand }: { state: OfficeState; hand: Ha
       {hand.id !== NOTES && ware && <Styles ware={ware} hand={hand} onHand={onHand} />}
       {hand.id !== NOTES && <Colours item={item} hand={hand} onHand={onHand} />}
       <div className="o-row">
-        {!there && <Btn look="go" icon="coin" disabled={poor || !spot || busy || moving} title="Buys it and puts it in a free spot. You can move it later" onClick={() => void place()}>Place it for me</Btn>}
+        {!there && <Btn look="go" icon="coin" disabled={!!poor || !spot || busy || moving} title="Buys it and puts it in a free spot. You can move it later" onClick={() => void place()}>Place it for me</Btn>}
         {item.turns && <Btn icon="turn" aria-label="Turn" title="Turn it with < and > (or R)" onClick={() => onHand({ ...hand, turn: turned(hand.item, hand.turn, 1) })} />}
-        {there && item.id !== was!.id && <Btn look="go" icon="coin" disabled={poor || busy || moving} onClick={() => void act(() => api.office.restyle(state.id, there.id, styleOf(item.id)))}>{change > 0 ? `Restyle for ${short(change)}` : change < 0 ? `Restyle, get ${short(-change)} back` : 'Restyle for free'}</Btn>}
+        {there && item.id !== was!.id && <Btn look="go" icon="coin" disabled={!!poor || busy || moving} onClick={() => void act(() => api.office.restyle(state.id, there.id, styleOf(item.id)))}>{change > 0 ? `Restyle for ${short(change)}` : change < 0 ? `Restyle, get ${short(-change)} back` : 'Restyle for free'}</Btn>}
         {there && was && item.id === was.id && !was.fixed && !owner && hand.id !== NOTES && <Btn icon="coin" disabled={busy} onClick={() => void act(() => api.office.sell(state.id, there.id).then(() => onHand(null)))}>Sell for {short(was.price * SELL)}</Btn>}
         <Btn onClick={() => onHand(null)}>Put back</Btn>
       </div>
@@ -173,6 +174,7 @@ interface CardProps {
   onLove: (item: string) => void
 }
 const Card = memo(function Card({ ware, item, tint, exact, poor, fits, own, on, loved, stop, n, onPick, onLove }: CardProps) {
+  useFormats()
   const styles = ware.items.length
   const name = exact ? item.name : ware.name
   const dots = useMemo(() => {
@@ -306,7 +308,7 @@ export function ShopPanel({ state, tab, hand, onTab, onHand }: { state: OfficeSt
       if (style && !(only && ware.items.length > 1)) items = items.filter((i) => styleOf(i.id) === style)
       if (!items.length) { if (words) hidden++; continue }
       const all = items.length
-      if (on.has('afford')) items = items.filter((i) => i.price <= state.funds)
+      if (on.has('afford')) items = items.filter((i) => i.price <= freeFunds(state))
       if (on.has('fits')) items = items.filter((i) => fits(i.id))
       if (on.has('own')) items = items.filter((i) => owned.has(i.id))
       if (on.has('love')) items = items.filter((i) => love.includes(i.id))
@@ -320,7 +322,7 @@ export function ShopPanel({ state, tab, hand, onTab, onHand }: { state: OfficeSt
     if (sort === 'new') cards.sort((a, b) => Number(!!styleOf(b.item.id)) - Number(!!styleOf(a.item.id)))
     return { cards, near: found.near && (found.all ? 'Here’s everything there is:' : 'This comes closest:'), hidden }
     // `hand`: another style was looked at.
-  }, [words, tab, style, sort, on, love, fits, owned, hand?.item, on.has('afford') && state.funds])
+  }, [words, tab, style, sort, on, love, fits, owned, hand?.item, on.has('afford') && freeFunds(state)])
 
   // A new list starts at its beginning, but the one from before is where it was.
   useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = top.current; top.current = 0 }, [words, tab, style, sort, on])
@@ -421,13 +423,13 @@ export function ShopPanel({ state, tab, hand, onTab, onHand }: { state: OfficeSt
             {!words && (tab === 'garden' || tab === 'parking') && <Room state={state} place={tab === 'garden' ? 'out' : tab}>{tab === 'parking' && <Btn onClick={() => setBehind('lot')}>Change the car park</Btn>}</Room>}
             {!words && style && <SetLine state={state} style={style} />}
             {near && cards.length > 0 && <p role="status">Nothing here is called “{words}”. {near}</p>}
-            {on.has('love') && love.length > 0 && <p className="o-dim">All {love.length} together cost {short(sum)}. There’s {short(state.funds)} in the safe.</p>}
+            {on.has('love') && love.length > 0 && <p className="o-dim">All {love.length} together cost {short(sum)}. {tooDear(state, sum) ?? `There’s ${short(state.funds)} in the safe.`}</p>}
             {cards.length > 0 ? (
               <Shelf all={cards} label="Things to buy">
                 {({ ware, item, exact }, n, stop) => (
                   <Card
                     key={exact ? item.id : ware.id} ware={ware} item={item} exact={exact} n={n} stop={stop} onPick={pick} onLove={adore}
-                    tint={hand?.item === item.id && !hand.id ? hand.tint : 0} poor={(exact ? item.price : ware.from) > state.funds} fits={fits(item.id)}
+                    tint={hand?.item === item.id && !hand.id ? hand.tint : 0} poor={(exact ? item.price : ware.from) > freeFunds(state)} fits={fits(item.id)}
                     own={owned.get(exact ? item.id : ware.id) ?? 0} on={!!hand && !hand.id && hand.item === item.id} loved={love.includes(item.id)}
                   />
                 )}

@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { ChannelError, LOOK_BACK, type Channel, type Found, type Line, type Outgoing } from '../channel'
 import { retryAfter } from '../http'
-import { cleanPicture } from '../site'
+import { cleanPicture, videoInParts } from '../site'
 import { sameText } from '../text'
 
 const API = 'https://www.googleapis.com/youtube/v3'
@@ -36,7 +36,7 @@ async function upload(line: Line, d: Outgoing, keep: (trace: string) => Promise<
   const { privacy, kids, synthetic } = d.options
   // Without it, YouTube would make the video public.
   if (!['private', 'unlisted', 'public'].includes(privacy)) throw new ChannelError('refused', 'Choose who can see the video first.')
-  const file = d.files.find((f) => f.role === 'video')!
+  const file = await videoInParts(d.files.find((f) => f.role === 'video')!)
   const started = await line.ask(`${UPLOAD}/videos?uploadType=resumable&part=snippet,status`, {
     method: 'POST',
     headers: { 'X-Upload-Content-Length': String(file.size), 'X-Upload-Content-Type': 'application/octet-stream' },

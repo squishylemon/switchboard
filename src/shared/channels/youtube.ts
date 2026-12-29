@@ -23,7 +23,7 @@ export default {
     { key: 'clientId', label: 'Client ID', help: 'For replying and uploading. Ends with .apps.googleusercontent.com', secret: false, optional: true },
     { key: 'clientSecret', label: 'Client secret', help: 'Belongs to the same OAuth client', secret: true, optional: true }
   ],
-  setup: 'To only read comments, make a project in Google Cloud, turn on the YouTube Data API v3 and make an API key. To reply and upload as well, open console.cloud.google.com/auth/overview/personal with your channel’s Google account and make a client of the type “Desktop app”. Then turn on the YouTube Data API v3 in that project. If you use a project that’s “External” and in “Testing” instead, add your own Google account as a test user first. Google then ends the sign-in after 7 days, and you sign in again.\nYour video goes to YouTube exactly as the file is, also with hidden data in it, such as the place a phone wrote into it.',
+  setup: '',
   setupUrl: 'https://console.cloud.google.com/apis/credentials',
   can: abilities('YouTube', {
     comments: direct([], 'Published comments on the channel’s videos. Later replies to an old comment can be missed, and comments held for review aren’t read.'),

@@ -2,8 +2,8 @@
 // system keeps for Switchboard. Not only the tokens: an agent can write files, so an approval or
 // "send by itself" in a file it can read and change would be worth nothing.
 import { safeStorage } from 'electron'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 const NO_KEY = 'This computer has no safe place for keys, so Switchboard doesn’t store any and can’t connect accounts.'
 
@@ -45,4 +45,10 @@ export async function lock(file: string, data: unknown): Promise<void> {
   }
 }
 
-export const forget = (file: string): void => rmSync(file, { force: true })
+/** With what a write that was cut off left, and what was put aside because it couldn't be read: the keys are in there, too. */
+export function forget(file: string): void {
+  rmSync(file, { force: true })
+  if (!existsSync(dirname(file))) return
+  const name = basename(file)
+  for (const f of readdirSync(dirname(file))) if (f === `${name}.tmp` || f.startsWith(`${name}.broken-`)) rmSync(join(dirname(file), f), { force: true })
+}

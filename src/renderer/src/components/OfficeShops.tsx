@@ -2,25 +2,26 @@
 // Whatever is picked shows on the real desk or car first; money only moves with the button below.
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
-  CAR, CAR_MODS, CARS, choiceOf, ELECTRIC_PRICE, GEAR, modelOf, modPrice, NO_MODS, NOBODY, PLAIN, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
-  type CarMod, type CarMods, type CarSpec, type OfficeState, type Own, type Piece, type Toy, type Workspace
+  CAR, CAR_MODS, CARS, choiceOf, ELECTRIC_PRICE, freeFunds, GEAR, modCost, modelOf, modFits, modPrice, NO_MODS, NOBODY, PLAIN, PLATE_PRICE, PLATE_TEXT, plateText, pieceCost, PIECES, TOYS, UNDERGLOW_PRICE, workspaceOf,
+  type CarMod, type CarModel, type CarMods, type CarSpec, type OfficeState, type Own, type Piece, type Toy, type Workspace
 } from '../../../shared/office'
 import { isElectric } from '../../../shared/plot'
 import { api } from '../api'
-import { CAR_COLORS, drawCar, drawUnderglow } from '../office/cars'
+import { CAR_COLORS, doorName, drawCar, drawCarLights, drawUnderglow } from '../office/cars'
 import { CAM_H, CAM_W, drawCam, drawChair, drawDesk, drawPiece } from '../office/desk'
 import { Desktop } from '../office/desktop'
 import { FLOOR_ART } from '../office/furniture'
 import { outline, paint } from '../room/art'
+import { drawText, fontText, textWidth } from '../room/font'
 import { amountText } from '../room/safe'
 import { useApp } from '../state'
-import { Btn, Ico, lookOf, Pic, Sure, wallOf } from './OfficeUi'
+import { Btn, Ico, lookOf, Pic, Sure, tooDear, wallOf } from './OfficeUi'
 
 const oops = (e: unknown): void => useApp.getState().showToast((e as Error).message)
 const done = (text: string): void => useApp.getState().showToast(text, 'info')
 
 /** 300k, not 300.0k: prices are round. As `short` in catalogUi. */
-const round = (n: number): string => amountText(n).replace(/\.?0+(?=[kMB])/, '')
+const round = (n: number): string => amountText(n, true)
 export const Price = ({ n, funds }: { n: number; funds: number }) => (
   <span className={`o-price ${n > funds ? 'o-bad' : ''}`}>{n ? <><Ico name="coin" scale={0.75} /> {round(n)}</> : 'Free'}</span>
 )
@@ -92,11 +93,11 @@ export function Ware({ on, img, box = [92, 56], name, note, title, onPick, badge
 const Mine = ({ children }: { children: ReactNode }) => <span className="o-price o-dim">{children}</span>
 
 /** What the button does, and why it can't. */
-export function Till({ children, cost, funds, note }: { children: ReactNode; cost: number; funds: number; note?: ReactNode }) {
+export function Till({ children, cost, state, note }: { children: ReactNode; cost: number; state: Pick<OfficeState, 'funds' | 'loan'>; note?: ReactNode }) {
   return (
     <div className="o-foot o-till" role="status">
       {children}
-      {cost > funds ? <span className="o-bad">There’s only {amountText(funds)} in the safe.</span> : note && <span className="o-dim">{note}</span>}
+      {tooDear(state, cost) ? <span className="o-bad">{tooDear(state, cost)}</span> : note && <span className="o-dim">{note}</span>}
     </div>
   )
 }
@@ -199,7 +200,7 @@ export function GearShop({ state }: { state: OfficeState }) {
     : piece === 'monitors' ? [colour('Frame', d.bezel, (v) => ({ ...d, bezel: v }))]
     : piece === 'keyboard' ? [
         colour('Case', d.keyboard.case, (v) => ({ ...d, keyboard: { ...d.keyboard, case: v } })), colour('Keys', d.keyboard.keys, (v) => ({ ...d, keyboard: { ...d.keyboard, keys: v } })), colour('Special keys', d.keyboard.accent, (v) => ({ ...d, keyboard: { ...d.keyboard, accent: v } })),
-        <Colours key="glow" label="Light under the keys (+15.0k)" value={d.keyboard.glow} all={LIGHTS} none="No light" onPick={(v) => setDraft({ ...d, keyboard: { ...d.keyboard, glow: v } })} />
+        <Colours key="glow" label={`Light under the keys (+${amountText(15_000)})`} value={d.keyboard.glow} all={LIGHTS} none="No light" onPick={(v) => setDraft({ ...d, keyboard: { ...d.keyboard, glow: v } })} />
       ]
     : piece === 'mouse' ? [colour('Colour', d.mouse.color, (v) => ({ ...d, mouse: { ...d.mouse, color: v } })), colour('Wheel and buttons', d.mouse.accent, (v) => ({ ...d, mouse: { ...d.mouse, accent: v } }))]
     : piece === 'pad' ? d.pad.colors.slice(0, d.pad.pattern === 'plain' ? 1 : 3).map((c, i) => colour(['Background', 'Pattern', 'Second colour'][i], c, (v) => ({ ...d, pad: { ...d.pad, colors: d.pad.colors.map((x, k) => (k === i ? v : x)) as Workspace['pad']['colors'] } })))
@@ -239,15 +240,15 @@ export function GearShop({ state }: { state: OfficeState }) {
           <div className="o-shop">
             {GEAR[piece as keyof typeof GEAR].map((g) => {
               const w = choose(piece as keyof typeof GEAR, g.id, d)
-              return <Ware key={g.id} on={choiceOf(piece as keyof typeof GEAR, d) === g.id} name={nameOf(piece, w)} img={g.id === 'none' ? null : drawPiece(piece, w)} note={have(w) ? <Mine>Yours</Mine> : <Price n={pieceCost(piece, w)} funds={state.funds} />} onPick={() => setDraft(w)} />
+              return <Ware key={g.id} on={choiceOf(piece as keyof typeof GEAR, d) === g.id} name={nameOf(piece, w)} img={g.id === 'none' ? null : drawPiece(piece, w)} note={have(w) ? <Mine>Yours</Mine> : <Price n={pieceCost(piece, w)} funds={freeFunds(state)} />} onPick={() => setDraft(w)} />
             })}
           </div>
         ) : null}
         {piece === 'pad' && <label className="o-check"><input type="checkbox" checked={d.pad.wide} onChange={(e) => setDraft({ ...d, pad: { ...d.pad, wide: e.target.checked } })} /> Wide enough for the keyboard, too (+{amountText(5000)})</label>}
         {colours}
       </section>
-      <Till cost={cost} funds={state.funds} note={same ? undefined : cost ? 'From the studio’s safe. It replaces what’s there now.' : without && has ? 'Getting one again costs the full price.' : 'Colours are free.'}>
-        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={busy || same || cost > state.funds || (without && !has)} onClick={buy}>
+      <Till cost={cost} state={state} note={same ? undefined : cost ? 'From the studio’s safe. It replaces what’s there now.' : without && has ? 'Getting one again costs the full price.' : 'Colours are free.'}>
+        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={busy || same || !!tooDear(state, cost) || (without && !has)} onClick={buy}>
           {without ? (same || !has ? 'Pick one above' : 'Put it away') : same ? 'This is how it is' : mine ? 'Change the colour' : !cost ? 'Swap it for free' : `Buy for ${amountText(cost)}`}
         </Btn>
       </Till>
@@ -269,6 +270,15 @@ export function PieceGallery({ own }: { own: Pick<Own, 'wish' | 'bought'> }) {
 
 /* ---------- Cars ---------- */
 
+/** A number plate one can read. */
+function drawPlate(g: CanvasRenderingContext2D, mid: number, y: number, text: string): void {
+  const says = fontText(text) || '?'
+  const w = textWidth(says) + 9
+  const x = Math.round(mid - w / 2)
+  for (const [dx, dy, dw, dh, c] of [[0, 0, w, 13, '#2a1a1a'], [1, 1, w - 2, 11, '#fdfbf2'], [1, 1, 3, 11, '#3f6ea8']] as const) { g.fillStyle = c; g.fillRect(x + dx, y + dy, dw, dh) }
+  drawText(g, says, x + 6, y + 3, '#2a2c38')
+}
+
 /** A car from three sides, by day or at night with its lights on. */
 export function CarStage({ car, night }: { car: CarSpec; night: boolean }) {
   const img = useMemo(() => paint(110, 62, (px, g) => {
@@ -277,30 +287,43 @@ export function CarStage({ car, night }: { car: CarSpec; night: boolean }) {
     for (const x of [54, 82]) px(x, 6, 1, 52, night ? '#4a4f70' : '#a9acb6')
     const places = [[27, 52, 'right'], [68, 58, 'down'], [96, 58, 'up']] as const
     if (night) for (const [x, y, dir] of places) drawUnderglow(g, x, y, dir, car, 1)
+    if (car.mods?.plate) drawPlate(g, 27, 1, car.mods.plate)
     const cars = paint(110, 62, (_, q) => {
       for (const [x, y, dir] of places) drawCar(q, x, y, dir, night ? { ...car, mods: { ...(car.mods ?? NO_MODS), underglow: null } } : car)
       if (night) { q.globalCompositeOperation = 'source-atop'; q.fillStyle = 'rgba(16,18,52,0.5)'; q.fillRect(0, 0, 110, 62) }
     })
     g.drawImage(cars, 0, 0)
-    if (night) for (const x of [60, 76]) { px(x - 2, 50, 4, 3, '#fff2a8'); px(x - 4, 54, 8, 3, 'rgba(255,242,168,0.35)') }
-  }), [JSON.stringify(car), night])
+    if (!night) return
+    for (const [x, y, dir] of places) drawCarLights(g, x, y, dir, car)
+    const [lamp, beam] = { warm: ['#fff2a8', 'rgba(255,242,168,0.35)'], lashes: ['#fff2a8', 'rgba(255,242,168,0.35)'], white: ['#e4f2ff', 'rgba(196,226,255,0.4)'], yellow: ['#ffc62e', 'rgba(255,198,46,0.4)'] }[car.mods?.lights ?? 'warm']
+    for (const x of [60, 76]) { px(x - 2, 50, 4, 3, lamp); px(x - 4, 54, 8, 3, beam) }
+  }), [JSON.stringify(car), night, doorName(car)])
   return <Pic img={img} box={[334, 190]} />
 }
 
-const EXTRAS: [Exclude<CarMod, 'underglow'>, string][] = [['livery', 'Paintwork'], ['wheels', 'Wheels'], ['spoiler', 'Spoiler'], ['tint', 'Windows']]
+type Part = Exclude<CarMod, 'underglow'>
+const EXTRAS: [Part, string][] = [['finish', 'Finish'], ['livery', 'Paintwork'], ['wheels', 'Wheels'], ['spoiler', 'Spoiler'], ['roof', 'On the roof'], ['tint', 'Windows'], ['mirror', 'Hanging from the mirror'], ['lights', 'Front lights']]
+/** The workshop's counters, so that nobody has to pass everything to get to the lamps. */
+type Bay = 'paint' | 'body' | 'light' | 'more'
+const BAYS: [Bay, string][] = [['paint', 'Paint'], ['body', 'Body'], ['light', 'Lights'], ['more', 'More']]
+const BAY: Record<Bay, Part[]> = { paint: ['finish', 'livery'], body: ['wheels', 'spoiler', 'roof', 'tint'], light: ['lights'], more: ['mirror'] }
+/** What can be had for a car, cheapest first, and what it has already. */
+const choices = (m: CarModel, k: Part, now: CarMods) => CAR_MODS[k].filter((x) => now[k] === x.id || modFits(m, k, x.id as never)).sort((a, b) => a.price - b.price)
+const BY_PRICE = [...CARS].sort((a, b) => a.price - b.price)
 /** A small picture of a car, with room for a wing. */
 const carPic = (car: CarSpec): HTMLCanvasElement => paint(60, 40, (_, g) => drawCar(g, 30, 37, 'left', car))
 /** The extras somebody's car has, in words. */
 export function extrasOf(car: CarSpec): string[] {
-  const m = car.mods ?? NO_MODS
-  return [...EXTRAS.filter(([k]) => modPrice(k, m[k]) > 0).map(([k]) => CAR_MODS[k].find((x) => x.id === m[k])!.name.toLowerCase()), ...(m.electric ? ['electric motor'] : []), ...(m.underglow ? ['neon underglow'] : [])]
+  const m = { ...NO_MODS, ...car.mods }
+  return [...EXTRAS.filter(([k]) => modPrice(k, m[k]) > 0).map(([k]) => CAR_MODS[k].find((x) => x.id === m[k])!.name.toLowerCase()), ...(m.electric ? ['electric motor'] : []), ...(m.plate ? ['number plate'] : []), ...(m.underglow ? ['neon underglow'] : [])]
 }
 const named = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0] ?? '')
 
 export function CarShop({ state }: { state: OfficeState }) {
   const { car } = state.mine
   const model = modelOf(car)
-  const now = car.mods ?? NO_MODS
+  const now: CarMods = { ...NO_MODS, ...car.mods }
+  const [bay, setBay] = useState<Bay>('paint')
   const [mode, setMode] = useState<'shop' | 'workshop'>('workshop')
   const [night, setNight] = useState(false)
   const [pick, setPick] = useState(model.id)
@@ -311,8 +334,7 @@ export function CarShop({ state }: { state: OfficeState }) {
   const other = mode === 'shop' && pick !== model.id
   const shown: CarSpec = other ? { kind: CAR[pick].kind, model: pick, color, extra: 'none', mods: NO_MODS } : { ...car, model: model.id, color, mods: mode === 'shop' ? now : mods }
   const changed = (Object.keys(mods) as (keyof CarMods)[]).filter((k) => mods[k] !== now[k])
-  const priceOf = (k: keyof CarMods, v: CarMods[keyof CarMods]): number => (v === now[k] || (k === 'underglow' && now.underglow) ? 0 : modPrice(k, v as never))
-  const cost = other ? CAR[pick].price : mode === 'workshop' ? changed.reduce((n, k) => n + priceOf(k, mods[k]), 0) : 0
+  const cost = other ? CAR[pick].price : mode === 'workshop' ? changed.reduce((n, k) => n + modCost(now, k, mods[k] as never), 0) : 0
   const painted = color !== car.color % CAR_COLORS.length
   const go = async () => {
     setBusy(true)
@@ -348,45 +370,58 @@ export function CarShop({ state }: { state: OfficeState }) {
         <section>
           <h3 className="o-text">Cars</h3>
           <div className="o-shop cars">
-            {CARS.map((m) => (
-              <Ware key={m.id} on={pick === m.id} name={m.name} title={m.note} badge={m.super && 'Super car'} box={[124, 80]} img={carPic({ kind: m.kind, model: m.id, color, extra: 'none', mods: NO_MODS })} note={m.id === model.id ? <Mine>Yours</Mine> : <Price n={m.price} funds={state.funds} />} onPick={() => setPick(m.id)} />
+            {BY_PRICE.map((m) => (
+              <Ware key={m.id} on={pick === m.id} name={m.name} title={m.note} badge={m.super && 'Super car'} box={[124, 80]} img={carPic({ kind: m.kind, model: m.id, color, extra: 'none', mods: NO_MODS })} note={m.id === model.id ? <Mine>Yours</Mine> : <Price n={m.price} funds={freeFunds(state)} />} onPick={() => setPick(m.id)} />
             ))}
           </div>
         </section>
       ) : (
         <>
-          {EXTRAS.map(([k, label]) => (
+          <Tabs label="Workshop" value={bay} all={BAYS} onPick={setBay} />
+          {EXTRAS.filter(([k]) => BAY[bay].includes(k) && choices(model, k, now).length > 1).map(([k, label]) => (
             <section key={k}>
               <h3 className="o-text">{label}</h3>
               <div className="o-shop">
-                {CAR_MODS[k].map((m) => (
-                  <Ware key={m.id} on={mods[k] === m.id} name={m.name} img={carPic({ ...shown, mods: { ...mods, underglow: null, [k]: m.id } })} note={now[k] === m.id ? <Mine>Now</Mine> : <Price n={m.price} funds={state.funds} />} onPick={() => setMods({ ...mods, [k]: m.id })} />
+                {choices(model, k, now).map((m) => (
+                  <Ware key={m.id} on={mods[k] === m.id} name={m.name} img={carPic({ ...shown, mods: { ...mods, underglow: null, [k]: m.id, ...(m.id === 'twotone' && mods.second === color ? { second: (color + 1) % CAR_PAINTS.length } : {}) } })} note={now[k] === m.id ? <Mine>Now</Mine> : <Price n={m.price} funds={freeFunds(state)} />} onPick={() => setMods({ ...mods, [k]: m.id, ...(m.id === 'twotone' && mods.second === color ? { second: (color + 1) % CAR_PAINTS.length } : {}) })} />
                 ))}
               </div>
+              {k === 'finish' && mods.finish === 'twotone' && <Colours label="Second colour (free)" value={CAR_PAINTS[mods.second % CAR_PAINTS.length][0]} all={CAR_PAINTS} onPick={(v) => setMods({ ...mods, second: CAR_PAINTS.findIndex(([c]) => c === v) })} />}
             </section>
           ))}
-          {(now.electric || !isElectric(car)) && (
+          {bay === 'more' && (
+            <section>
+              <h3 className="o-text">Number plate</h3>
+              <label className="o-label">
+                Up to {PLATE_TEXT} letters and digits{now.plate ? ' (another text is free)' : ` (${round(PLATE_PRICE)})`}
+                <input className="o-field" value={mods.plate} spellCheck={false} autoComplete="off" placeholder="Plain" onChange={(e) => setMods({ ...mods, plate: e.target.value.endsWith(' ') && plateText(e.target.value).length < PLATE_TEXT && plateText(e.target.value) ? `${plateText(e.target.value)} ` : plateText(e.target.value) })} onBlur={() => setMods({ ...mods, plate: plateText(mods.plate) })} />
+              </label>
+              <p className="o-dim">It’s on the front and the back. On the road it’s too small to read, up there you see it close up.</p>
+            </section>
+          )}
+          {bay === 'more' && !(now.electric || !isElectric(car)) && <section><h3 className="o-text">Motor</h3><p className="o-row"><Ico name="check" /> Electric from the start. It plugs in at a charging point.</p></section>}
+          {bay === 'more' && (now.electric || !isElectric(car)) && (
             <section>
               <h3 className="o-text">Motor</h3>
               {now.electric ? <p className="o-row"><Ico name="check" /> Electric. It plugs in at a charging point.</p> : (
                 <div className="o-row">
                   <Btn aria-pressed={!!mods.electric} onClick={() => setMods({ ...mods, electric: mods.electric ? now.electric : true })}>Make it electric</Btn>
-                  <Price n={ELECTRIC_PRICE} funds={state.funds} />
+                  <Price n={ELECTRIC_PRICE} funds={freeFunds(state)} />
                   <span className="o-dim">No petrol: it plugs in at a charging point.</span>
                 </div>
               )}
             </section>
           )}
-          <Colours label={`Neon underglow${now.underglow ? ' (another colour is free)' : ` (${round(UNDERGLOW_PRICE)})`}`} value={mods.underglow} all={LIGHTS} none="No underglow" onPick={(v) => { setMods({ ...mods, underglow: v }); if (v) setNight(true) }} />
+          {bay === 'light' && <Colours label={`Neon underglow${now.underglow ? ' (another colour is free)' : ` (${round(UNDERGLOW_PRICE)})`}`} value={mods.underglow} all={LIGHTS} none="No underglow" onPick={(v) => { setMods({ ...mods, underglow: v }); if (v) setNight(true) }} />}
         </>
       )}
-      <Till cost={cost} funds={state.funds} note={other ? (lost.length ? `The ${model.name} goes, and so do its ${named(lost)}.` : `The ${model.name} goes.`) : cost ? 'From the studio’s safe.' : changed.length ? 'Taking something off is free. Putting it back costs again.' : undefined}>
+      <Till cost={cost} state={state} note={other ? (lost.length ? `The ${model.name} goes, and so do its ${named(lost)}.` : `The ${model.name} goes.`) : cost ? 'From the studio’s safe.' : changed.length ? 'Taking something off is free. Putting it back costs again.' : undefined}>
         {other ? (
-          <Sure ask={`Swap the ${model.name} for a ${CAR[pick].name}? That’s ${round(cost)} tokens${lost.length ? `, and the ${named(lost)} can’t be moved over` : ''}.`} yes={`Buy the ${CAR[pick].name}`} onYes={go} disabled={busy || cost > state.funds}>
-            {(ask) => <Btn look="go" icon="coin" disabled={busy || cost > state.funds} onClick={ask}>Buy for {round(cost)}…</Btn>}
+          <Sure ask={`Swap the ${model.name} for a ${CAR[pick].name}? That’s ${round(cost)}${lost.length ? `, and the ${named(lost)} can’t be moved over` : ''}.`} yes={`Buy the ${CAR[pick].name}`} onYes={go} disabled={busy || !!tooDear(state, cost)}>
+            {(ask) => <Btn look="go" icon="coin" disabled={busy || !!tooDear(state, cost)} onClick={ask}>Buy for {round(cost)}…</Btn>}
           </Sure>
         ) : (
-          <Btn look="go" icon={cost ? 'coin' : undefined} disabled={busy || cost > state.funds || !(painted || (mode === 'workshop' && changed.length))} onClick={go}>
+          <Btn look="go" icon={cost ? 'coin' : undefined} disabled={busy || !!tooDear(state, cost) || !(painted || (mode === 'workshop' && changed.length))} onClick={go}>
             {cost ? `Fit it for ${round(cost)}` : mode === 'workshop' && changed.length ? 'Change it for free' : painted ? 'Paint it for free' : mode === 'shop' ? 'Pick a car above' : 'Pick something above'}
           </Btn>
         )}

@@ -2,7 +2,7 @@
 // it was on screen when the user approved it: approving hands over the stamp of what's shown.
 import { useMemo, useState, type FormEvent } from 'react'
 import { Check, LoaderCircle, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
-import { CHANNELS } from '../../../shared/channels'
+import { channelIn, channelVia, channelsIn } from '../../../shared/services'
 import {
   DRAFT_KINDS, DRAFT_LABEL, canApprove, canEdit, lengthOf,
   type ChannelInfo, type Draft, type DraftFile, type DraftInput, type DraftKind, type OutreachState, type Role
@@ -13,7 +13,7 @@ import { useFiles } from './outreachFiles'
 import { GROUP_LABEL, GroupView, NEW_GROUP, NewGroup, groupFlag, groupOf, textsOf, useGroupEdits, type Group } from './OutreachGroup'
 import { Choices, Counter, Files, HandSteps, Looks, OptionField, byYou, pick, statusOf } from './OutreachLooks'
 import { StartTasks } from './OutreachStart'
-import { PageLink, Paused, Problem, ROLE_NAME, Said, SaidText, connectionOf, dropEdit, inputOf, isReady, isSetUp, keepEdit, nameOf, useCalm, useEdits, useRun, when, type Edit, ago } from './outreachParts'
+import { PageLink, Paused, Problem, ROLE_NAME, Said, SaidText, connectionOf, dropEdit, inputOf, isReady, isSetUp, keepEdit, nameOf, reasonOf, useCalm, useEdits, useRun, when, whyWaits, type Edit, ago } from './outreachParts'
 import { visible } from './requests'
 import { ChangeVideo } from './Videos'
 
@@ -128,7 +128,7 @@ const amountOf = (files: DraftFile[]): string =>
     .filter(([n]) => n).map(([n, name]) => (name === 'captions' ? name : n === 1 ? `a ${name}` : `${n} ${name}s`)).join(', ').replace(/, ([^,]*)$/, ' and $1')
 
 function DraftView({ state, d, next }: { state: OutreachState; d: Draft; next?: string }) {
-  const info = CHANNELS[d.channel] as ChannelInfo | undefined
+  const info = channelVia(d.channel, d.via)
   const c = connectionOf(state, d.channel, d.role)
   const item = d.answers ? state.items.find((i) => i.id === d.answers) : undefined
   const [asking, setAsking] = useState<'reject' | 'delete' | null>(null)
@@ -160,7 +160,7 @@ function DraftView({ state, d, next }: { state: OutreachState; d: Draft; next?: 
             </div>
           </div>
         )}
-        {d.status !== 'unknown' && d.reason && <div className={`out-note ${d.status === 'failed' ? 'bad' : ''}`}><p>{d.status === 'rejected' ? <><strong>Why:</strong> {visible(d.reason)}</> : visible(d.reason)}</p></div>}
+        {d.status !== 'unknown' && reasonOf(d) && <div className={`out-note ${d.status === 'failed' ? 'bad' : ''}`}><p>{d.status === 'rejected' && <strong>Why: </strong>}{visible(reasonOf(d)!)}</p></div>}
         {c?.autoPaused && d.status !== 'sent' && state.modes[d.role] === 'auto' && <Paused project={project} c={c} />}
         {d.status === 'sent' && <p className="out-note">Out since {d.sentAt ? when(d.sentAt) : 'some time ago'}, {d.approvedBy === 'consent' ? 'automatically, as you agreed' : 'approved by you'}. {d.url && <PageLink url={d.url}>See it there</PageLink>}</p>}
 
@@ -194,10 +194,10 @@ function DraftView({ state, d, next }: { state: OutreachState; d: Draft; next?: 
         {approve && info?.level === 'approval' && <p className="out-rule"><strong>{info.name} is never automatic.</strong> {info.why}</p>}
         {d.status !== 'sent' && d.status !== 'rejected' && <p className="out-to"><span>{d.way === 'hand' ? 'You post it on' : 'Goes to'}</span> <b>{d.to}</b>{d.files.length > 0 && <span>with {amountOf(d.files)}</span>}</p>}
         {approve && state.stopped && !d.missing.length && <p className="hint">Everything is stopped, so Switchboard sends nothing, even after you approve it.</p>}
-        {!state.stopped && c?.pausedUntil && d.way === 'direct' && canEdit(d) && <p className="hint">{nameOf(d.channel)} asked for a break, so the draft goes out after {when(c.pausedUntil)} at the earliest.</p>}
+        {!state.stopped && c?.pausedUntil && d.way === 'direct' && approve && <p className="hint">{nameOf(d.channel)} asked for a break, so the draft goes out after {when(c.pausedUntil)} at the earliest.</p>}
         {d.status === 'approved' && (
           <p className="hint">
-            {d.approvedBy === 'consent' ? 'Goes out automatically, as you agreed.' : 'You approved it.'} {d.way === 'direct' && (state.stopped ? 'It waits, because everything is stopped.' : 'It goes out as soon as it can.')} {d.approvedUntil && `This ends ${when(d.approvedUntil)}. After that, the draft waits for you.`}
+            {d.approvedBy === 'consent' ? 'Goes out automatically, as you agreed.' : 'You approved it.'} {d.way === 'direct' && (whyWaits(state, d) ?? 'It goes out as soon as it can.')} {d.approvedUntil && `The approval ends ${when(d.approvedUntil)}. After that, the draft waits for you.`}
           </p>
         )}
         {asking === 'reject' && (
@@ -247,12 +247,12 @@ function DraftView({ state, d, next }: { state: OutreachState; d: Draft; next?: 
 const kindsOf = (info: ChannelInfo) => DRAFT_KINDS.filter((k) => k !== 'reply' && info.max[k] && info.can[k].way !== 'no')
 
 function NewDraft({ state }: { state: OutreachState }) {
-  const all = Object.values(CHANNELS).filter((i) => kindsOf(i).length && isReady(state, i.id))
+  const all = channelsIn(state.connections).filter((i) => kindsOf(i).length && isReady(state, i.id))
   const ready = all.filter((i) => i.signIn === 'none' || state.connections.some((c) => c.channel === i.id && isSetUp(c)))
   const [id, setId] = useState((ready[0] ?? all[0])?.id)
   const [kind, setKind] = useState<DraftKind | null>(null)
   const [role, setRole] = useState<Role>('marketing')
-  const info = CHANNELS[id]
+  const info = all.find((i) => i.id === id)
   if (!info) return <Empty state={state} />
   const kinds = kindsOf(info)
   const chosen = kind && kinds.includes(kind) ? kind : kinds[0]
@@ -289,7 +289,7 @@ function NewDraft({ state }: { state: OutreachState }) {
 function Editor({ state, id, edit, draft }: { state: OutreachState; id: string; edit: Edit; draft?: Draft }) {
   const { project } = state
   const { input } = edit
-  const info = CHANNELS[input.channel] as ChannelInfo | undefined
+  const info = channelIn(state.connections, input.channel, input.role)
   const c = connectionOf(state, input.channel, input.role)
   const { busy, error, run } = useRun()
   const max = useMemo(() => ({ ...info?.max[input.kind], ...c?.max?.[input.kind] }), [info, c, input.kind])
@@ -345,7 +345,7 @@ function Editor({ state, id, edit, draft }: { state: OutreachState; id: string; 
             {!!max.body && <Counter id="out-body-n" text={input.body} max={max.body} info={info} ours={max.ours} />}
           </div>
         </div>
-        {info.options?.filter((o) => o.kinds.includes(input.kind)).map((o) => <OptionField key={o.key} o={o} value={input.options[o.key] ?? ''} onChange={(v) => change({ options: { ...input.options, [o.key]: v } })} />)}
+        {info.options?.filter((o) => o.kinds.includes(input.kind) && (!o.withFiles || input.files.length > 0)).map((o) => <OptionField key={o.key} o={o} value={input.options[o.key] ?? ''} onChange={(v) => change({ options: { ...input.options, [o.key]: v } })} />)}
         {info.files?.filter((f) => f.kind === input.kind).map((rule) => (
           <Files key={rule.role} rule={rule} files={input.files} onChange={(files) => change({ files })} />
         ))}

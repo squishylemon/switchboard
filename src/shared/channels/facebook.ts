@@ -9,7 +9,7 @@
 // Not confirmed: the longest text, so `max` is Switchboard's own limit. Also what the tool for AI content is
 // called in the post window: Meta's page only says "the disclosure tool". The address of a page for a new post
 // isn't documented either, so `submitUrl` is the start page.
-import { abilities, hand, type ChannelInfo } from '../outreach'
+import { abilities, direct, hand, type ChannelInfo } from '../outreach'
 
 export default {
   id: 'facebook',
@@ -35,5 +35,25 @@ export default {
     'Check who can see it and whether it goes out as you or as the Page.',
     'Read it once more, then post it.'
   ],
-  submitUrl: 'https://www.facebook.com/'
+  submitUrl: 'https://www.facebook.com/',
+  cost: { tag: 'free', price: 'Free through a service for a few accounts, more accounts cost money there.', checked: '28 December 2026' },
+  through: {
+    can: {
+      comments: direct([], 'Comments under what was posted on your Page.'),
+      reply: direct(),
+      post: direct([], 'On your Page, with up to ten pictures. A service can’t post on your own profile.'),
+      video: direct([], 'One video with a text, on your Page.')
+    },
+    level: 'automatic',
+    why: 'Meta lets apps it has reviewed post on your Page and answer comments there, and these services have been.',
+    auto: { post: { perHour: 1, perDay: 3 }, reply: { perHour: 5, perDay: 20, perThread: 2 }, video: { perHour: 1, perDay: 1 } },
+    ai: { how: 'text' },
+    max: { post: { body: 5_000 }, reply: { body: 5_000, ours: true }, video: { body: 5_000 } },
+    options: [{ key: 'ai', label: 'It has a realistic picture, video or sound made or changed a lot with AI', kinds: ['post', 'video'], type: 'switch', withFiles: true }],
+    files: [
+      { kind: 'post', role: 'image', min: 0, max: 10, bytes: 10_000_000, types: ['png', 'jpg', 'jpeg', 'webp'] },
+      { kind: 'video', role: 'video', min: 1, max: 1, bytes: 100_000_000, types: ['mp4', 'mov'] }
+    ],
+    rules: 'Plain text without Markdown. Say in the first sentence what’s new, and write like somebody who talks to people who already follow the project. Only answer people who commented on the Page.'
+  }
 } satisfies ChannelInfo as ChannelInfo

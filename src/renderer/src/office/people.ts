@@ -1,4 +1,4 @@
-/** The people of the office, in the style of the man in the room: any mix of hair, clothes and hats. */
+/** The people of the office: any mix of hair, clothes and hats. */
 import type { LookSpec } from '../../../shared/office'
 import { C, outline, paint, type Dir, type Px } from '../room/art'
 
@@ -15,8 +15,10 @@ export type Legs = 'stand' | 'sit' | 'kneel' | 0 | 1 | 2 | 3
 export type Arms =
   | 'down' | 'type0' | 'type1' | 'write0' | 'write1' | 'mouse0' | 'mouse1' | 'chin' | 'up' | 'one' | 'phone' | 'book'
   | 'cup' | 'sip' | 'food' | 'bite' | 'box' | 'hit0' | 'hit1' | 'pour' | 'crimp0' | 'crimp1'
+  /** With both hands on a mop, on their knees with a cloth, and with a phone in front of them. */
+  | 'mop0' | 'mop1' | 'wipe0' | 'wipe1' | 'scroll0' | 'scroll1'
 export type Face = 'plain' | 'blink' | 'talk' | 'happy' | 'sad'
-export interface Pose { legs: Legs; arms: Arms; face: Face }
+export interface Pose { legs: Legs; arms: Arms; face: Face; /** The colour of their own mug, when that's what they drink from. */ mug?: string }
 
 type Key = Record<string, string>
 const HEAD = {
@@ -134,7 +136,7 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       px(x, up ? y - 2 : y + h, 3, 2, sc)
     }
     const thing = (x: number, y: number) => {
-      if (arms === 'cup' || arms === 'sip') { px(x, y, 4, 4, '#f7f3ea'); px(x, y, 4, 1, '#6b3a22'); px(x + 4, y + 1, 1, 2, '#d5cdbb') }
+      if (arms === 'cup' || arms === 'sip') { px(x, y, 4, 4, pose.mug ?? '#f7f3ea'); px(x, y, 4, 1, '#6b3a22'); px(x + 4, y + 1, 1, 2, pose.mug ?? '#d5cdbb') }
       else if (arms === 'food' || arms === 'bite') { px(x, y, 5, 3, '#eab878'); px(x, y + 1, 5, 1, '#5fa04e'); px(x, y + 2, 5, 1, '#cf8f54') }
     }
     if (side) {
@@ -148,6 +150,9 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       else if (arms === 'hit1') { px(11, body + 1, 5, 3, tc); px(16, body + 1, 2, 3, sc); px(17, body - 3, 5, 6, '#b8463e'); px(17, body - 3, 5, 1, '#e5736a') }
       else if (arms === 'pour') { s(11, body + 1, 4, 3, 15, body + 1); px(16, body - 1, 5, 5, '#4f8f8a'); px(20, body, 2, 1, '#4f8f8a') }
       else if (arms === 'crimp0' || arms === 'crimp1') { const a = arms === 'crimp0' ? 0 : 1; s(11, body + 2, 4, 3, 15, body + 2 + a); px(17, body + 2, 2, 2, '#e8ecf0'); px(19, body + 3, 2, 1, '#3f6ea8'); px(20, body + 4, 1, 4, '#3f6ea8') }
+      else if (arms === 'mop0' || arms === 'mop1') { const a = arms === 'mop0' ? 0 : 2; s(11, body + 1, 4, 3, 15, body + 1); for (let i = 0; i < 14; i++) px(15 + a + Math.floor(i / 5), body - 5 + i, 1, 1, C.woodL); px(15 + a, body + 9, 6, 2, '#d5dce3'); px(15 + a, body + 11, 6, 2, '#aab2ba') }
+      else if (arms === 'wipe0' || arms === 'wipe1') { const a = arms === 'wipe0' ? 0 : 2; s(11, body + 2, 4, 3, 14 + a, body + 5); px(14 + a, body + 7, 5, 2, '#e5736a') }
+      else if (arms === 'scroll0' || arms === 'scroll1') { s(11, body + 2, 4, 3, 15, body + 1); px(16, body - 3, 2, 5, '#30303a'); px(16, body - 2, 1, arms === 'scroll0' ? 3 : 2, '#a8d8ff') }
       else if (arms === 'up') { px(10, body - 6, 3, 7, tc); px(10, body - 8, 3, 2, sc) }
       else if (arms === 'one' || arms === 'phone' || arms === 'chin') { px(11, body - 1, 3, 4, tc); px(13, body - 3, 3, 2, sc); if (arms === 'phone') px(13, body - 8, 3, 7, '#30303a') }
       else { px(9 + step * 2, body + 1, 4, sleeve ? 5 : 3, tc); px(9 + step * 2, body + 1, 1, sleeve ? 5 : 3, td); if (!sleeve) px(9 + step * 2, body + 4, 4, 2, sc); px(9 + step * 3, body + 6, 3, 2, sc) }
@@ -169,6 +174,19 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       const a = arms === 'crimp0' ? 0 : 1
       if (back) { px(3, body + 1 + a, 3, 5, tc); px(3, body + 1 + a, 1, 5, td); px(16, body + 2 - a, 3, 5, tc) }
       else { px(4, body + 2, 4, 3, tc); px(14, body + 2, 4, 3, tc); px(7, body + 3 + a, 2, 2, sc); px(13, body + 4 - a, 2, 2, sc); px(9, body + 4, 2, 2, '#e8ecf0'); px(11, body + 4, 2, 1, '#3f6ea8') }
+    } else if (arms === 'mop0' || arms === 'mop1') {
+      const a = arms === 'mop0' ? 0 : 4
+      if (!back) { arm(3, body + 1, 3); arm(16, body + 1, 3); px(6, body + 3, 2, 2, sc) }
+      else { px(3, body + 1, 3, 4, tc); px(16, body + 1, 3, 4, tc) }
+      if (!back) { px(6 + a, body - 1, 1, 14, C.woodL); px(4 + a, body + 11, 6, 2, '#d5dce3'); px(4 + a, body + 13, 6, 1, '#aab2ba') }
+    } else if (arms === 'wipe0' || arms === 'wipe1') {
+      const a = arms === 'wipe0' ? 0 : 3
+      arm(3, body + 1, 5)
+      if (back) px(16, body, 3, 4, tc)
+      else { px(14, body + 1, 4, 4, tc); px(12 + a, body + 5, 3, 2, sc); px(11 + a, body + 7, 6, 2, '#e5736a') }
+    } else if (arms === 'scroll0' || arms === 'scroll1') {
+      if (back) { px(3, body + 1, 3, 4, tc); px(16, body + 1, 3, 4, tc) }
+      else { arm(3, body + 1, 3); arm(16, body + 1, 3); px(6, body + 3, 3, 2, sc); px(13, body + 3, 3, 2, sc); px(9, body, 4, 6, '#30303a'); px(10, body + 1, 1, 1, '#6b737d'); if (arms === 'scroll1') px(13, body + 2, 1, 2, sc) }
     } else if (arms === 'write0' || arms === 'write1') {
       const a = arms === 'write0' ? 0 : 1
       if (back) { px(3, body + 1, 3, 5, tc); px(3, body + 1, 1, 5, td); px(16, body, 4, 3, tc); px(18 + a, body - 2, 2, 3, sc); px(20 + a, body - 5, 1, 4, '#3f6ea8') }
@@ -235,6 +253,12 @@ function figure(dir: Dir, pose: Pose, k: LookSpec): HTMLCanvasElement {
       }
     }
 
+    // In front of the face; and at a desk that hides their hands, held up where it can be seen
+    if (!side && !back) {
+      if (arms === 'sip') { px(14, top + 11, 3, 2, sc); thing(10, top + 9) }
+      else if (arms === 'cup' && pose.mug && seated) { px(17, body, 2, 3, sc); thing(14, body - 1) }
+    }
+
     /* Hats */
     const [c1, c2] = HATS[k.hatColor % HATS.length].split(' ')
     if (k.hat === 'straw') {
@@ -267,7 +291,7 @@ const keys = new WeakMap<LookSpec, string>()
 export function drawPerson(g: CanvasRenderingContext2D, x: number, y: number, dir: Dir, pose: Pose, look: LookSpec, shadow = true): void {
   let k = keys.get(look)
   if (!k) keys.set(look, (k = keyOf(look)))
-  const key = `${k}${dir}${pose.legs}${pose.arms}${pose.face}`
+  const key = `${k}${dir}${pose.legs}${pose.arms}${pose.face}${pose.mug ?? ''}`
   let c = cache.get(key)
   if (!c) {
     // Enough for every pose of a full office

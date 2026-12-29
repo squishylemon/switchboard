@@ -79,7 +79,7 @@ async function shoot(o: PageShot, folders: string[]): Promise<Shot> {
   // Offscreen, because a hidden window stops drawing after a moment, and then a picture never comes.
   const win = new BrowserWindow({
     show: false, width: 800, height: 600, skipTaskbar: true, focusable: false,
-    webPreferences: { session: own, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, backgroundThrottling: false, spellcheck: false, disableDialogs: true }
+    webPreferences: { session: own, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, backgroundThrottling: false, spellcheck: false, focusOnNavigation: false, disableDialogs: true }
   })
   const page = win.webContents
   let timer: NodeJS.Timeout | undefined

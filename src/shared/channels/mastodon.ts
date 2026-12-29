@@ -17,12 +17,7 @@ export default {
   group: 'social',
   signIn: 'code',
   fields: [{ key: 'server', label: 'Server', help: 'Where your account is, like mastodon.social', secret: false }],
-  setup: /* @__PURE__ */ [
-    '1. Read the rules of your server first, on its “About” page. Some don’t want advertising or bots.',
-    '2. Type the address of your server here and connect. There’s no key to make: your server’s own page opens in the browser.',
-    '3. Sign in there if it asks, and allow Switchboard to use your account.',
-    '4. The page then shows a long code. Copy it and paste it here.'
-  ].join('\n'),
+  setup: '',
   setupUrl: null,
   can: abilities('Mastodon', {
     comments: direct([], 'Public posts that answer or mention you. Private messages aren’t read.'),

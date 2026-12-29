@@ -1,6 +1,6 @@
 // The user's own site, for channels where they type its address, and blog posts there.
 import type { DraftInput } from '../../shared/outreach'
-import { barePicture, bareVideo } from './bare'
+import { bareFile, barePicture, bareVideo } from './bare'
 import { ChannelError, type Attachment } from './channel'
 
 /** Where a site is: "https://example.com/blog", without a slash at the end. Null when that isn't an https address. */
@@ -64,7 +64,6 @@ export const plainName = (f: Attachment): string => `${f.name.replace(/\.[^.]*$/
 /** A picture as it can be shown to everybody. A blog may keep the file as it is, so what a camera wrote into it stays here. */
 export async function cleanPicture(f: Attachment): Promise<{ bytes: Buffer; type: string }> {
   const bytes = await f.read()
-  if (f.type === 'image/gif') return { bytes, type: f.type }
   const p = barePicture(bytes)
   if (!p) throw new ChannelError('refused', `${f.name} isn’t a picture Switchboard can read.`)
   return p
@@ -77,5 +76,15 @@ export async function cleanVideo(f: Attachment): Promise<{ bytes: Buffer; w: num
   const bytes = Buffer.concat(parts)
   const size = bareVideo(bytes)
   if (!size) throw new ChannelError('refused', `${f.name} isn’t a video Switchboard can read.`)
+  if ('why' in size) throw new ChannelError('refused', `${f.name} ${size.why}`)
   return { bytes, ...size }
+}
+
+/** The same for one that goes out in parts, because it can be very large. Other kinds than MP4 and MOV stay as they are. */
+export async function videoInParts(f: Attachment): Promise<Attachment> {
+  if (!['video/mp4', 'video/quicktime'].includes(f.type)) return f
+  const bare = await bareFile(f)
+  if (!bare) throw new ChannelError('refused', `${f.name} isn’t a video Switchboard can read.`)
+  if ('why' in bare) throw new ChannelError('refused', `${f.name} ${bare.why}`)
+  return bare
 }

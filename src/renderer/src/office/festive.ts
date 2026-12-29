@@ -1,7 +1,7 @@
-/** The seasons in the life of the office: which one it is, what stands around indoors, who admires it, and the children at the door. The pictures are in seasons.ts. */
+/** The seasons in the life of the office: what stands around indoors, who admires it, and the children at the door. The pictures are in seasons.ts. */
 import { PRESENT, type Gift } from '../../../shared/gifts'
 import { DOOR_X, floorOf, ITEM, MANAGER, sideways, sizeOf } from '../../../shared/office'
-import { seasonOf, type Season } from '../../../shared/season'
+import type { Season } from '../../../shared/season'
 import { api } from '../api'
 import { pick, rand } from './chance'
 import { give } from './errands'
@@ -13,15 +13,6 @@ import type { Actor, OfficeSim, Script } from './sim'
 import { stroll, WAY } from './street'
 import { readFor } from './talk'
 import { DOOR, spot, T, YOU, type Point } from './world'
-
-/* ---------- Which one it is ---------- */
-
-// Kept on this computer only, for all studios.
-const KEY = 'office-seasons'
-export const seasonsOn = (): boolean => localStorage.getItem(KEY) !== 'off'
-/** An open office follows within a second. */
-export const setSeasons = (on: boolean): void => { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, 'off') }
-export const seasonNow = (): Season | null => (seasonsOn() ? seasonOf(new Date()) : null)
 
 /* ---------- What stands around indoors ---------- */
 

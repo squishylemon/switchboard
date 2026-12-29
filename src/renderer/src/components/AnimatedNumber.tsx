@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { useFormats } from '../state'
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -12,6 +13,7 @@ export function AnimatedNumber({ value, format }: { value: number; format: (n: n
   const shown = useRef(value)
   const fmt = useRef(format)
   fmt.current = format
+  const written = useFormats()
 
   useLayoutEffect(() => {
     const node = el.current!
@@ -37,7 +39,7 @@ export function AnimatedNumber({ value, format }: { value: number; format: (n: n
       if (t < 1) frame = requestAnimationFrame(tick)
     })
     return () => cancelAnimationFrame(frame)
-  }, [value])
+  }, [value, written])
 
   return <span ref={el} className="animated-number" />
 }

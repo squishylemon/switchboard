@@ -45,6 +45,9 @@
 //   - `where` and Identity.place are shown next to the approve button: ids and names, nothing a
 //     stranger typed.
 //
+// A service that posts to several platforms with one key is in src/shared/services and services/: it gives an
+// adapter like these for each of them.
+//
 // Test it with scripts of your own against a local mock server; never against the platform.
 import type { ChannelInfo, DraftInput, DraftKind, FileRole } from '../../shared/outreach'
 
@@ -57,7 +60,7 @@ import type { ChannelInfo, DraftInput, DraftKind, FileRole } from '../../shared/
  * - unclear: no proper answer. What was being sent may have gone out.
  */
 export class ChannelError extends Error {
-  constructor(readonly kind: 'refused' | 'limited' | 'signIn' | 'offline' | 'unclear', message: string, readonly until: number | null = null) {
+  constructor(readonly kind: 'refused' | 'limited' | 'signIn' | 'offline' | 'unclear', message: string, readonly until: number | null = null, /** For one that was refused: its status, and the rights GitHub says a token would need. */ readonly answer: { status: number; needs: string | null } | null = null) {
     super(message)
   }
 }
@@ -211,6 +214,8 @@ export interface OAuth {
 
 export interface Channel {
   hosts: string[] | ((fields: Record<string, string>) => string[])
+  /** Milliseconds between two reads by itself, where ten minutes would be too often. */
+  every?: number
   /** On every request. */
   headers?: Record<string, string>
   authorize?(fields: Record<string, string>, tokens: Tokens | null): Record<string, string>

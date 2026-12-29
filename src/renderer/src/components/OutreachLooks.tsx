@@ -4,6 +4,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkGfm from 'remark-gfm'
 import { Check, ClipboardCopy, ExternalLink, Image as ImageIcon, TriangleAlert, X } from 'lucide-react'
 import { lengthOf, type ChannelFiles, type ChannelInfo, type ChannelOption, type Draft, type DraftFile, type DraftInput } from '../../../shared/outreach'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { basename } from '../util'
@@ -138,7 +139,7 @@ export function Counter({ text, max, info, id, ours }: { text: string; max: numb
   const left = max - n
   return (
     <span id={id} className={`out-count ${left < 0 ? 'over' : left <= max * 0.1 ? 'near' : ''}`}>
-      {n.toLocaleString()} of {max.toLocaleString()}{info.counts === 'bytes' ? ' bytes' : ''}{ours && ' (Switchboard’s own limit)'}{left < 0 && `, ${(-left).toLocaleString()} too many`}
+      {fmtNumber(n)} of {fmtNumber(max)}{info.counts === 'bytes' ? ' bytes' : ''}{ours && ' (Switchboard’s own limit)'}{left < 0 && `, ${fmtNumber(-left)} too many`}
     </span>
   )
 }

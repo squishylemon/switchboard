@@ -2,6 +2,7 @@
 // file last, what a job changed, and who does how much. All of it is Switchboard's own record.
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { dayOf, MANAGER, type OfficeState, type Repo, type RepoCommit, type RepoEdit, type RepoFile, type RepoFolder, type RepoText } from '../../../shared/office'
+import { fmtDate, fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { langOfFile } from '../code/langs'
 import { paint } from '../room/art'
@@ -66,9 +67,9 @@ export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number]
 /** "5m ago", or the day when it's longer ago. */
 export const ago = (t: number): string => { const s = fmtRel(t); return s === 'now' ? 'just now' : /^\d+[mhd]$/.test(s) ? `${s} ago` : s }
 
-export const many = (n: number, one: string, more = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : more}`
+export const many = (n: number, one: string, more = `${one}s`): string => `${fmtNumber(n)} ${n === 1 ? one : more}`
 export const Lines = ({ added, removed }: { added: number; removed: number }) => (
-  <span className="rp-lines"><span className="visually-hidden">{many(added, 'line')} added, {removed.toLocaleString()} removed</span><span className="add" aria-hidden>+{added.toLocaleString()}</span> <span className="del" aria-hidden>−{removed.toLocaleString()}</span></span>
+  <span className="rp-lines"><span className="visually-hidden">{many(added, 'line')} added, {fmtNumber(removed)} removed</span><span className="add" aria-hidden>+{fmtNumber(added)}</span> <span className="del" aria-hidden>−{fmtNumber(removed)}</span></span>
 )
 
 /** 0 for nothing, then 1 to 4. */
@@ -245,7 +246,7 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
         <p className="rp-note"><b>Switchboard’s own record</b> of what your team edited here. It isn’t the git history. Changes made by commands are only in it when it’s certain whose they are, and yours aren’t in it.</p>
         <RpTabs
           label="Project" id="rp-main" on={place.tab} onPick={(tab) => go({ tab, ...(tab === place.tab ? { file: null, commit: null } : {}) })}
-          list={[['files', 'Files'], ['changes', <>Changes <small>{repo.commits.length.toLocaleString()}</small></>], ['people', <>People <small>{repo.people.length}</small></>]]}
+          list={[['files', 'Files'], ['changes', <>Changes <small>{fmtNumber(repo.commits.length)}</small></>], ['people', <>People <small>{repo.people.length}</small></>]]}
         />
       </header>
       {error && <p className="rp-warn" role="alert">This may be out of date: {error}</p>}
@@ -427,7 +428,7 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
             <time>{ago(last.at)}</time>
           </>
         ) : <span className="rp-what">Nobody in your team has changed a file here yet.</span>}
-        <span className="rp-count" role="status">{find ? many(rows.length, 'match', 'matches') : `${many(folder.files.length, 'file')}, ${changed.length.toLocaleString()} changed by the team`}</span>
+        <span className="rp-count" role="status">{find ? many(rows.length, 'match', 'matches') : `${many(folder.files.length, 'file')}, ${fmtNumber(changed.length)} changed by the team`}</span>
       </div>
       <div className="rp-scroll" id="rp-tree" ref={box} role="tree" tabIndex={0} aria-label={`Files in ${folder.name}`} aria-activedescendant={at >= 0 ? 'rp-row-active' : undefined} onScroll={scrolled} onKeyDown={keys}>
         <div role="presentation" style={{ height: rows.length * ROW }}>
@@ -454,7 +455,7 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
         </div>
         {!rows.length && <p className="rp-none">{find ? `No file here has “${find}” in its path.` : ours ? 'Nobody in your team has changed a file here yet.' : 'This folder has no files yet.'}</p>}
       </div>
-      {(folder.more || !folder.git) && <p className="rp-foot">{folder.more ? `Only the first ${folder.files.length.toLocaleString()} files are listed. ` : ''}{folder.git ? '' : 'This folder isn’t a git repository, so its files are listed as they are.'}</p>}
+      {(folder.more || !folder.git) && <p className="rp-foot">{folder.more ? `Only the first ${fmtNumber(folder.files.length)} files are listed. ` : ''}{folder.git ? '' : 'This folder isn’t a git repository, so its files are listed as they are.'}</p>}
     </div>
   )
 }
@@ -518,7 +519,7 @@ export function marksOf(lines: string[], edits: RepoEdit[]): Mark[] {
   return out
 }
 
-const sizeText = (n: number): string => (n < 1024 ? many(n, 'byte') : n < 1024 * 1024 ? `${(n / 1024).toFixed(n < 10_240 ? 1 : 0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+const sizeText = (n: number): string => (n < 1024 ? many(n, 'byte') : n < 1024 * 1024 ? `${fmtNumber(n / 1024, n < 10_240 ? 1 : 0)} KB` : `${fmtNumber(n / 1024 / 1024, 1)} MB`)
 
 function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: OfficeState; repo: Repo; folder: RepoFolder; path: string; onUp: (dir: string | null) => void; onCommit: (id: string) => void }) {
   const file = folder.files.find((f) => f.path === path) ?? folder.files.find((f) => f.path.toLowerCase() === path.toLowerCase())
@@ -609,7 +610,7 @@ const SHOW = 50
 const dayText = (day: string): string => {
   const d = new Date(`${day}T12:00:00`)
   const today = dayOf(Date.now())
-  return day === today ? 'Today' : day === dayOf(Date.now() - 864e5) ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: day.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' })
+  return day === today ? 'Today' : day === dayOf(Date.now() - 864e5) ? 'Yesterday' : fmtDate(d, { weekday: 'long', month: 'long', year: day.slice(0, 4) !== today.slice(0, 4) })
 }
 
 function Commits({ state, list, missing, onOpen }: { state: OfficeState; list: RepoCommit[]; missing: boolean; onOpen: (id: string) => void }) {
@@ -720,7 +721,7 @@ function People({ state, repo, onPerson }: { state: OfficeState; repo: Repo; onP
   }, [w, names, repo])
   const most = Math.max(1, ...days.map((d) => Math.max(0, ...Object.values(repo.days[d]?.by ?? {}))))
   const top = Math.max(1, ...repo.people.map((p) => p.added + p.removed))
-  const short = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  const short = (d: string) => fmtDate(`${d}T12:00:00`)
   return (
     <div className="rp-page" ref={ref}>
       {!repo.people.length && <div className="rp-empty"><b className="o-text">Nobody yet</b><p>Whoever changes a file gets a place here.</p></div>}

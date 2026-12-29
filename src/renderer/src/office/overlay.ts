@@ -25,6 +25,8 @@ export interface Scene {
   /** 0 by day to 1 at night. */
   dark: number
   season: Season | null
+  /** 1 or 0: whether there's any at Christmas. */
+  snow: number
   name: string
   /** The job board: what hangs in each place, the award on its other side, and how far its drawer is open. */
   cards: (Job | null)[]
@@ -84,7 +86,7 @@ export function drawLive(g: G, p: Placed, x: number, y: number, s: Scene): void 
   const k = s.still ? 0 : t
   switch (p.item) {
     case 'window': {
-      if (s.season) drawSeasonSky(g, x + 5, y + 6, 34, 26, s.season, s, p.x)
+      if (s.season && (s.season !== 'christmas' || s.snow)) drawSeasonSky(g, x + 5, y + 6, 34, 26, s.season, s, p.x)
       else sky(g, x + 5, y + 6, 34, 26, s, p.x)
       r(g, x + 21, y + 6, 2, 26, C.woodL); r(g, x + 5, y + 18, 34, 2, C.woodL); r(g, x + 5, y + 18, 34, 1, C.woodH)
       break

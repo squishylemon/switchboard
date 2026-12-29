@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bot, Check, CircleAlert, LoaderCircle, Pencil, Play, Square, TriangleAlert, X } from 'lucide-react'
 import type { BackgroundTask, TaskShell } from '../../../shared/types'
+import { fmtTime } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { openTasks, useTasks } from '../tasks'
@@ -11,7 +12,7 @@ const SHELL: Record<TaskShell, string> = { powershell: 'PowerShell', bash: 'Bash
 const POLL_MS = 1000
 
 const failed = (e: unknown) => useApp.getState().showToast(String((e as Error)?.message ?? e))
-const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+const time = (t: number) => fmtTime(t)
 
 function Icon({ task }: { task: BackgroundTask }) {
   if (task.status === 'running') return task.kind === 'agent' ? <Bot size={14} /> : <LoaderCircle size={14} className="spin" />
@@ -83,13 +84,22 @@ function Detail({ task, onNew, onEdit }: { task: BackgroundTask; onNew: (id: str
     o.observe(el)
     return () => o.disconnect()
   }, [edit])
+  // Stop goes away when the task has ended. Whoever pressed it goes on at its last words.
+  const stop = useRef<HTMLButtonElement>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const onStop = useRef(false)
+  useEffect(() => {
+    if (!running && onStop.current && document.activeElement === document.body) root.current?.querySelector<HTMLElement>('.task-output')?.focus()
+    onStop.current = false
+  }, [running])
+  useEffect(() => { if (task.stopping) onStop.current = document.activeElement === stop.current }, [task.stopping])
   const act = async (what: () => Promise<unknown>) => {
     setBusy(true)
     await what().catch(failed)
     setBusy(false)
   }
   return (
-    <div className="task-detail">
+    <div className="task-detail" ref={root}>
       <div className="task-command">
         {edit !== null ? (
           <form onSubmit={(e) => {
@@ -112,8 +122,12 @@ function Detail({ task, onNew, onEdit }: { task: BackgroundTask; onNew: (id: str
           <>
             {task.command && <pre>{visible(task.command)}</pre>}
             <div className="task-actions">
-              {running && <button className="btn small danger" disabled={busy} onClick={() => act(() => api.stopTask(task.id))}><Square size={12} />Stop</button>}
-              {task.command && !task.outside && <button className="btn small" disabled={busy} onClick={() => { onEdit(); setEdit(task.command) }}><Pencil size={13} />Edit command</button>}
+              {running && (
+                <button ref={stop} className="btn small danger" aria-disabled={busy || task.stopping} onClick={() => { if (!busy && !task.stopping) void act(() => api.stopTask(task.id)) }}>
+                  <Square size={12} />{task.stopping ? 'Stopping…' : 'Stop'}
+                </button>
+              )}
+              {task.command && !task.outside && <button className="btn small" disabled={busy || task.stopping} onClick={() => { onEdit(); setEdit(task.command) }}><Pencil size={13} />Edit command</button>}
             </div>
           </>
         )}
@@ -193,7 +207,7 @@ export default function TaskPanel() {
               <button className={`task-row ${t.status}`} aria-current={t.id === task?.id} onClick={() => pick(t.id)}>
                 <Icon task={t} />
                 <span className="task-name" title={visible(t.command ?? t.title)}>{visible(t.title || t.command || 'Task')}</span>
-                <span className="task-meta">{STATE[t.status]} {t.status === 'running' ? `since ${time(t.startedAt)}` : `at ${time(t.endedAt!)}`} · {t.own ? 'yours, in ' : t.kind === 'agent' ? 'agent in ' : ''}{name(t.sessionId)}</span>
+                <span className="task-meta">{t.stopping ? 'Stopping…' : STATE[t.status]} {t.stopping ? '' : t.status === 'running' ? `since ${time(t.startedAt)}` : `at ${time(t.endedAt!)}`} · {t.own ? 'yours, in ' : t.kind === 'agent' ? 'agent in ' : ''}{name(t.sessionId)}</span>
               </button>
             </li>
           ))}

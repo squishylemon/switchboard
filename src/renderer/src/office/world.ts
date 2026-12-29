@@ -2,7 +2,7 @@
 import { DOOR_X, floorOf, FRONT, sideways, sizeOf, TILE, WORLD, YOU, type Placed } from '../../../shared/office'
 import { actOf, blockedMap, familyOf, PICNIC, placeOf, POND, SPACES, treesOf, type Signs } from '../../../shared/plot'
 import { C, outline, paint } from '../room/art'
-import { FLOOR_ART, oval, WALL_ART } from './furniture'
+import { FLOOR_ART, nudgeOf, oval, setWalls, WALL_ART } from './furniture'
 
 export const T = TILE
 export { blockedMap, SPACES, YOU }
@@ -79,14 +79,14 @@ export const SEATS: Record<string, Seat[]> = { sofa: [[12, 10], [35, 10]], armch
 /** The same when it faces left. */
 const SEATS_LEFT: Record<string, Seat[]> = { sofa: [[5, 21], [5, 39]], armchair: [[5, 12]], loveseat: [[5, 15], [5, 28]], bench: [[5, 13], [5, 26]], gardenbench: [[5, 13], [5, 26]] }
 /** And turned away: so high that the head shows above the back. */
-const SEATS_AWAY: Record<string, Seat[]> = { couch: [[12, 1], [35, 1]], loveseat: [[9, 1], [23, 1]], easychair: [[8, -3]], throne: [[8, -17]], gardenbench: [[9, 1], [23, 1]] }
+const SEATS_AWAY: Record<string, Seat[]> = { sofa: [[12, 1], [35, 1]], couch: [[12, 1], [35, 1]], loveseat: [[9, 1], [23, 1]], bench: [[9, 3], [23, 3]], armchair: [[8, 1]], easychair: [[8, -3]], rocker: [[8, -3]], throne: [[8, -17]], gardenbench: [[9, 1], [23, 1]] }
 const seatsIn = (of: Record<string, Seat[]>, item: string): Seat[] | undefined => of[familyOf(item)] ?? of[actOf(item)]
 /** The seats of something, or none. */
 export const seatsOf = (item: string): Seat[] | undefined => seatsIn(SEATS, item)
 /** A place on something, the way it stands, where whoever sits there looks, and whether it's in front of them. */
 export function seatOn(p: Placed, slot: number): { x: number; y: number; dir: 'down' | 'up' | 'left' | 'right'; behind: boolean } {
   const [x, y, how] = ((p.turn === 1 && SEATS_AWAY[familyOf(p.item)]) || seatsIn(sideways(p) ? SEATS_LEFT : SEATS, p.item)!)[slot]
-  return { x: p.x * T + (p.turn === 3 ? T - x : x), y: p.y * T + y, dir: how === 'up' ? how : (['down', 'up', 'left', 'right'] as const)[p.turn] ?? 'down', behind: p.turn === 1 || how === 'behind' }
+  return { x: p.x * T + (p.turn === 3 ? T - x : x) + nudgeOf(p), y: p.y * T + y, dir: how === 'up' ? how : (['down', 'up', 'left', 'right'] as const)[p.turn] ?? 'down', behind: p.turn === 1 || how === 'behind' }
 }
 
 /* ---------- Painting it ---------- */
@@ -117,6 +117,7 @@ export function makeGround(tier: number, wall: number, floor: number, items: Pla
   const f = floorOf(tier)
   const X = f.x * T
   const Y = f.y * T
+  setWalls(X, X + f.w * T)
   const W = f.w * T
   const H = f.h * T
   const L = -PAD.x
@@ -231,9 +232,9 @@ const SMALL = 4
 let nightMap: HTMLCanvasElement | null = null
 /**
  * Lay the night over a part of the world, except around the lamps. Worked out at a quarter of the size, which also makes
- * the edges soft. `inside`: how bright the building is kept.
+ * the edges soft. `inside`: how bright the building is kept. `rooms`: parts of it whose light is on (k 1) or off (0).
  */
-export function drawNight(g: CanvasRenderingContext2D, view: { x: number; y: number; w: number; h: number }, dark: number, lamps: Lamp[], tier: number, inside: number): void {
+export function drawNight(g: CanvasRenderingContext2D, view: { x: number; y: number; w: number; h: number }, dark: number, lamps: Lamp[], tier: number, inside: number, rooms: { x: number; y: number; w: number; h: number; k: number }[] = []): void {
   if (dark <= 0) return
   const w = Math.ceil(view.w / SMALL) + 1
   const h = Math.ceil(view.h / SMALL) + 1
@@ -247,7 +248,13 @@ export function drawNight(g: CanvasRenderingContext2D, view: { x: number; y: num
   n.globalCompositeOperation = 'destination-out'
   const f = floorOf(tier)
   n.fillStyle = `rgba(0,0,0,${inside})`
-  n.fillRect((f.x * T - view.x) / SMALL, (f.y * T - WALL_H - view.y) / SMALL, (f.w * T) / SMALL, (f.h * T + WALL_H) / SMALL)
+  if (rooms.every((z) => z.k > 0.99)) n.fillRect((f.x * T - view.x) / SMALL, (f.y * T - WALL_H - view.y) / SMALL, (f.w * T) / SMALL, (f.h * T + WALL_H) / SMALL)
+  else for (const z of rooms) {
+    // The top ones light the wall behind them as well.
+    const up = z.y === f.y ? WALL_H : 0
+    n.fillStyle = `rgba(0,0,0,${inside * (0.18 + 0.82 * Math.max(0, z.k))})`
+    n.fillRect((z.x * T - view.x) / SMALL, (z.y * T - up - view.y) / SMALL, (z.w * T) / SMALL, (z.h * T + up) / SMALL)
+  }
   const walls = new Path2D()
   walls.rect((f.x * T - view.x) / SMALL, (f.y * T - WALL_H - view.y) / SMALL, (f.w * T) / SMALL, (f.h * T + WALL_H) / SMALL)
   for (const l of lamps) {

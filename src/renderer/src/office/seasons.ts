@@ -288,8 +288,8 @@ function coverOf(ground: HTMLCanvasElement, none: ImageData, all: ImageData, kin
   }
 }
 
-/** The season on everything flat outside: meadow, trees, hedge, picnic table, paving and roof edge. `ground` is makeGround's. At Christmas it returns the snow. */
-export function dressGround(ground: HTMLCanvasElement, season: Season, tier: number): SnowCover | null {
+/** The season on everything flat outside: meadow, trees, hedge, picnic table, paving and roof edge. `ground` is makeGround's. At Christmas it returns the snow, if there is any. */
+export function dressGround(ground: HTMLCanvasElement, season: Season, tier: number, snow = true): SnowCover | null {
   const g = ground.getContext('2d')!
   const f = floorOf(tier)
   const [X, Y, W, H] = [f.x * T, f.y * T, f.w * T, f.h * T]
@@ -416,8 +416,8 @@ export function dressGround(ground: HTMLCanvasElement, season: Season, tier: num
   // Whatever else snow has changed: trees, table, hedge, roof
   for (let i = 0; i < kind.length; i++) if (kind[i] === 4 || !kind[i]) kind[i] = a[i] === b[i] ? ALWAYS : LIES
   const cover = coverOf(ground, none, all, kind)
-  cover.paint(1)
-  return cover
+  cover.paint(+snow)
+  return snow ? cover : null
 }
 
 /** The front wall for the season, with `snow` from 0 to 1 at Christmas. Put it where makeHouseFront's would go: it brings its own place. */
@@ -736,7 +736,7 @@ export function drawSweet(g: G, x: number, y: number, seed: number): void {
 
 /* ---------- Hats ---------- */
 
-export type HatName = 'santa' | 'antlers' | 'witch' | 'bunny'
+export type HatName = 'santa' | 'antlers' | 'witch' | 'bunny' | /** For a birthday, in any season. */ 'party'
 /** The same person always gets the same one; `seed` can be anything that belongs to them. */
 export const hatFor = (season: Season, seed: number): HatName => (season === 'halloween' ? 'witch' : season === 'easter' ? 'bunny' : Math.abs(seed) % 3 ? 'santa' : 'antlers')
 
@@ -768,6 +768,9 @@ function hatArt(name: HatName, dir: Dir): HTMLCanvasElement {
       if (side) { horn(4, -1); horn(7, 1) } else { horn(3, -1); horn(8, 1) }
       px(0, 0, 12, 2, '#c0453c'); px(0, 0, 12, 1, '#e5736a')
       if (side) px(3, 0, 3, 3, '#8f6044'); else { px(-3, 0, 4, 3, '#8f6044'); px(11, 0, 4, 3, '#8f6044'); if (dir === 'down') { px(-2, 1, 2, 1, '#e8b0a0'); px(12, 1, 2, 1, '#e8b0a0') } }
+    } else if (name === 'party') {
+      for (let i = 0; i < 5; i++) px(2 + i, 1 - (i + 1) * 2, 8 - i * 2 > 0 ? 8 - i * 2 : 1, 2, i % 2 ? '#ffd166' : '#d85a8a')
+      px(1, 1, 10, 1, '#a83f6a'); px(5, -9, 2, 2, '#fff6dc')
     } else if (name === 'witch') {
       const [c, l, d] = ['#4a3560', '#745a94', '#2f2140']
       px(1, -2, 10, 4, c); px(2, -4, 8, 2, c); px(side ? 2 : 4, -6, 6, 2, c); px(side ? 0 : 7, -7, 5, 2, d); px(3, -4, 2, 2, l)

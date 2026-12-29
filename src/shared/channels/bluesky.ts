@@ -18,13 +18,7 @@ export default {
     { key: 'user', label: 'Handle', help: 'Like name.bsky.social, without the @', secret: false },
     { key: 'password', label: 'App password', help: 'Not the password of your account. You make one for Switchboard.', secret: true }
   ],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to Bluesky in your browser and open Settings → Privacy and Security → App passwords.',
-    '2. Click “Add App Password” and give it a name, like “Switchboard”.',
-    '3. Leave “Allow access to your direct messages” off and click “Next”.',
-    '4. Copy the password it shows. You only see it once.',
-    '5. Paste it here, with your handle. If you haven’t confirmed your e-mail address on Bluesky yet, do that too: videos need it.'
-  ].join('\n'),
+  setup: '',
   setupUrl: 'https://bsky.app/settings/app-passwords',
   can: abilities('Bluesky', {
     comments: direct([], 'Answers to your posts, and posts that mention you.'),
@@ -44,5 +38,18 @@ export default {
     { kind: 'video', role: 'video', min: 1, max: 1, bytes: 300_000_000, types: ['mp4'] }
   ],
   rules: 'One thought per post, and one or two tags at most. Only answer people who answered or mentioned this account.',
-  leaves: 'The app password still works until you delete it on Bluesky.'
+  leaves: 'The app password still works until you delete it on Bluesky.',
+  through: {
+    can: {
+      comments: direct([], 'Answers to your posts, and posts that mention you.'),
+      reply: direct(),
+      post: direct([], 'With up to four pictures. Text in a picture can’t be read by everybody, so describe it.'),
+      video: direct([], 'One MP4 with a short text.')
+    },
+    files: [
+      { kind: 'post', role: 'image', min: 0, max: 4, bytes: 2_000_000, types: ['png', 'jpg', 'jpeg', 'webp'] },
+      { kind: 'video', role: 'video', min: 1, max: 1, bytes: 100_000_000, types: ['mp4'] }
+    ],
+    leaves: undefined
+  }
 } satisfies ChannelInfo as ChannelInfo

@@ -38,8 +38,12 @@ export interface SpawnSpec {
   tools?: string
   /** Without anybody's settings, and with no connectors but the ones in `mcpConfig` (see outside.ts). */
   restricted?: boolean
+  /** Without what the folder brings along: its hooks, connectors and other settings (see trust.ts). */
+  without?: boolean
   /** The studio's team it runs with (see officeTeam.ts). A different one takes a new process. */
   office?: string | null
+  /** Variables for Claude Code's settings, and the file to put them in, for a session under a network rule (see network.ts). */
+  net?: { vars: Record<string, string>; file: string } | null
 }
 
 /** A settings file to pass with --settings. A file keeps JSON quoting out of cmd.exe. */
@@ -50,7 +54,12 @@ export function settingsFile(name: string, settings: Record<string, unknown>): s
 }
 
 export function buildArgs(spec: SpawnSpec): string[] {
+  // They come from the window and from saved files. As another flag, or for cmd.exe, they'd say something else.
+  for (const v of [spec.model, spec.effort, spec.permissionMode, spec.sessionId]) if (v && !/^[\w][\w.:@/[\]-]*$/.test(v)) throw new Error('Switchboard doesn’t know this model or mode.')
+  const rules = (all: string[] | undefined) => (all ?? []).filter((r) => typeof r === 'string' && !r.trim().startsWith('-'))
   const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+  // The user's own settings stay. This also leaves out .mcp.json, and the folder's CLAUDE.md, agents and skills.
+  if (spec.without && !spec.restricted) a.push('--setting-sources', 'user')
   if (spec.probe) {
     // Looking at a folder must not run its hooks, or start its servers unless they're the question.
     a.push('--no-session-persistence', '--settings', settingsFile('probe.json', { disableAllHooks: true }))
@@ -75,12 +84,15 @@ export function buildArgs(spec: SpawnSpec): string[] {
   if (spec.instructionsFile) a.push('--append-system-prompt-file', spec.instructionsFile)
   if (spec.mcpConfig) a.push('--mcp-config', spec.mcpConfig)
   // In the office, thoughts end up on paper: ask for summaries that say something.
-  if (spec.office) a.push('--settings', settingsFile(spec.fast ? 'office-fast-settings.json' : 'office-settings.json', { showThinkingSummaries: true, ...(spec.fast ? { fastMode: true } : {}) }))
+  if (spec.net) {
+    writeFileSync(spec.net.file, JSON.stringify({ ...(spec.office ? { showThinkingSummaries: true } : {}), ...(spec.fast ? { fastMode: true } : {}), env: spec.net.vars }), { mode: 0o600 })
+    a.push('--settings', spec.net.file)
+  } else if (spec.office) a.push('--settings', settingsFile(spec.fast ? 'office-fast-settings.json' : 'office-settings.json', { showThinkingSummaries: true, ...(spec.fast ? { fastMode: true } : {}) }))
   else if (spec.fast) a.push('--settings', settingsFile('fast-mode.json', { fastMode: true }))
   // Variadic flags: each rule is its own argument, and nothing positional follows (the prompt
   // goes over stdin), so they can't swallow anything else.
-  if (spec.allowRules?.length) a.push('--allowedTools', ...spec.allowRules)
-  if (spec.denyRules?.length) a.push('--disallowedTools', ...spec.denyRules)
+  if (rules(spec.allowRules).length) a.push('--allowedTools', ...rules(spec.allowRules))
+  if (rules(spec.denyRules).length) a.push('--disallowedTools', ...rules(spec.denyRules))
   return a
 }
 
@@ -140,7 +152,7 @@ const running = new Set<ClaudeProcess>()
 
 /** End everything that runs on an account, and wait until it's gone. Until then Windows keeps its folder locked. */
 export async function endProcesses(accountId: string): Promise<void> {
-  await Promise.all([...running].filter((p) => p.spec.accountId === accountId).map((p) => new Promise<void>((resolve) => {
+  await Promise.all([...running].filter((p) => p.spec.accountId === accountId || p.movesTo === accountId).map((p) => new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 5000)
     p.once('exit', () => (clearTimeout(timer), resolve()))
     p.kill()
@@ -152,6 +164,8 @@ let ending = false
 /**
  * Switchboard closes: end every CLI process with what it started, and wait until they're gone. An interrupt
  * lets the CLI write its transcript to the end and stop its own commands, which takes it a moment only.
+ * But it also notes that the user stopped its agents, and then never resumes them. So one that's to go on
+ * later (`goesOn`) is ended as it is: what it did until then is in its transcript already.
  */
 export async function endAllProcesses(bash: string | undefined): Promise<void> {
   ending = true
@@ -161,7 +175,8 @@ export async function endAllProcesses(bash: string | undefined): Promise<void> {
   for (const p of procs) p.removeAllListeners()
   // First note who belongs to whom. Once the CLI is gone, nobody can tell.
   const tree = await watchTree(procs.map((p) => p.child.pid).filter((p) => p !== undefined), bash)
-  await Promise.all(procs.map((p) => p.finishUp(2500)))
+  // Without a `tree` to end what it started, as elsewhere than on Windows, it's asked to stop all the same.
+  await Promise.all(procs.filter((p) => !p.goesOn || !tree).map((p) => p.finishUp(2500)))
   if (tree) await tree.end()
   await Promise.all(procs.filter((p) => p.alive).map((p) => new Promise<void>((resolve) => {
     setTimeout(resolve, 1500)
@@ -182,6 +197,14 @@ export class ClaudeProcess extends EventEmitter {
   /** A user turn has been sent and its result hasn't arrived yet. */
   busy = false
   killedByUs = false
+  /** The link to its account's folder, when it can change accounts while it runs (see logins.ts). */
+  login: string | null = null
+  /** The account it's being changed to. */
+  movesTo: string | null = null
+  /** When that was last set to another account. */
+  changedAt = 0
+  /** Switchboard closes in the middle of its work, and the session goes on after the next start. */
+  goesOn = false
   private held: Promise<void> | null = null
   private buf = ''
   private stderrTail = ''

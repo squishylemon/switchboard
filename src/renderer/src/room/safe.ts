@@ -1,51 +1,18 @@
-/** The safe the tokens go in, for the room and the office. Past SAFE_FULL its door won't shut and the rest piles up outside. */
-import { SAFE_FULL, SAFE_LEVELS } from '../../../shared/office'
+/** The safe the tokens go in. When it's overfull, its door won't shut and the rest piles up outside. */
+import { SAFE_LEVELS } from '../../../shared/office'
+import { fmtAmount, fmtMoney } from '../../../shared/format'
 import { C, outline, paint, type Px } from './art'
-import { drawText, textWidth } from './font'
+import { drawText, textWidth, fontText } from './font'
 
 /** The safe's size. It stands on the floor at y + SAFE_H. */
 export const SAFE_W = 44
 export const SAFE_H = 46
-/** Tokens each coin outside the safe stands for. */
-const PER_COIN = 2_000_000
-const MAX_COINS = 260
-const GOLD = { hi: '#fff0a8', c: '#f6c945', m: '#dd9f2c', d: '#a96f1b', line: '#6e4312' }
-
-/** A coin in the heap; `shade` goes from 0 on the lit side to 1. */
-const oneCoin = (px: Px, x: number, y: number, n: number, shade: number): void => {
-  const dim = shade * 6 + ((n * 5) % 4) > 5
-  px(x, y, 4, 2, dim ? GOLD.m : GOLD.c)
-  px(x, y, 1 + ((n * 3) % 3), 1, dim ? GOLD.c : GOLD.hi)
-  px(x + 3, y, 1, 2, dim ? GOLD.d : GOLD.m)
-  px(x, y + 2, 4, 1, GOLD.line)
-}
-
-/** Coins filling a box from the bottom up, `level` from 0 to 1. */
-function fillCoins(px: Px, x: number, y: number, w: number, h: number, level: number): void {
-  const top = Math.round(h * Math.min(1, level))
-  if (top < 1) return
-  px(x, y + h - top, w, top, GOLD.d)
-  for (let r = 0; r * 2 < top; r++) {
-    const cy = y + h - 2 - r * 2
-    if (cy < y) break
-    for (let i = 0; i * 4 < w; i++) {
-      const cx = x + i * 4 + (r % 2 ? 2 : 0)
-      const n = (i * 7 + r * 5) % 6
-      const cw = Math.min(3, x + w - cx)
-      if (cw <= 0) continue
-      px(cx, cy, cw, 1, n === 0 ? GOLD.hi : n < 4 ? GOLD.c : GOLD.m)
-      px(cx, cy + 1, cw, 1, n % 2 ? GOLD.m : GOLD.d)
-    }
-  }
-  // An uneven top
-  for (let i = 0; i * 5 < w; i++) if ((i * 3) % 4 < 2 && top < h) px(x + i * 5, y + h - top - 1, Math.min(3, w - i * 5), 1, i % 2 ? GOLD.c : GOLD.hi)
-}
+const GOLD = { hi: '#fff0a8', c: '#f6c945', line: '#6e4312' }
 
 /* ---------- What it's filled with ---------- */
 
-/** Coins in the room's safe; in the office's, whatever its level is. */
-export type Stuff = 'coins' | (typeof SAFE_LEVELS)[number]['name']
-const stuffOf = (full: number): Stuff => SAFE_LEVELS.find((l) => l.full === full)?.name ?? 'coins'
+export type Stuff = (typeof SAFE_LEVELS)[number]['name']
+const stuffOf = (full: number): Stuff => SAFE_LEVELS.find((l) => l.full === full)?.name ?? 'cash'
 
 /** A bundle of notes with its paper band, 9 by 5. */
 const notes = (px: Px, x: number, y: number, n: number): void => {
@@ -70,7 +37,6 @@ const gem = (px: Px, x: number, y: number, n: number): void => {
 
 /** A shelf or the window filled from the bottom up, `level` from 0 to 1. */
 function fill(px: Px, stuff: Stuff, x: number, y: number, w: number, h: number, level: number): void {
-  if (stuff === 'coins') return fillCoins(px, x, y, w, h, level)
   if (level <= 0) return
   const [pw, ph] = stuff === 'cash' ? [9, 5] : stuff === 'diamonds' ? [8, 6] : [10, 5]
   const across = Math.floor(w / pw)
@@ -163,7 +129,7 @@ function safe(level: number, door: Door, stuff: Stuff): HTMLCanvasElement {
 const safes = new Map<string, HTMLCanvasElement>()
 
 /** The safe with its top-left corner at x, y. An overfull one can't be shut. */
-export function drawSafe(g: CanvasRenderingContext2D, x: number, y: number, amount: number, door: Door, full = SAFE_FULL): void {
+export function drawSafe(g: CanvasRenderingContext2D, x: number, y: number, amount: number, door: Door, full: number): void {
   const level = Math.max(0, Math.min(1, amount / full))
   if (amount > full) door = 2
   // Twenty steps are all that can be told apart.
@@ -175,14 +141,17 @@ export function drawSafe(g: CanvasRenderingContext2D, x: number, y: number, amou
   g.drawImage(c, Math.round(x) - 9, Math.round(y) - 1)
 }
 
-/** Where coin number n lands: each rolls down until its neighbours hold it. */
+/** The most bundles, bars and diamonds that lie outside. */
+const MAX_PIECES = 28
+
+/** Where diamond number n lands: each rolls down until its neighbours hold it. */
 const spots: { x: number; y: number }[] = []
 {
   let seed = 11
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const high = new Map<number, number>()
   const h = (c: number) => high.get(c) ?? 0
-  for (let i = 0; i < MAX_COINS; i++) {
+  for (let i = 0; i < MAX_PIECES; i++) {
     let c = Math.round((rnd() + rnd() + rnd() - 1.5) * (3 + i / 26))
     for (let k = 0; k < 40; k++) {
       const way = h(c - 1) < h(c + 1) ? -1 : 1
@@ -195,13 +164,11 @@ const spots: { x: number; y: number }[] = []
 }
 
 const piles = new Map<string, HTMLCanvasElement>()
-/** Bundles, bars and diamonds are worth more than a coin, so fewer of them lie outside. */
-const MAX_PIECES = 28
 
-/** How many coins, bundles, bars or diamonds lie outside. */
-export function coinsOutside(amount: number, full = SAFE_FULL): number {
+/** How many bundles, bars or diamonds lie outside. */
+export function coinsOutside(amount: number, full: number): number {
   if (amount <= full) return 0
-  return stuffOf(full) === 'coins' ? Math.min(MAX_COINS, 12 + Math.ceil((amount - full) / PER_COIN)) : Math.min(MAX_PIECES, 3 + Math.ceil(((amount - full) / full) * MAX_PIECES))
+  return Math.min(MAX_PIECES, 3 + Math.ceil(((amount - full) / full) * MAX_PIECES))
 }
 
 /** A stack with every row lying in the gaps of the one below: bundles and bars. Diamonds make a loose heap. */
@@ -230,31 +197,20 @@ function stack(n: number, stuff: Stuff): HTMLCanvasElement {
 }
 
 /** What doesn't fit: a heap around (cx, y), y being the floor in front of it. `walls`: nothing lies further left or right. Returns how high it is. */
-export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, full = SAFE_FULL, walls: [number, number] = [-Infinity, Infinity]): number {
+export function drawPile(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, full: number, walls: [number, number] = [-Infinity, Infinity]): number {
   const n = coinsOutside(amount, full)
   if (!n) return 0
   const within = (x: number, half: number) => Math.max(walls[0] + half, Math.min(walls[1] - half, x))
   const stuff = stuffOf(full)
   const key = `${stuff} ${n}`
   let c = piles.get(key)
-  if (!c && stuff !== 'coins') piles.set(key, (c = stack(n, stuff)))
-  if (!c) {
-    if (piles.size > 60) piles.clear()
-    const mine = spots.slice(0, n)
-    const w = 2 * Math.max(...mine.map((s) => Math.abs(s.x))) + 8
-    const h = 4 - Math.min(...mine.map((s) => s.y))
-    c = outline(paint(w, h, (px) => {
-      // Higher coins sit further back, so they're drawn first.
-      ;[...mine].sort((a, b) => a.y - b.y).forEach((s, i) => oneCoin(px, w / 2 + s.x - 2, h - 3 + s.y + 1, i * 7 + s.x + 200, 0.5 + s.x / w))
-    }), GOLD.line)
-    piles.set(key, c)
-  }
+  if (!c) piles.set(key, (c = stack(n, stuff)))
   cx = within(cx, (c.width >> 1) + 2)
   g.fillStyle = 'rgba(60,25,10,0.28)'
   g.fillRect(Math.round(cx) - (c.width >> 1) - 2, Math.round(y) - 2, c.width + 4, 4)
   g.drawImage(c, Math.round(cx) - (c.width >> 1), Math.round(y) - c.height + 1)
   // Coins that rolled away. Bars don't roll.
-  if (stuff === 'coins' || stuff === 'cash') for (let i = 0; i < Math.min(14, stuff === 'cash' ? n / 4 : n / 9); i++) {
+  if (stuff === 'cash') for (let i = 0; i < Math.min(14, n / 4); i++) {
     const a = i * 2.4 + 0.6
     coin(g, within(cx + Math.cos(a) * (c.width / 2 + 5 + ((i * 7) % 9)), 4), y + 1 + Math.abs(Math.sin(a)) * 7)
   }
@@ -287,15 +243,11 @@ export function glints(g: CanvasRenderingContext2D, x: number, y: number, w: num
   }
 }
 
-/** Short amounts: 950, 12.3k, 694.8M, 1.24B. */
-export function amountText(n: number): string {
-  const a = Math.abs(n)
-  const s = a >= 1e9 ? `${(a / 1e9).toFixed(2)}B` : a >= 1e6 ? `${(a / 1e6).toFixed(a >= 1e8 ? 1 : 2)}M` : a >= 1e4 ? `${(a / 1e3).toFixed(1)}k` : String(Math.round(a))
-  return n < 0 ? `-${s}` : s
-}
+/** An amount in the studio, with the sign of the currency chosen in Settings. fmtAmount is for tokens, and where a sign has no room. */
+export const amountText = fmtMoney
 
 /** A counter on the wall with the amount; it warns when the safe is overfull. */
-export function drawCounter(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, t: number, full = SAFE_FULL): void {
+export function drawCounter(g: CanvasRenderingContext2D, cx: number, y: number, amount: number, t: number, full: number): void {
   const over = amount > full
   const w = 42
   const x = Math.round(cx - w / 2)
@@ -308,7 +260,7 @@ export function drawCounter(g: CanvasRenderingContext2D, cx: number, y: number, 
   r(1, 1, w - 2, 1, '#f3d27a')
   r(1, 12, w - 2, 1, '#8d6420')
   r(3, 3, w - 6, 9, over ? '#2a0f0f' : '#1c1710')
-  const s = over && t % 4 > 3.1 ? 'FULL!' : amountText(amount)
+  const s = over && t % 4 > 3.1 ? 'FULL!' : fontText(fmtAmount(amount))
   drawText(g, s, Math.round(cx - textWidth(s) / 2), y + 4, over ? '#ff7a5c' : '#ffc94a')
 }
 

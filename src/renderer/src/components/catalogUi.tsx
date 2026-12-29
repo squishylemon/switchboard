@@ -6,7 +6,7 @@ import { amountText } from '../room/safe'
 import { Btn, paintItem, Pic } from './OfficeUi'
 
 /** 24k, not 24.0k: prices in the shop are round. */
-export const short = (n: number): string => amountText(n).replace(/\.?0+(?=[kMB])/, '')
+export const short = (n: number): string => amountText(n, true)
 
 /* ---------- Pictures ---------- */
 

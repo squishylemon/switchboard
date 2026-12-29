@@ -90,7 +90,7 @@ async function apiMessage(content, text, outputTokens = usage.output_tokens) {
 const WEB = 'C:\\code\\acme-web\\src'
 const newId = () => `toolu_${randomUUID().slice(0, 12)}`
 /** What a tool call came back with. */
-const got = (id, content, agent = null, extra = {}) => out({ type: 'user', session_id: sessionId, parent_tool_use_id: agent, uuid: randomUUID(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content }] }, ...extra })
+const got = (id, content, agent = null, extra = {}, failed = false) => out({ type: 'user', session_id: sessionId, parent_tool_use_id: agent, uuid: randomUUID(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: failed }] }, ...extra })
 const finish = (result, started, extra = {}) => out({ type: 'result', subtype: 'success', is_error: false, duration_ms: Date.now() - started, num_turns: 2, result, session_id: sessionId, ...extra })
 
 /** Say something, use a tool and get its result. Without a result Claude is still at it. */
@@ -114,7 +114,14 @@ function save(name, { file_path, content, old_string, new_string }) {
 }
 
 /** Something agents do: a thought, a tool, and what came back (null: they're still at it). */
-async function work(agent, steps, { wait, context, write = false, seen = () => {} }) {
+/** Whether the studio's router has a rule, which Switchboard then checks before each call. */
+const ruled = !!(process.env.HTTPS_PROXY ?? process.env.https_proxy)
+const refused = async ({ type, task }, name, input) => {
+  if (!ruled || !name.startsWith('Web')) return null
+  const said = await ask({ subtype: 'hook_callback', callback_id: 'before', input: { hook_event_name: 'PreToolUse', tool_name: name, tool_input: input, agent_type: type, agent_id: task, cwd: process.cwd() } })
+  return said?.hookSpecificOutput?.permissionDecision === 'deny' ? said.hookSpecificOutput.permissionDecisionReason : null
+}
+async function work(agent, steps, { wait, context, write = false, job = {}, seen = () => {} }) {
   let uses = 0
   const from = (content) => out({ type: 'assistant', session_id: sessionId, parent_tool_use_id: agent, uuid: randomUUID(), message: { id: `msg_${randomUUID()}`, role: 'assistant', model, content, usage: { input_tokens: 4, output_tokens: 420, cache_read_input_tokens: (context += 5200), cache_creation_input_tokens: 2600 } } })
   for (const [thought, name, input, result] of steps) {
@@ -124,6 +131,11 @@ async function work(agent, steps, { wait, context, write = false, seen = () => {
     const id = newId()
     from([{ type: 'tool_use', id, name, input }])
     seen(++uses, context)
+    const no = await refused(job, name, input)
+    if (no) {
+      got(id, no, agent, {}, true)
+      continue
+    }
     if (result === null) return false
     await sleep(700)
     if (write) save(name, input)
@@ -204,6 +216,12 @@ async function officeTurn(team, text) {
       ['And once with a system that turns dark while the page is open.', 'Bash', { command: 'npm test -- useTheme', description: 'Run the theme tests' }, null]
     ]]
   ]
+  if (ruled) {
+    // The router lets nobody go everywhere, so these two hear a no and go on without it.
+    const steps = (role) => cast.find(([r]) => r === role)[2]
+    steps('writer').unshift(['How do others explain it?', 'WebFetch', { url: 'https://plain-words.example/dark-mode' }, ''])
+    steps('researcher').splice(1, 1, ['Somebody measured this for icons.', 'WebFetch', { url: 'https://contrast-lab.example/icons' }, ''], ['Then the rules themselves again, about everything that isn’t text.', 'WebFetch', { url: 'https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast' }, null])
+  }
   const asked = { artist2d: /icon/, tester: /tests/ }
   const jobs = cast.filter(([role]) => asked[role]?.test(text) ?? true).map(([role, description, steps]) => ({ type: team.find((t) => t.endsWith(`-${role}`)), description, steps, id: newId() })).filter((j) => j.type)
   system('session_state_changed', { state: 'running' })
@@ -211,10 +229,14 @@ async function officeTurn(team, text) {
     ? 'Mia writes the switch, Noor picks the colours, Tomás writes the help page, Ines looks up the rules and Ada tests it all.'
     : 'Mia writes the switch, Noor picks the colours, Léo draws the icon, Tomás writes the help page and Ines looks up the rules. Ada tests it once it’s all in.'
   await apiMessage([{ type: 'text', text: plan }, ...jobs.map((j) => ({ type: 'tool_use', id: j.id, name: 'Agent', input: { subagent_type: j.type, description: j.description, prompt: `${j.description} for the settings page.` } }))], plan, 480)
-  await Promise.all(jobs.map((j, n) => {
-    system('task_started', { task_id: `a${randomUUID().slice(0, 8)}`, tool_use_id: j.id, description: j.description, subagent_type: j.type, is_backgrounded: false })
+  await Promise.all(jobs.map(async (j, n) => {
+    // The studio only counts a job once its hook let it through.
+    const input = { subagent_type: j.type, description: j.description, prompt: j.description }
+    await ask({ subtype: 'hook_callback', callback_id: 'before', tool_use_id: j.id, input: { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_use_id: j.id, tool_input: input, cwd: process.cwd() } })
+    j.task = `a${randomUUID().slice(0, 8)}`
+    system('task_started', { task_id: j.task, tool_use_id: j.id, description: j.description, subagent_type: j.type, is_backgrounded: false })
     // Mia, who comes first, takes longest.
-    return work(j.id, j.steps, { wait: n ? 600 + n * 100 : 1700, context: 21_000 + n * 4000, write: true })
+    return work(j.id, j.steps, { wait: n ? 600 + n * 100 : 1700, context: 21_000 + n * 4000, write: true, job: j })
   }))
 }
 

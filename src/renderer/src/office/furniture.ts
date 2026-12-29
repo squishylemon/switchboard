@@ -1,5 +1,6 @@
 /** Everything that can stand, hang or lie in the office, drawn in code. Tiles are 16 pixels. */
 import { ITEM, sideways, sizeOf, type Placed } from '../../../shared/office'
+import { placeOf } from '../../../shared/plot'
 import { C, outline, paint, type Px } from '../room/art'
 import { craftedArt, craftedParts } from './crafted'
 import { MORE_ART, MORE_FLOORS, MORE_WALLS } from './furniture-more'
@@ -676,8 +677,22 @@ export interface Sprite { img: HTMLCanvasElement; /** From the top-left corner o
 const cache = new Limited<Sprite>(800)
 const mirrored = (img: HTMLCanvasElement): HTMLCanvasElement => paint(img.width, img.height, (_, g) => { g.translate(img.width, 0); g.scale(-1, 1); g.drawImage(img, 0, 0) })
 
-/** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. `step`: how far the network rack has grown. */
-export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>, step = 0): Sprite | null {
+/** Between the side walls of the building that's painted, in pixels. */
+let walls: { left: number; right: number } | null = null
+export function setWalls(left: number, right: number): void { walls = { left, right } }
+/** Many pictures are wider than their tiles. Beside a wall they move over, so that only the outline is on it. */
+function moveOver(p: Pick<Placed, 'item' | 'turn'> & { x: number }, s: Sprite): number {
+  const { kind } = ITEM[p.item]
+  if (!walls || kind === 'wall' || kind === 'floor' || placeOf(p.item)) return 0
+  const x = p.x * 16
+  if (x < walls.left || x + sizeOf(p).w * 16 > walls.right) return 0
+  const left = walls.left - 1 - x - s.dx
+  const right = walls.right + 1 - x - s.dx - s.img.width
+  return left > 0 ? left : Math.min(0, right)
+}
+
+/** The picture of something, and where it goes. Desks, the safe and the neon sign draw themselves. `step`: how far the network rack has grown. With its `x` it stays off the walls. */
+export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'> & { x?: number }, step = 0): Sprite | null {
   const key = `${p.item} ${p.turn} ${p.tint} ${p.item === 'network' ? step : ''}`
   let s = cache.get(key)
   if (!s) {
@@ -692,7 +707,13 @@ export function sprite(p: Pick<Placed, 'item' | 'turn' | 'tint'>, step = 0): Spr
     s = { img: o, dx: Math.round((w * 16 - o.width) / 2), dy: foot - (a.up ?? 0) - o.height + (a.bare ? 0 : 1) }
     cache.set(key, s)
   }
-  return s
+  const by = p.x === undefined ? 0 : moveOver({ ...p, x: p.x }, s)
+  return by ? { ...s, dx: s.dx + by } : s
+}
+/** How far something beside a wall is moved over, for whoever sits on it. */
+export function nudgeOf(p: Placed): number {
+  const s = sprite({ item: p.item, turn: p.turn, tint: p.tint })
+  return s ? moveOver(p, s) : 0
 }
 
 const roofed = new Limited<{ under: HTMLCanvasElement; over: HTMLCanvasElement }>(80)

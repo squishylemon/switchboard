@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { shell } from 'electron'
 import { folderKey } from '../shared/projects'
-import type { Account, Connector, ConnectorInput, ExtensionsState, PluginInfo, PluginOffer, SlashCommand } from '../shared/types'
+import type { Account, Connector, ConnectorInput, ExtensionsState, FolderLook, PluginInfo, PluginOffer, SlashCommand } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { ClaudeProcess } from './cli'
 import { emit } from './events'
@@ -19,6 +19,7 @@ import { mcpConfigFile, sharedServers, sharesDefaultDir } from './mcp'
 import { cleanEnv, cliEnv, launchCommand } from './paths'
 import type { SessionRunner } from './runner'
 import { store } from './store'
+import { folderLook } from './trust'
 
 /** Where claude.ai's own connectors are added and signed in to. */
 const CLAUDE_CONNECTORS_URL = 'https://claude.ai/settings/connectors'
@@ -104,7 +105,7 @@ function offerUrl(source: any): string | null {
 }
 
 export class Extensions {
-  state: ExtensionsState = { accountId: null, cwd: '', loading: false, error: null, connectors: [], plugins: [], busy: null }
+  state: ExtensionsState = { accountId: null, cwd: '', loading: false, error: null, connectors: [], plugins: [], folder: null, busy: null }
   private proc: ClaudeProcess | null = null
   /** `proc` is a session's own process, which isn't ours to close. */
   private borrowed = false
@@ -149,16 +150,19 @@ export class Extensions {
     if (!cwd || !existsSync(cwd)) throw new Error(`Folder not found: ${cwd || '(none)'}`)
     if (this.closing) clearTimeout(this.closing)
     this.closing = null
+    const folder = folderLook(cwd, sessionId ?? null)
+    // Looking never starts what nobody has allowed.
+    const without = held(folder)
     const same = this.state.accountId === accountId && this.state.cwd === cwd
-    if (same && this.proc?.alive && (!session || session === this.proc)) {
+    if (same && this.proc?.alive && (this.borrowed || !!this.proc.spec.without === without) && (!session || session === this.proc)) {
       void this.check()
       return
     }
     const claude = this.claude()
     this.stop()
     if (!session) this.accounts.prepare(acc)
-    this.set({ accountId, cwd, loading: true, error: null, ...(same ? {} : { connectors: [], plugins: [] }) })
-    const proc = session ?? new ClaudeProcess(claude, { ...PROBE, accountId, cwd, connectors: true, mcpConfig: mcpConfigFile(acc.dir, cwd) }, cliEnv(acc.dir))
+    this.set({ accountId, cwd, folder, loading: true, error: null, ...(same ? {} : { connectors: [], plugins: [] }) })
+    const proc = session ?? new ClaudeProcess(claude, { ...PROBE, accountId, cwd, connectors: true, without, mcpConfig: mcpConfigFile(acc.dir, cwd, without) }, cliEnv(acc.dir))
     this.proc = proc
     this.borrowed = !!session
     this.openedAt = Date.now()
@@ -224,6 +228,11 @@ export class Extensions {
       if (!s.off || connectors.some((c) => c.name === s.name)) continue
       connectors.push({ name: s.name, status: 'disabled', source: s.scope === 'user' ? 'everywhere' : 'here', target: target(s.config), tools: [], error: null, signingIn: false })
     }
+    if (proc.spec.without) {
+      for (const p of this.state.folder?.items ?? []) {
+        if (p.kind === 'connector' && !connectors.some((c) => c.name === p.name && c.status === 'not-started')) connectors.push({ name: p.name, status: 'not-started', source: 'folder', target: p.run, tools: [], error: null, signingIn: false })
+      }
+    }
     // claude.ai's connectors arrive a moment after the process starts.
     const early = Date.now() - this.openedAt < 5000
     this.set({ connectors, loading: early && !connectors.length, error: null })
@@ -267,7 +276,7 @@ export class Extensions {
   /* ---------- Changing connectors ---------- */
 
   private named(name: string): Connector {
-    const c = this.state.connectors.find((x) => x.name === name)
+    const c = this.state.connectors.find((x) => x.name === name && x.status !== 'not-started')
     if (!c || !this.proc?.alive) throw new Error('That connector isn’t available any more. Refresh and try again.')
     return c
   }
@@ -277,9 +286,10 @@ export class Extensions {
     const c = this.named(name)
     const { cwd, accountId } = this.state
     const change = { serverName: name, enabled }
+    const without = held(folderLook(cwd))
     if (c.source === 'everywhere' || c.source === 'here') {
       // Regular Claude Code keeps this one's switch, and the accounts follow it.
-      await this.once(sharedEnv(), { cwd, connectors: true }, async (p) => {
+      await this.once(sharedEnv(), { cwd, connectors: true, without, mcpConfig: without ? mcpConfigFile(this.account().dir, cwd, 'all') : null }, async (p) => {
         await p.request('mcp_toggle', change, 60000)
         // It saves the switch on its way out.
         p.close(1500)
@@ -293,7 +303,7 @@ export class Extensions {
     this.runner.tellSessions('mcp_toggle', change, cwd)
     for (const acc of this.accounts.accounts) {
       if (acc.id === accountId || !acc.loggedIn) continue
-      void this.once(cliEnv(acc.dir), { accountId: acc.id, cwd, connectors: true, mcpConfig: mcpConfigFile(acc.dir, cwd) }, async (p) => {
+      void this.once(cliEnv(acc.dir), { accountId: acc.id, cwd, connectors: true, without, mcpConfig: mcpConfigFile(acc.dir, cwd, without) }, async (p) => {
         for (let i = 0; i < 16; i++) {
           const { mcpServers } = await p.request('mcp_status', {}, 10000, true)
           if (mcpServers?.some((s: any) => s.name === name)) return p.request('mcp_toggle', change, 60000)
@@ -455,11 +465,13 @@ export class Extensions {
     const list = this.accounts.accounts
     const acc = (accountId && this.accounts.get(accountId)) || list.find((a) => this.accounts.usable(a)) || list[0]
     if (!acc || !cwd || !existsSync(cwd)) return Promise.resolve([])
-    const key = `${acc.id} ${folderKey(cwd)}`
+    // Until it's decided, the list shows what the folder has. Nothing is started for that.
+    const without = folderLook(cwd).state === 'without'
+    const key = `${acc.id} ${without} ${folderKey(cwd)}`
     const hit = this.commandLists.get(key)
     if (hit && Date.now() - hit.at < COMMANDS_MS) return hit.list
     this.accounts.prepare(acc)
-    const found = this.once(cliEnv(acc.dir), { accountId: acc.id, cwd }, async (_p, init) =>
+    const found = this.once(cliEnv(acc.dir), { accountId: acc.id, cwd, without }, async (_p, init) =>
       (init.commands ?? [])
         .filter((c: any) => c?.name && !NOT_HERE.has(c.name) && !c.name.startsWith('_') && !/^\(removed\)/.test(c.description ?? ''))
         .map((c: any): SlashCommand => ({ name: c.name, description: String(c.menuDescription ?? c.description ?? ''), argumentHint: String(c.argumentHint ?? '') }))
@@ -474,7 +486,7 @@ export class Extensions {
   /** Ask a new CLI process something, then close it. */
   private async once<T>(
     env: NodeJS.ProcessEnv,
-    spec: { cwd: string; accountId?: string; connectors?: boolean; mcpConfig?: string | null },
+    spec: { cwd: string; accountId?: string; connectors?: boolean; without?: boolean; mcpConfig?: string | null },
     ask: (p: ClaudeProcess, init: any) => Promise<T>
   ): Promise<T> {
     const p = new ClaudeProcess(this.claude(), { ...PROBE, accountId: '', ...spec }, env)
@@ -491,10 +503,10 @@ export class Extensions {
     const cwd = this.state.cwd && existsSync(this.state.cwd) ? this.state.cwd : homedir()
     const { cmd, args: full } = launchCommand(this.claude(), args, cwd)
     // npm's claude.cmd goes through cmd.exe, which would act on these.
-    if (cmd !== this.claude() && args.some((a) => /[&|<>^%!]/.test(a))) {
+    if (cmd !== this.claude() && args.some((a) => /[&|<>^%!\r\n]/.test(a))) {
       throw new Error('This Claude Code install can’t take the characters & | < > ^ % ! from Switchboard. Add it with “claude mcp add” in a terminal.')
     }
-    log({ kind: 'spawn', procId: 'claude', accountId: this.state.accountId, summary: `claude ${opts.shown ?? args.join(' ')}` })
+    log({ kind: 'spawn', procId: 'claude', accountId: this.state.accountId, summary: `claude ${opts.shown ?? args.join(' ').replace(/:\/\/[^\s/@]+@/g, '://…@')}` })
     return new Promise((resolve, reject) => {
       const child = execFile(cmd, full, { cwd, env, windowsHide: true, timeout: opts.timeout ?? 60000, maxBuffer: 256 * 1024 * 1024 }, (err, stdout, stderr) => {
         if (!err) return resolve(stdout)
@@ -507,6 +519,8 @@ export class Extensions {
     })
   }
 }
+
+const held = (f: FolderLook): boolean => f.state === 'ask' || f.state === 'without'
 
 const PROBE = { sessionId: null, resume: false, probe: true } as const
 

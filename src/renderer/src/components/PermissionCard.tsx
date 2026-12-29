@@ -83,7 +83,7 @@ function AskedBy({ req }: { req: PermissionRequest }) {
 export const headline = (r: PermissionRequest): string => visible(headlineOf(r))
 function headlineOf(r: PermissionRequest): string {
   if (r.elicit) return `${connectorLabel(r.elicit.server)} ${r.elicit.mode === 'url' ? 'wants you to open a page' : 'has a question for you'}`
-  if (isQuestion(r)) return 'Claude has a question for you'
+  if (isQuestion(r)) return isIdeas((r.input.questions as Question[] | undefined) ?? []) ? 'Ideas from your designers' : 'Claude has a question for you'
   if (isPlan(r)) return 'Claude is ready to start on this plan'
   const i = r.input as Record<string, any>
   const file = basename(String(i.file_path ?? i.notebook_path ?? i.path ?? ''))
@@ -126,6 +126,45 @@ interface Question {
   options: { label: string; description?: string }[]
 }
 
+const AS_SAID = 'As I said it'
+const BEST = / \(Recommended\)$/
+/** Suggestions from the studio's designers, as officeIdeas.ts writes them: the last choice is to go without. */
+const isIdeas = (q: Question[]): boolean => q.length === 1 && q[0].header === 'Ideas' && !!q[0].multiSelect && q[0].options.length > 1 && q[0].options.at(-1)!.label === AS_SAID
+
+/** Which of the designers' suggestions go in. The ones they recommend are ticked. */
+function AskIdeas({ req, q }: { req: PermissionRequest; q: Question }) {
+  const ideas = q.options.slice(0, -1)
+  const [on, setOn] = useDraft<string[]>(req.requestId, 'ideas', ideas.filter((o) => BEST.test(o.label)).map((o) => o.label))
+  const [words, setWords] = useDraft(req.requestId, 'words', '')
+  const said = words.trim()
+  const send = (list: string[]) => respond(req, { behavior: 'allow', updatedInput: { ...req.input, answers: { [q.question]: [...list, said].filter(Boolean).join(', ') } } })
+  return (
+    <>
+      <fieldset className="q">
+        <legend>{visible(q.question)}</legend>
+        <div className="q-options">
+          {ideas.map((o) => (
+            <label key={o.label} className={`q-option idea ${on.includes(o.label) ? 'on' : ''}`}>
+              <input type="checkbox" checked={on.includes(o.label)} onChange={() => setOn((l) => (l.includes(o.label) ? l.filter((x) => x !== o.label) : [...l, o.label]))} />
+              <span>
+                <span className="q-label">{visible(o.label.replace(BEST, ''))}</span>
+                {BEST.test(o.label) && <span className="pill plain muted">Recommended</span>}
+                <span className="q-desc">{visible(o.description ?? '')}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <input className="input" placeholder="In your own words (optional)" aria-label="Your own words about it" value={words} onChange={(e) => setWords(() => e.target.value)} />
+      </fieldset>
+      <div className="perm-actions">
+        <button className="btn primary" disabled={!on.length && !said} onClick={() => send(ideas.map((o) => o.label).filter((l) => on.includes(l)))}>Build with these</button>
+        <button className="btn" onClick={() => send([AS_SAID])}>{AS_SAID}</button>
+        <span className="perm-desc">The work starts after your answer.</span>
+      </div>
+    </>
+  )
+}
+
 function AskQuestions({ req }: { req: PermissionRequest }) {
   const questions = (req.input.questions as Question[] | undefined) ?? []
   const [picked, setPicked] = useDraft<Record<string, string[]>>(req.requestId, 'picked', {})
@@ -139,6 +178,7 @@ function AskQuestions({ req }: { req: PermissionRequest }) {
   const given = questions.map((q) => [q.question, [...(own(picked, q.question) ?? []), own(other, q.question)?.trim()].filter(Boolean).join(', ')])
   const answers: Record<string, string> = Object.fromEntries(given.filter(([, a]) => a))
   const complete = given.every(([, a]) => a)
+  if (isIdeas(questions)) return <AskIdeas req={req} q={questions[0]} />
   return (
     <>
       {questions.map((q) => (
@@ -384,7 +424,7 @@ function Why({ req }: { req: PermissionRequest }) {
   return (
     <>
       {req.reason && <div className="perm-reason">{jsonOf(req.reason)}</div>}
-      {req.blockedPath && <div className="perm-reason">Outside the session’s folder: {jsonOf(req.blockedPath)}</div>}
+      {req.blockedPath && <div className="perm-reason">{req.blockedOutside ? 'Outside the session’s folder' : 'File or folder'}: {jsonOf(req.blockedPath)}</div>}
     </>
   )
 }

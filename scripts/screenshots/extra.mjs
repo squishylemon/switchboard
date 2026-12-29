@@ -1,57 +1,49 @@
-// More pictures of the office: the lock screens, a season, the network rack, auto decorate and life outside.
-// They use the simulation itself (`sim`, from grab() in capture.mjs), to pass the time and to look at one place.
-export default async function extra({ wants, studio, DARK, busy, click, evaluate, shot, sleep, larger }) {
-  const close = async () => {
-    if (await evaluate(`!!document.querySelector('.o-panel')`)) await click('.o-panel button[aria-label="Close"]')
-  }
-  const run = (secs) => evaluate(`(() => { for (let i = 0; i < ${secs} / 0.033; i++) sim.step(0.033) })()`)
-  const look = (zoom, x, y) => evaluate(`sim.follow = false; sim.goal = null; sim.zoomTo(${zoom}); sim.cam.x = ${x}; sim.cam.y = ${y}`)
+// More pictures of the office: a season, the network rack and auto decorate. Each needs a run of its own (APART in
+// capture.mjs). They use the simulation itself (`sim`, from grab() there) to look at one place.
+export default async function extra({ wants, studio, DARK, busy, click, choose, dice, resize, evaluate, waitFor, shot, sleep, larger }) {
+  const look = (zoom, x, y) => evaluate(`sim.follow = false; sim.goal = null; sim.zoomTo(${zoom}); sim.goal = null; sim.cam.x = ${x}; sim.cam.y = ${y}`)
 
-  if (wants('office-lock')) {
-    await studio('')
-    await run(20)
-    await click('.o-team button', 'Léo')
-    await sleep(2500)
-    await look(4, 420, 300)
-    await evaluate(`sim.say = () => {}; for (const a of sim.actors.values()) a.say = null`) // no bubbles in front of the desks
-    await sleep(600)
-    await shot('office-lock')
-    await close()
-    await evaluate('sim.fitZoom()')
-  }
-  if (!wants('office-season', 'office-rack', 'office-decorate', 'office-outside')) return
-  await studio(DARK)
-  await busy()
   if (wants('office-season')) {
+    await studio(DARK)
+    await resize(1440, 1000)
+    await busy()
     await sleep(300)
     await shot('office-season')
   }
   if (wants('office-rack')) {
+    // A rule from the start, so that it holds for the session that comes. Two of the team then ask for a site that isn't listed.
+    await studio('')
+    const office = await evaluate('sim.state.id')
+    await evaluate(`switchboard.invoke('network:set', ${JSON.stringify(office)}, { level: 'sites', sites: ['github.com', 'w3.org'].map((host) => ({ host, below: true })) })`)
+    await studio(DARK)
+    await busy()
     await click('.o-tools button', 'Studio')
     await click('.o-panel button', 'Network rack')
-    await sleep(900)
+    await click('.rack-devices button', 'Router')
+    await waitFor(`document.querySelectorAll('.router-refused > li').length >= 2`, 'what was refused')
+    await resize(1440, 1000)
     await larger()
-    await sleep(1200)
+    await sleep(500)
+    await evaluate(`document.querySelector('.router-refused').scrollIntoView({ block: 'end' })`)
+    await evaluate(`document.querySelector('.router-refused').closest('.o-scroll').scrollTop += 14`) // past the last of the heading above
+    const at = await evaluate(`(() => { const p = sim.state.items.find((i) => i.item === 'network'); return [p.x, p.y] })()`)
+    await look(8, at[0] * 16 + 10, at[1] * 16 - 8)
+    await sleep(800)
     await shot('office-rack')
-    await close()
   }
   if (wants('office-decorate')) {
+    await studio('')
+    await click('.o-team-head button') // only the faces, for more room
+    await sleep(1500)
     await click('.o-tools button', 'Build')
     await sleep(300)
-    await click('.o-btn', 'Auto decorate')
+    await dice(0.2, () => click('.o-btn', 'Auto decorate'))
+    await choose('.o-decorate select', 'scandi')
+    await click('.o-decorate button[aria-label$=": next"]')
+    await sleep(300)
+    await waitFor(`/of 100/.test(document.querySelector('.o-panel').innerText)`, 'the layout')
+    await look(3, 480, 320)
     await sleep(1500)
     await shot('office-decorate')
-    await close()
-  }
-  if (wants('office-outside')) {
-    // The mowers come now. After a while half the lawn is done, and at some point both are where the picture looks.
-    await evaluate('sim.firmAt = 0')
-    for (let i = 0; i < 40; i++) {
-      await run(1.5)
-      if (i > 22 && (await evaluate(`['firm0', 'firm1'].every((id) => { const a = sim.actors.get(id); return a && a.x > 735 && a.y > 215 && a.y < 440 })`))) break
-    }
-    await look(3, 660, 400)
-    await sleep(100)
-    await shot('office-outside')
   }
 }

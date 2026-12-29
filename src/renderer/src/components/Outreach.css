@@ -71,7 +71,7 @@ p.out-note { display: block; }
 .ext-body > .out-connect.boxed { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .out-connect-head { display: flex; align-items: center; justify-content: space-between; }
 .out-connect h4 { font-size: 13.5px; font-weight: 600; }
-.out-form { max-width: 560px; }
+.out-form > :not(.out-setup) { max-width: 560px; }
 .out-form .field { gap: 4px; }
 .out-switch { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .out-switch .switch { flex: none; margin-top: 3px; }
@@ -90,6 +90,7 @@ p.out-note { display: block; }
 .out-agree { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); }
 .out-agree h4 { font-size: 14px; font-weight: 600; }
 .out-check { align-items: baseline; }
+.out-accounts { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .out-consent { padding: 12px 14px; border-left: 3px solid var(--warn); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* Outbox */
@@ -285,3 +286,58 @@ textarea.out-body { min-height: 120px; line-height: 1.55; font-family: var(--fon
 .grp-ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 12px; }
 .grp-tick { display: flex; align-items: center; gap: 8px; min-height: 28px; cursor: pointer; }
 .out-foot .acct-error { white-space: pre-line; }
+
+/* Step-by-step instructions (Guide.tsx) */
+.guide { width: 100%; container-type: inline-size; }
+.guide > summary { font-weight: 600; color: var(--text); }
+.guide-steps { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.guide-steps > li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px 10px; padding: 14px 0; border-top: 1px solid var(--border); }
+.guide-steps > li:first-child { border-top: 0; }
+.guide-steps .pic { grid-column: 2; }
+.guide-n, .pic em { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--control); color: #fff; font-size: 11.5px; font-weight: 700; font-style: normal; line-height: 1; }
+.guide-say { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; color: var(--text); }
+.guide-unsure { padding-left: 8px; border-left: 2px solid var(--warn); }
+.guide-more { margin: 4px 0 10px; }
+.guide-end { display: flex; flex-direction: column; gap: 6px; max-width: 560px; font-size: 13px; color: var(--muted); }
+.guide-end h4 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.guide-end dl { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.guide-end dt { color: var(--text); }
+.guide-end dd { margin: 0; }
+@container (min-width: 620px) {
+  .guide-steps > li { grid-template-columns: 24px minmax(0, 1fr) 320px; }
+  .guide-steps .pic { grid-column: 3; }
+}
+.pic { display: flex; flex-direction: column; align-self: start; min-width: 0; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.35; user-select: none; }
+.pic-bar { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.pic-bar i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+.pic-bar b { margin-left: 5px; font-size: 11px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.pic-page { display: flex; }
+.pic-menu { flex: none; display: flex; flex-direction: column; gap: 4px; width: 38%; padding: 10px 8px; border-right: 1px solid var(--border); background: var(--bg); }
+.pic-main, .pic-box { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 12px; }
+.pic-main > *, .pic-box > *, .pic-row > *, .pic-menu > * { position: relative; max-width: 100%; overflow-wrap: anywhere; }
+.pic-box { flex: none; width: 100%; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); }
+.pic-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pic-title { font-size: 13px; font-weight: 600; }
+.pic-text { color: var(--muted); }
+.pic-bars { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+.pic-bars i { height: 5px; width: 88%; border-radius: 3px; background: var(--border-strong); }
+.pic-bars i:last-child { width: 56%; }
+.pic-button { padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--raised); font-weight: 600; }
+.pic-link { text-decoration: underline; text-underline-offset: 2px; }
+.pic-tab { padding: 3px 4px; border-bottom: 2px solid var(--border-strong); }
+.pic-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; padding: 4px 6px; border-radius: 5px; }
+.pic-main .pic-item { border: 1px solid var(--border); }
+.pic-item svg { flex: none; color: var(--faint); }
+.pic-field { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.pic-field small { font-size: 11px; color: var(--muted); }
+.pic-input { min-height: 24px; padding: 3px 7px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--bg); }
+.pic-switch, .pic-tick, .pic-choice { display: flex; align-items: center; gap: 7px; }
+.pic-switch i, .pic-tick i, .pic-choice i { flex: none; width: 13px; height: 13px; border: 1.5px solid var(--faint); border-radius: 3px; }
+.pic-choice i { border-radius: 50%; }
+.pic-switch i { width: 24px; border-radius: 8px; }
+.pic-switch i::after { content: ''; display: block; width: 8px; height: 8px; margin: 1px; border-radius: 50%; background: var(--faint); }
+.pic i.on { border-color: var(--control); background: var(--control); }
+.pic-switch i.on::after { margin-left: 12px; background: #fff; }
+.pic .here { border-radius: 6px; outline: 2px solid var(--control); outline-offset: 2px; }
+.pic-tick.here, .pic-choice.here, .pic-switch.here, .pic-text.here, .pic-link.here { padding-right: 14px; }
+.pic .here em { position: absolute; z-index: 1; top: -12px; right: -10px; }

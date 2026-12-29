@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Folder, FolderPlus, X } from 'lucide-react'
 import { CLAUDE_PROJECTS_URL, MAX_PROJECT_INSTRUCTIONS, claudeUrl, folderKey } from '../../../shared/projects'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { NEW_SESSION, useApp } from '../state'
 import { basename } from '../util'
@@ -55,7 +56,7 @@ export default function ProjectDialog() {
       return urlInput.current?.focus()
     }
     if (instructions.trim().length > MAX_PROJECT_INSTRUCTIONS) {
-      return setError({ in: 'instructions', text: `Shorten these to ${MAX_PROJECT_INSTRUCTIONS.toLocaleString()} characters. They’re ${instructions.trim().length.toLocaleString()} now.` })
+      return setError({ in: 'instructions', text: `Shorten these to ${fmtNumber(MAX_PROJECT_INSTRUCTIONS)} characters. They’re ${fmtNumber(instructions.trim().length)} now.` })
     }
     setSaving(true)
     try {

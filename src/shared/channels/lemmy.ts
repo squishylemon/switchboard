@@ -20,13 +20,7 @@ export default {
     { key: 'password', label: 'Password of the account', help: 'The real one: Lemmy has no app passwords', secret: true, once: true },
     { key: 'code', label: 'Two-factor code', help: 'Only if your account uses it: the six digits your app shows right now', secret: true, once: true, optional: true }
   ],
-  setup: /* @__PURE__ */ [
-    'Lemmy has no app passwords, so Switchboard needs the real password of your account. Anybody who has it could take the account over. Switchboard only sends it to your server to sign in, and doesn’t keep it. It keeps the sign-in instead, encrypted on this computer.',
-    '1. It’s best to make a separate account for this on your server, with a password you use nowhere else.',
-    '2. Read the rules of your server, and of every community you want to post in. Some servers limit promotion or want accounts like this one marked as a bot. Switchboard doesn’t mark it, because you approve every post. If your server wants the mark, set it in your account’s settings there. The server needs version 0.19 of Lemmy; the number is at the bottom of its pages.',
-    '3. Type the server, the user name and the password here.',
-    '4. If the account uses two-factor sign-in, add the code your app shows, and connect right away: it changes every 30 seconds.'
-  ].join('\n'),
+  setup: 'Lemmy has no app passwords, so Switchboard needs the real password of your account. Anybody who has it could take the account over. Switchboard only sends it to your server to sign in, and doesn’t keep it. It keeps the sign-in instead, encrypted on this computer.',
   setupUrl: null,
   can: abilities('Lemmy', {
     comments: direct([], 'Answers to your posts and comments. Private messages aren’t read.'),

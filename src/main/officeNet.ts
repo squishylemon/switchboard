@@ -2,10 +2,10 @@
 // connectors, commands that reach out, and their talk with Claude. Kept in memory only.
 //
 // Addresses can hold logins, keys and tokens. They're taken out here, before anything is kept.
-import { commandsIn, type Command } from '../shared/commands'
-import { connectorLabel } from '../shared/connectors'
+import { commandsIn, type Command } from '../shared/commands.ts'
+import { connectorLabel } from '../shared/connectors.ts'
 import type { NetEntry } from '../shared/office'
-import { COMMAND_TOOLS } from '../shared/tools'
+import { COMMAND_TOOLS } from '../shared/tools.ts'
 
 const KEEP = 200
 type Use = Pick<NetEntry, 'kind' | 'host' | 'what'>
@@ -146,7 +146,7 @@ function ofCommand(c: Command): Use | null {
 }
 
 /** What a tool call uses the network for: nothing, one thing, or several in one command. */
-export function netUses(name: string, input: any): { uses: Use[]; /** The call does nothing else, so its time and result are theirs. */ alone: boolean } {
+export function netUses(name: string, input: any, most = 8): { uses: Use[]; /** The call does nothing else, so its time and result are theirs. */ alone: boolean } {
   if (name === 'WebFetch') {
     const a = address(input?.url)
     return { uses: a ? [{ kind: 'web', host: a.host, what: a.text }] : [], alone: true }
@@ -156,7 +156,7 @@ export function netUses(name: string, input: any): { uses: Use[]; /** The call d
   if (mcp) return { uses: [{ kind: 'connector', host: connectorLabel(mcp[1]), what: mcp[2].replace(/_+/g, ' ').trim().slice(0, 80) }], alone: true }
   if (!COMMAND_TOOLS.has(name)) return { uses: [], alone: true }
   const commands = commandsIn(input?.command).filter((c) => c.program !== 'cd' && c.program !== 'set-location')
-  return { uses: commands.map(ofCommand).filter((u) => u !== null).slice(0, 8), alone: commands.length === 1 && !input?.run_in_background }
+  return { uses: commands.map(ofCommand).filter((u) => u !== null).slice(0, most), alone: commands.length === 1 && !input?.run_in_background }
 }
 
 const UNIT: Record<string, number> = { bytes: 1, b: 1, kb: 1e3, kib: 1024, mb: 1e6, mib: 1024 ** 2, gb: 1e9, gib: 1024 ** 3 }
@@ -218,6 +218,11 @@ export class NetLog {
     if (known) return void (known.tokens = tokens)
     this.talk.set(messageId, this.add(who, { at: Date.now(), kind: 'claude', host: 'api.anthropic.com', what: 'An answer from Claude', ms: null, bytes: null, tokens, ok: true }))
     if (this.talk.size > 50) this.talk.delete(this.talk.keys().next().value!)
+  }
+
+  /** Where an answer came from, newest first. */
+  hosts(): string[] {
+    return [...new Set([...this.by.values()].flat().filter((e) => e.ok && e.host && ['web', 'download', 'git', 'device'].includes(e.kind)).sort((a, b) => b.at - a.at).map((e) => e.host))]
   }
 
   forget(who: string): void {

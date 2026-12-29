@@ -1,9 +1,10 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Bot, ChevronDown, ChevronRight, CircleCheck, CircleX, LoaderCircle, Square } from 'lucide-react'
 import { toolLabel } from '../../../shared/connectors'
+import { jobName } from '../../../shared/tools'
 import type { TranscriptItem } from '../../../shared/types'
 import { api } from '../api'
-import { useApp } from '../state'
+import { useApp, useFormats } from '../state'
 import { buildTurns, fmtDuration, type ToolResult, type ToolUse, type TurnList } from '../turns'
 import { basename, fmtTokens, toolSummary } from '../util'
 import { AnimatedNumber } from './AnimatedNumber'
@@ -45,6 +46,7 @@ function AgentSteps({ items, live }: { items: TranscriptItem[]; live: boolean })
 
 /** An agent Claude started: what it was asked, what it's doing, and every step when opened. */
 export const AgentCard = memo(function AgentCard({ block, result, live }: { block: ToolUse; result?: ToolResult; live: boolean }) {
+  useFormats()
   const [open, setOpen] = useState(false)
   const [stopping, setStopping] = useState(false)
   const sessionId = useApp((s) => s.activeId)!
@@ -73,7 +75,7 @@ export const AgentCard = memo(function AgentCard({ block, result, live }: { bloc
         <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           <span className="tool-icon"><Bot size={14} /></span>
-          <span className="tool-name agent-name">{input?.description || run?.description || 'Agent'}</span>
+          <span className="tool-name agent-name">{jobName(input?.description) || run?.description || 'Agent'}</span>
           <span className="agent-meta">
             {run?.type ?? input?.subagent_type ?? 'agent'}
             {run?.background && running && ' · in the background'}

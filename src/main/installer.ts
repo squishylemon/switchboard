@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import type { InstallState } from '../shared/types'
 import { emit } from './events'
+import { standIn } from './lab'
 import { log } from './log'
 import { cleanEnv, launchCommand } from './paths'
 
@@ -14,7 +15,7 @@ const isWin = process.platform === 'win32'
 export function installSpec(): { cmd: string; args: string[]; display: string; source: string } {
   if (isWin) {
     // Test hook: replaces the real installer with a stand-in PowerShell script.
-    const fake = process.env.SWITCHBOARD_TEST_INSTALL_SCRIPT
+    const fake = standIn('SWITCHBOARD_TEST_INSTALL_SCRIPT')
     const script =
       "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; " +
       (fake || 'irm https://claude.ai/install.ps1 | iex')

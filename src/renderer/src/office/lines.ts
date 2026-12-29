@@ -4,9 +4,9 @@ import type { Trait } from '../../../shared/office'
 /* ---------- Helpers ---------- */
 
 /** What goes into the gaps. {n} is a number or an amount that's already written out, such as "120M". */
-export interface Values { name?: string; other?: string; job?: string; file?: string; n?: string | number }
+export interface Values { name?: string; other?: string; job?: string; file?: string; why?: string; n?: string | number }
 
-/** Fill in {name}, {other}, {job}, {file} and {n}. A gap without a value stays, so it gets noticed. */
+/** Fill in {name}, {other}, {job}, {file}, {why} and {n}. A gap without a value stays, so it gets noticed. */
 export const fill = (text: string, values: Values): string => text.replace(/\{(\w+)\}/g, (gap, key) => String(values[key as keyof Values] ?? gap))
 
 /** The gaps a text has, to leave out lines there's no value for. */
@@ -287,6 +287,48 @@ export const PLAY = {
   lost: ['The table’s crooked', 'The sun was in my eyes', 'Best of three?', 'I wasn’t ready', 'Good game, {other}', 'I let you win', 'That one touched the net!', 'Next time…']
 }
 
+/* ---------- Life in the office (0.5.0) ---------- */
+
+export const MESS = {
+  spill: ['Oops!', 'Oh no. My drink!', 'Whoops', 'That was full, too', 'The floor was thirsty', 'And it was a good one', 'Nobody move'],
+  miss: ['So close', 'Almost in', 'The bin moved', 'Two points. For effort'],
+  /** The one who made it cleans it up, or doesn't. */
+  mine: ['I’ll wipe that up', 'My mess, my cloth', 'Good as new in a second', 'Where’s the cloth?'],
+  not: ['Nobody saw that', 'It’ll dry', 'That was there before', 'Somebody will get it', 'It’s modern art', 'Not today'],
+  /** Somebody else's: a neat person who passes, or whoever is around after a long while. */
+  yours: ['I can’t walk past that', 'Who left this here?', 'It takes a second, people', 'There. Much better'],
+  fine: ['Fine, I’ll do it', 'Is that still here?', 'All right, all right'],
+  thanks: ['Thanks, {name}!', 'You’re a star, {name}', 'What would we do without you?', 'Oh, that was me. Sorry!']
+}
+export const JANITOR = {
+  hello: ['Morning! What have we got?', 'Hello, floor', 'Here I am. Mind the bucket', 'Let’s see what they did'],
+  evening: ['Evening! Nice and quiet', 'My favourite time of day', 'Now it’s just me and the mop'],
+  bye: ['All clean. See you!', 'That’s me done', 'Keep it like this!', 'Bye! Mind the wet floor'],
+  spill: ['Mind the wet floor', 'Coffee again', 'I’ve got it, don’t worry', 'One swipe and it’s gone'],
+  cup: ['This one has legs', 'Another cup', 'Off to the dishes'],
+  crumbs: ['Somebody had a biscuit', 'I found your crumbs', 'Swish, swish'],
+  tea: ['Five minutes. I’ve earned it', 'Ahh. Tea', 'You can see yourself in that floor']
+}
+export const SPARE = {
+  shorts: ['Just one more', 'A cat on a robot!', 'How do they fold that?', 'Ha!', 'I could dance like that'],
+  stream: ['Jump. Jump!', 'The chat’s asleep', 'Left! Your left!', 'She’s been at it for hours', 'No spoilers, please'],
+  video: ['So that’s how it’s made', 'Part one of nine', 'He restored a toaster', 'I learned something', 'Who builds this in a day?'],
+  /** Joining a call, and what comes after one in five of them. */
+  join: ['Hello? Can you hear me?', 'I’m in!', 'Who’s here?', 'You’re on mute'],
+  game: ['Ping-pong instead?', 'Enough talk. A match?', 'Meet you at the table'],
+  drink: ['Coffee? In person?', 'Shall we get a drink?', 'We’re in the same room, you know'],
+  channels: ['Kitchen table', 'Lo-fi corner', 'Lunch?']
+}
+export const DAYS = {
+  birthday: ['Happy birthday, {name}!', 'Hip, hip…', '…hooray!', 'Make a wish, {name}!'],
+  born: ['For me? You remembered!', 'I’m getting emotional', 'Who told you?'],
+  blown: ['All of them in one go!', 'I can’t say what I wished for', 'Who wants a slice?'],
+  proud: ['That was a big one!', 'Look who’s done!', 'I heard. Well done, {other}!', 'What a job, {other}!'],
+  humble: ['My keyboard needs a rest', 'Thanks! I need a snack', 'It put up a fight', 'Up here!'],
+  post: ['Post!', 'Parcel for you!', 'It says “this way up”'],
+  parcel: ['My parcel!', 'It’s here!', 'So much paper, such a small thing', 'I’ll keep the box']
+}
+
 /* ---------- Work ---------- */
 
 export const BOARD = {
@@ -369,34 +411,43 @@ export const CONTRACTOR = {
 }
 
 /**
- * The words of the auto decorate window. Not spoken, so they may be longer than a bubble. {n} is an amount of tokens.
+ * The words of the auto decorate window. Not spoken, so they may be longer than a bubble. {n} is an amount of the studio's money.
  * They match arrange() and undoArrange() in the main process.
  */
 export const DECORATE = {
   title: 'Auto decorate',
   button: 'Auto decorate…',
-  about: 'Finds a new layout for everything in the office. You see it first, and nothing moves until you agree.',
+  about: 'Makes rooms out of your office: places to eat, read, play and sit together, with light and plants. You see it first, and nothing moves until you agree.',
   budget: {
-    label: 'New décor',
+    label: 'New things',
     /** A budget of 0. */
     none: 'None, only move things',
     upTo: 'Up to {n}',
-    hint: 'It never buys furniture people work with.'
+    hint: 'The most it may cost. It never buys desks or machines people work with, and never sells anything.'
   },
   style: {
     label: 'Style',
     any: 'What suits the studio'
   },
+  recipe: { label: 'Kind of room', any: 'Surprise me', about: 'Another mix each time, in a style that suits the studio' },
+  keep: 'Leave everything I have where it is',
+  garden: 'Also the garden',
+  gardenHint: 'It only adds things there.',
+  papers: 'Also wallpaper and floor',
+  /** From 0 to 100. */
+  score: 'This room gets {n} of 100 for looks.',
+  scoreNow: 'Now it has {n}.',
+  few: { inside: '{n} new things', garden: '{n} of them in the garden' },
   looking: 'Looking for a layout…',
   another: 'Another one',
   /** What the layout on show costs. */
-  cost: 'The new décor costs {n} tokens.',
+  cost: 'The new décor costs {n}.',
   free: 'This layout costs nothing.',
   accept: 'Use this layout',
   acceptFor: 'Use this layout for {n}',
   cancel: 'Leave it as it is',
   /** The plan is the office as it is, with nothing new. */
-  same: 'No better layout found, so everything stays where it is.',
+  same: 'This room is already good: nothing better was found. Try another kind of room, another style or a larger budget.',
   /** Agreed. By then it's done and paid for; the movers only act it out. */
   coming: 'Agreed. Heave & Niece are on their way.',
   /** While they work, nothing is bought or moved by hand. */
@@ -405,7 +456,7 @@ export const DECORATE = {
     button: 'Undo auto decorate…',
     ask: 'Put everything back to where it was?',
     /** {n} is what the new décor cost that's still there (OfficeState.arranged.cost). */
-    refund: 'The new décor goes back to the shop, and you get {n} tokens back.',
+    refund: 'The new décor goes back to the shop, and you get {n} back.',
     /** That's 0. */
     free: 'There’s no new décor to give back, so you get no tokens back.',
     /** Always true, so always next to it. */
@@ -414,14 +465,14 @@ export const DECORATE = {
     yes: 'Put it back',
     no: 'Keep it like this',
     /** {n} is what undoArrange() gives back. */
-    done: 'Everything is back where it was. You got {n} tokens back.',
+    done: 'Everything is back where it was. You got {n} back.',
     doneFree: 'Everything is back where it was.'
   },
   /** For what the window sees before it asks. An error from the main process has more in it: show that as it is. */
   refused: {
     /** Something was bought, sold, moved, turned or assigned since the preview, or the studio moved. */
     changed: 'The office has changed since this preview. Look for a new layout.',
-    poor: 'There isn’t enough in the safe: the new décor costs {n} tokens. Choose a smaller budget.',
+    poor: 'The new décor costs {n}. {why} Choose a smaller budget.',
     /** {name} is something bought after it, that stands where something has to go back to. */
     blocked: 'Something you bought later is in the way: {name}. Move it first, then undo.',
     nothing: 'There’s nothing to undo.'

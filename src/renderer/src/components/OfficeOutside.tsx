@@ -1,7 +1,7 @@
 // The shop's pages about the place itself: the building with its wallpaper and floor, the house from outside, the sign, the car park and a photo.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { STYLE, STYLES } from '../../../shared/catalog/styles'
-import { BUILDINGS, CAR, CARS, FLOORS, ITEM, MANAGER, WALLS, YOU, type OfficeState } from '../../../shared/office'
+import { BUILDINGS, CAR, CARS, FLOORS, freeFunds, ITEM, MANAGER, WALLS, YOU, type OfficeState } from '../../../shared/office'
 import {
   FREE_SIGN, FRONT_PRICES, isBaySign, LOT_LEVELS, LOT_PAINTS, MARKINGS, NO_LOT, roomOutside, SHOWROOM, SIGN_LETTERINGS, SIGN_LIGHTS, SIGN_PLACES, SIGN_SHAPES, SIGN_TEXT, signPrice, SPACES, SURFACES, swapCost, VISITORS,
   type HouseFront, type Lot, type Sign, type SignLettering, type SignLight, type SignPlace, type SignShape
@@ -18,7 +18,7 @@ import { arrows, LatePic, short, Strip } from './catalogUi'
 import { eachText, oops } from './OfficePeople'
 import { Price, Tabs } from './OfficeShops'
 import { useOffice } from './officePanels'
-import { Btn, Ico, Pick, Stepper, Sure, Swatch } from './OfficeUi'
+import { Btn, Ico, Pick, Stepper, Sure, Swatch, tooDear } from './OfficeUi'
 
 /** One of the shop's pages behind a button, with the way back. */
 export function Sub({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
@@ -115,7 +115,7 @@ export function SignEditor({ state, onBack }: { state: OfficeState; onBack: () =
   const spec = (s: Sign, p = at): SignSpec => ({ ...s, place: p, text: text.trim() || state.name, tier: state.tier })
   const shown = signText(spec(sign))
   const cost = swapCost(signPrice(now), signPrice(sign))
-  const poor = cost > state.funds
+  const poor = tooDear(state, cost)
   const standing = now ?? (at === 'path' ? FREE_SIGN : null)
   const sameSign = !!standing && (['shape', 'style', 'lettering', 'light', 'glow'] as const).every((k) => standing[k] === sign[k])
   const same = sameSign && text.trim() === said
@@ -151,7 +151,7 @@ export function SignEditor({ state, onBack }: { state: OfficeState; onBack: () =
               <button key={shape} role="radio" aria-checked={shape === sign.shape} tabIndex={shape === sign.shape ? 0 : -1} onClick={() => change(s)}>
                 <LatePic id={`sign ${JSON.stringify(p)}`} box={[96, 52]} make={() => paint(w + 2, h + 2, (_, g) => drawOutdoorSign(g, 1 + (w >> 1), h + 1, p, 0, 0, true))} />
                 <b>{SHAPE[shape]}</b>
-                <Price n={signPrice(s)} funds={state.funds + signPrice(now)} />
+                <Price n={signPrice(s)} funds={freeFunds(state) + signPrice(now)} />
               </button>
             )
           })}
@@ -169,9 +169,9 @@ export function SignEditor({ state, onBack }: { state: OfficeState; onBack: () =
       {choice('Light', SIGN_LIGHTS, LIGHT, sign.light, (light) => { change({ light }); if (light !== 'none') setNight(true) })}
       {(sign.light !== 'none' || sign.shape === 'marquee' || sign.shape === 'display') && <Dots label="Colour of the light" all={SIGN_GLOWS} value={sign.glow} onPick={(glow) => change({ glow })} />}
       <div className="o-foot o-till">
-        <Btn look="go" icon={cost > 0 ? 'coin' : undefined} disabled={same || poor || busy} onClick={() => void save()}>{same ? 'It’s up' : cost === 0 ? 'Put it up for free' : doFor('Put it up', cost)}</Btn>
+        <Btn look="go" icon={cost > 0 ? 'coin' : undefined} disabled={same || !!poor || busy} onClick={() => void save()}>{same ? 'It’s up' : cost === 0 ? 'Put it up for free' : doFor('Put it up', cost)}</Btn>
         {now && <Btn disabled={busy} onClick={() => void run(() => api.office.sign(state.id, at, null))}>{doFor('Take it down', swapCost(signPrice(now), 0))}</Btn>}
-        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? `${short(cost - state.funds)} more than there is in the safe.` : same ? 'New text, letters and light are always free.' : 'Nothing is changed yet.'}</span>
+        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? poor : same ? 'New text, letters and light are always free.' : 'Nothing is changed yet.'}</span>
       </div>
     </Sub>
   )
@@ -216,7 +216,7 @@ export function FrontPicker({ state, onBack }: { state: OfficeState; onBack: () 
   const [id, setId] = useState(now.id)
   const own = now.own.includes(id)
   const cost = own ? 0 : FRONT_PRICES[id]
-  const poor = cost > state.funds
+  const poor = tooDear(state, cost)
   const name = HOUSE_FRONTS.find((f) => f.id === id)!.name
   return (
     <Sub title="The house from outside" onBack={onBack}>
@@ -226,13 +226,13 @@ export function FrontPicker({ state, onBack }: { state: OfficeState; onBack: () 
           <button key={f.id} role="radio" aria-checked={f.id === id} tabIndex={f.id === id ? 0 : -1} onClick={() => setId(f.id)}>
             <LatePic id={`front ${f.id} ${state.tier}`} box={[100, 74]} make={() => housePic(f.id, state.tier)} />
             <b>{f.name}</b>
-            {now.own.includes(f.id) ? <span className="o-price o-dim">{f.id === now.id ? 'In use' : 'Yours'}</span> : <Price n={FRONT_PRICES[f.id]} funds={state.funds} />}
+            {now.own.includes(f.id) ? <span className="o-price o-dim">{f.id === now.id ? 'In use' : 'Yours'}</span> : <Price n={FRONT_PRICES[f.id]} funds={freeFunds(state)} />}
           </button>
         ))}
       </div>
       <div className="o-foot o-till">
-        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={id === now.id || poor} onClick={() => api.office.front(state.id, id).catch(oops)}>{id === now.id ? 'In use' : own ? 'Use it' : `Buy for ${short(cost)}`}</Btn>
-        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? `${short(cost - state.funds)} more than there is in the safe.` : id === now.id ? '' : `${name}: nothing is ${own ? 'changed' : 'bought'} yet.`}</span>
+        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={id === now.id || !!poor} onClick={() => api.office.front(state.id, id).catch(oops)}>{id === now.id ? 'In use' : own ? 'Use it' : `Buy for ${short(cost)}`}</Btn>
+        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? poor : id === now.id ? '' : `${name}: nothing is ${own ? 'changed' : 'bought'} yet.`}</span>
       </div>
     </Sub>
   )
@@ -254,7 +254,7 @@ export function LotEditor({ state, onBack, onFind }: { state: OfficeState; onBac
   const next = LOT_LEVELS[lot.level + 1]
   const [look, setLook] = useState<Pick<Lot, 'surface' | 'marking' | 'paint'>>(lot)
   const cost = (lot.surfaces.includes(look.surface) ? 0 : SURFACES.find((s) => s.id === look.surface)!.price) + (lot.markings.includes(look.marking) ? 0 : MARKINGS.find((m) => m.id === look.marking)!.price)
-  const poor = cost > state.funds
+  const poor = tooDear(state, cost)
   const same = look.surface === lot.surface && look.marking === lot.marking && look.paint === lot.paint
   const signs = useMemo(() => state.items.filter((p) => isBaySign(p.item)).sort((a, b) => a.x - b.x), [state.items])
   const people: [string, string][] = [[YOU, 'You'], [MANAGER, 'Claude'], ...state.workers.map((w): [string, string] => [w.id, w.name]), [VISITORS, 'Visitors']]
@@ -265,7 +265,7 @@ export function LotEditor({ state, onBack, onFind }: { state: OfficeState; onBac
           <button key={x.id} role="radio" aria-checked={x.id === value} tabIndex={x.id === value ? 0 : -1} onClick={() => onPick(x.id)}>
             <LatePic id={`lot ${Object.values(as(x.id)).join(' ')}`} box={[80, 46]} make={() => lotPic(as(x.id))} />
             <b>{x.name}</b>
-            {own.includes(x.id) ? <span className="o-price o-dim">Yours</span> : <Price n={x.price} funds={state.funds} />}
+            {own.includes(x.id) ? <span className="o-price o-dim">Yours</span> : <Price n={x.price} funds={freeFunds(state)} />}
           </button>
         ))}
       </div>
@@ -282,9 +282,9 @@ export function LotEditor({ state, onBack, onFind }: { state: OfficeState; onBac
               <b className="o-text">{next.name}</b>
               <p className="o-dim">{['', 'Clean kerbs, green islands at both ends', 'An arch of its own over the way in, lights in the kerb', 'A shining floor, and a turntable that shows a car of your choice'][lot.level + 1]}. Room for {next.things} things.</p>
               <Sure ask={`Make it a ${next.name.toLowerCase()} for ${short(next.price)}?`} yes="Build it" onYes={() => api.office.lotLevel(state.id).catch(oops)}>
-                {(ask) => <Btn look="go" icon="coin" disabled={state.funds < next.price} onClick={ask}>Build it for {short(next.price)}</Btn>}
+                {(ask) => <Btn look="go" icon="coin" disabled={!!tooDear(state, next.price)} onClick={ask}>Build it for {short(next.price)}</Btn>}
               </Sure>
-              {state.funds < next.price && <small className="o-bad">{short(next.price - state.funds)} more than there is in the safe.</small>}
+              {tooDear(state, next.price) && <small className="o-bad">{tooDear(state, next.price)}</small>}
             </div>
           </div>
         ) : <p className="o-dim">There’s no better car park than this one.</p>}
@@ -307,8 +307,8 @@ export function LotEditor({ state, onBack, onFind }: { state: OfficeState; onBac
         {signs.length > 1 && <p className="o-dim">Counted from the left.</p>}
       </section>
       <div className="o-foot o-till">
-        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={same || poor} onClick={() => api.office.lotLook(state.id, { surface: look.surface, marking: look.marking, paint: look.paint }).catch(oops)}>{same ? 'In use' : cost ? `Buy for ${short(cost)}` : 'Use it'}</Btn>
-        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? `${short(cost - state.funds)} more than there is in the safe.` : same ? 'Paint is always free.' : 'Nothing is changed yet.'}</span>
+        <Btn look="go" icon={cost ? 'coin' : undefined} disabled={same || !!poor} onClick={() => api.office.lotLook(state.id, { surface: look.surface, marking: look.marking, paint: look.paint }).catch(oops)}>{same ? 'In use' : cost ? `Buy for ${short(cost)}` : 'Use it'}</Btn>
+        <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? poor : same ? 'Paint is always free.' : 'Nothing is changed yet.'}</span>
       </div>
     </Sub>
   )
@@ -415,7 +415,7 @@ export function House({ state, children }: { state: OfficeState; children?: Reac
   // It's really there now.
   useEffect(() => setTrial((t) => (t && state[t.what] === t.n ? null : t)), [state.wall, state.floor])
   const tried = trial && { ...(trial.what === 'wall' ? WALLS : FLOORS)[trial.n], own: (trial.what === 'wall' ? state.ownWalls : state.ownFloors).includes(trial.n) }
-  const poor = !!tried && !tried.own && tried.price > state.funds
+  const poor = tried && !tried.own ? tooDear(state, tried.price) : null
   const list = (what: 'wall' | 'floor', all: { name: string; price: number }[], own: number[], now: number) => (
     <div className="o-shop">
       {all.map((x, n) => {
@@ -425,7 +425,7 @@ export function House({ state, children }: { state: OfficeState; children?: Reac
             <button aria-pressed={on} onClick={() => pick(what, n)}>
               <Swatch what={what} n={n} box={[88, 80]} />
               <b>{x.name}</b>
-              {own.includes(n) ? <span className="o-price o-dim">{n === now ? 'In use' : 'Yours'}</span> : <Price n={x.price} funds={state.funds} />}
+              {own.includes(n) ? <span className="o-price o-dim">{n === now ? 'In use' : 'Yours'}</span> : <Price n={x.price} funds={freeFunds(state)} />}
             </button>
           </div>
         )
@@ -444,8 +444,9 @@ export function House({ state, children }: { state: OfficeState; children?: Reac
               <b className="o-text">{next.name}</b>
               <p className="o-dim">{next.w} by {next.h} tiles, {next.staff} people, {short(next.upkeep)} a day. Everything you own moves with you.</p>
               <Sure ask={`Move to the ${next.name.toLowerCase()} for ${short(next.price)}?`} yes="Move" onYes={() => api.office.expand(state.id).catch(oops)}>
-                {(ask) => <Btn look="go" disabled={state.funds < next.price} onClick={ask}>Move in for {short(next.price)}</Btn>}
+                {(ask) => <Btn look="go" disabled={!!tooDear(state, next.price)} onClick={ask}>Move in for {short(next.price)}</Btn>}
               </Sure>
+              {tooDear(state, next.price) && <small className="o-bad">{tooDear(state, next.price)}</small>}
             </div>
           </div>
         ) : <p className="o-dim">This is the biggest building there is.</p>}
@@ -455,9 +456,9 @@ export function House({ state, children }: { state: OfficeState; children?: Reac
       <section><h3 className="o-text">Floor</h3>{list('floor', FLOORS, state.ownFloors, state.floor)}</section>
       {trial && tried && (
         <div className="o-foot o-till">
-          <Btn look="go" icon={tried.own ? undefined : 'coin'} disabled={poor} onClick={() => api.office.decorate(state.id, trial.what, trial.n).catch(oops)}>{tried.own ? 'Use it' : `Buy for ${short(tried.price)}`}</Btn>
+          <Btn look="go" icon={tried.own ? undefined : 'coin'} disabled={!!poor} onClick={() => api.office.decorate(state.id, trial.what, trial.n).catch(oops)}>{tried.own ? 'Use it' : `Buy for ${short(tried.price)}`}</Btn>
           <Btn onClick={() => setTrial(null)}>Put back</Btn>
-          <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? `There’s only ${short(state.funds)} in the safe.` : `${tried.name}: you’re only trying it. ${tried.own ? 'It’s yours already.' : 'Nothing is bought yet.'}`}</span>
+          <span className={poor ? 'o-bad' : 'o-dim'} role="status">{poor ? poor : `${tried.name}: you’re only trying it. ${tried.own ? 'It’s yours already.' : 'Nothing is bought yet.'}`}</span>
         </div>
       )}
     </>

@@ -11,7 +11,7 @@
 // be uploaded from a computer. The checklist only has what's true for both shapes, and names the app as the other way.
 // Not confirmed: that the 2,200 count in the app as well, as they're from the API. Also what the tool for AI
 // content is called when you post: Meta's page only says "the disclosure tool".
-import { abilities, hand, type ChannelInfo } from '../outreach'
+import { abilities, direct, hand, type ChannelInfo } from '../outreach'
 
 export default {
   id: 'instagram',
@@ -38,5 +38,26 @@ export default {
     'If a realistic picture, video or sound was made or changed a lot with AI, say so with Instagram’s own tool for it. Meta requires that, and stops recommending posts that don’t. Drawings, cartoons and small edits don’t need it.',
     'Look at it once more, then share it.'
   ],
-  submitUrl: 'https://www.instagram.com/'
+  submitUrl: 'https://www.instagram.com/',
+  cost: { tag: 'free', price: 'Free through a service for a few accounts, more accounts cost money there.', checked: '28 December 2026' },
+  through: {
+    can: {
+      comments: direct([], 'Comments under your posts.'),
+      reply: direct(),
+      post: direct([], 'One to ten pictures with a caption. The account has to be a professional one.'),
+      video: direct([], 'A Reel with a caption. The account has to be a professional one.')
+    },
+    level: 'automatic',
+    why: 'Meta lets apps it has reviewed post on a professional account and answer comments there, and these services have been.',
+    auto: { post: { perHour: 1, perDay: 3 }, reply: { perHour: 5, perDay: 20, perThread: 2 }, video: { perHour: 1, perDay: 1 } },
+    ai: { how: 'text' },
+    max: { post: { body: 2_200 }, reply: { body: 2_200, ours: true }, video: { body: 2_200 } },
+    needsPicture: false,
+    options: [{ key: 'ai', label: 'The picture, video or sound is realistic and was made or changed a lot with AI', kinds: ['post', 'video'], type: 'switch', withFiles: true }],
+    files: [
+      { kind: 'post', role: 'image', min: 1, max: 10, bytes: 8_000_000, types: ['jpg', 'jpeg', 'png'] },
+      { kind: 'video', role: 'video', min: 1, max: 1, bytes: 100_000_000, types: ['mp4', 'mov'] }
+    ],
+    rules: 'This is the caption under a picture or video, so start with what makes people look twice, and don’t describe what they see anyway. 30 hashtags and 20 mentions at most, but a few that really fit are better. Pictures between 1.91:1 (wide) and 4:5 (tall). Links in a caption can’t be clicked.'
+  }
 } satisfies ChannelInfo as ChannelInfo

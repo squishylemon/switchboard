@@ -1,7 +1,7 @@
 {
   "name": "switchboard",
   "productName": "Switchboard",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Multi-account desktop GUI for the Claude Code CLI. Runs `claude` underneath and shows every command it runs.",
   "private": true,
   "license": "MIT",
@@ -48,6 +48,7 @@
     "productName": "Switchboard",
     "copyright": "Copyright © 2026 squishylemon",
     "detectUpdateChannel": false,
+    "afterPack": "build/fuses.cjs",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -111,6 +112,9 @@
       "synopsis": "Multi-account desktop GUI for the Claude Code CLI",
       "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
     }
+  },
+  "overrides": {
+    "semver@~7.7.3": "$semver"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

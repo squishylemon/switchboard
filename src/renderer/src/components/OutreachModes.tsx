@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Hand, Zap } from 'lucide-react'
 import { CHANNELS } from '../../../shared/channels'
+import { channelAtBest, channelVia } from '../../../shared/services'
 import { ROLES_OUT, roleKinds, seenOption, type Connection, type ConsentOffer, type OutreachState, type Role } from '../../../shared/outreach'
 import { api } from '../api'
 import { useApp } from '../state'
@@ -14,7 +15,7 @@ const DOES: Record<Role, string> = { marketing: 'Posts, releases and videos', su
 const ofRole = (state: OutreachState, role: Role) => state.connections.filter((c) => isSetUp(c) && CHANNELS[c.channel] && (!c.role || c.role === role))
 /** Whether the platform lets this role publish there by itself, with what was filled in. */
 const canAuto = (c: Connection, role: Role) => {
-  const info = CHANNELS[c.channel]
+  const info = channelVia(c.channel, c.via)!
   return c.status === 'connected' && info.level === 'automatic' && roleKinds(role, info).some((k) => info.auto?.[k] && c.able.includes(k))
 }
 
@@ -131,7 +132,7 @@ function RoleMode({ role, state }: { role: Role; state: OutreachState }) {
                 <details className="out-details"><summary>What you agreed to</summary>{[...new Set(covered.map((c) => c.text))].map((t) => <p key={t} className="out-consent">{t}</p>)}</details>
               </>
             ) : <p><strong>No channel is automatic right now, so every draft waits for your approval.</strong> An agreement ends when the account changes, or what’s possible there.</p>}
-            {mine.filter((c) => seenOption(CHANNELS[c.channel]) && covered.some((x) => x.connection === c.id && x.kinds.includes('video'))).map((c) => <Seen key={c.id} project={state.project} c={c} />)}
+            {mine.filter((c) => seenOption(channelVia(c.channel, c.via)!) && covered.some((x) => x.connection === c.id && x.kinds.includes('video'))).map((c) => <Seen key={c.id} project={state.project} c={c} />)}
             {covered.length > 0 && waiting.length > 0 && <p className="muted">{waiting.map((c) => nameOf(c.channel)).join(', ')} could be automatic too, but you haven’t agreed to {waiting.length === 1 ? 'it' : 'them'}.</p>}
             <button className="btn small" onClick={() => setAsking(true)}>{covered.length ? 'Change the channels…' : 'Choose channels…'}</button>
           </div>
@@ -145,7 +146,7 @@ function RoleMode({ role, state }: { role: Role; state: OutreachState }) {
 function Seen({ project, c }: { project: string; c: Connection }) {
   const id = useId()
   const { busy, error, run } = useRun()
-  const choices = seenOption(CHANNELS[c.channel])?.choices ?? []
+  const choices = seenOption(channelVia(c.channel, c.via)!)?.choices ?? []
   return (
     <>
       <div className="out-every">
@@ -181,12 +182,12 @@ function Agree({ role, state, start, onDone }: { role: Role; state: OutreachStat
   const calm = useCalm(offer?.stamp ?? '')
   const cannot: [string, string][] = [
     ...mine.filter((c) => !possible.includes(c)).map((c): [string, string] => {
-      const info = CHANNELS[c.channel]
+      const info = channelVia(c.channel, c.via)!
       return [info.name, c.status !== 'connected' ? 'It needs a new sign-in.' : info.level !== 'automatic' ? info.why : `The ${ROLE_NAME[role]} has nothing to publish there with this connection.`]
     }),
     ...(offer?.left ?? []).map((l): [string, string] => [nameOf(l.channel), l.why])
   ]
-  const others = Object.values(CHANNELS).filter((i) => i.level !== 'automatic' && roleKinds(role, i).some((k) => i.can[k].way !== 'no') && !mine.some((c) => c.channel === i.id))
+  const others = Object.keys(CHANNELS).map(channelAtBest).filter((i) => i.level !== 'automatic' && roleKinds(role, i).some((k) => i.can[k].way !== 'no') && !mine.some((c) => c.channel === i.id))
 
   return (
     <div className="out-agree" onClickCapture={calm}>

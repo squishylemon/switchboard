@@ -12,7 +12,12 @@ import { invite, pals } from './play'
 import type { Actor, OfficeSim, Script } from './sim'
 import { driveIn, driveOff } from './street'
 import { chat } from './talk'
-import { call, filePapers, freeTables, freshAir, leftPapers, refresh, use, wander } from './use'
+import { fetchParcel, highFive, parcelFor } from './days'
+import { helperLife } from './janitor'
+import { notMine, tidyUp } from './mess'
+import { spareTime, spareWeight } from './spare'
+import { call, filePapers, freeTables, freshAir, leftPapers, refresh, TIRED, use, wander } from './use'
+import { familyOf } from '../../../shared/plot'
 import { atDesk, DRINKS, FOOD, needOf, sourceOf, work } from './work'
 
 /** Hours that start in the evening have no morning. */
@@ -88,7 +93,7 @@ export function* managerLife(s: OfficeSim, a: Actor): Script {
 }
 
 /** What people do when nobody tells them anything else. */
-export const lifeOf = (s: OfficeSim, a: Actor): Script | null => (a.kind === 'manager' ? managerLife(s, a) : a.kind === 'worker' ? workerLife(s, a) : a.kind === 'you' && s.auto ? bossLife(s, a) : null)
+export const lifeOf = (s: OfficeSim, a: Actor): Script | null => (a.kind === 'manager' ? managerLife(s, a) : a.kind === 'worker' ? workerLife(s, a) : a.kind === 'helper' ? helperLife(s, a) : a.kind === 'you' && s.auto ? bossLife(s, a) : null)
 
 /* ---------- Free time ---------- */
 
@@ -121,6 +126,11 @@ function* along(s: OfficeSim, a: Actor, what: 'food' | 'cup'): Script {
 
 /** Pick something to do that fits how they feel and what the office has, and do it. */
 export function* idle(s: OfficeSim, a: Actor): Script {
+  // What just happened comes first: good news, the post, and something on the floor.
+  if (a.proud > s.t && a.kind === 'worker') { yield* highFive(s, a); s.release(a); return }
+  if (parcelFor(s, a)) { yield* fetchParcel(s, a); s.release(a); return }
+  const mess = notMine(s, a)
+  if (mess) { yield* tidyUp(s, a, mess); s.release(a); return }
   const n = feelsOf(s, a)
   const has = (t: Trait) => n.traits.includes(t)
   // Working hours, and nobody has anything to do
@@ -136,6 +146,7 @@ export function* idle(s: OfficeSim, a: Actor): Script {
   const tables = freeTables(s)
   if (tables.length) offer((n.hunger - 30) / 12, pick(tables))
   offer((72 - n.energy) / 12, free('sofa', 'armchair', 'beanbag', 'massage', 'hammock', 'hammock', 'pouf', 'nappod'))
+  if (n.energy < TIRED) { const beds = s.items('hammock').filter((p) => familyOf(p.item) === 'daybed' && !s.taken.has(`${p.id}:0`)); if (beds.length) offer((72 - n.energy) / 6, pick(beds)) }
   offer((85 - n.fun) / 11 + (has('gamer') ? 1 : 0) + (bored ? 1.5 : 0), free('arcade', 'tv', 'jukebox', 'dartboard', 'piano', 'telescope', 'pinball', 'recordplayer', 'railway', 'chess', 'gumball'))
   offer((85 - n.fun) / 14 + (has('sporty') ? 1.5 : 0) + (bored ? 3 : 0), free('pingpong', 'pool', 'foosball'))
   offer(0.9, free('window', 'picture', 'poster', 'whiteboard', 'board', 'aquarium', 'trophies', 'statue', 'globe', 'server', 'fountain', 'printer3d', 'easel', 'fireplace', 'fireplace', 'armour', 'shelf', 'pennants', 'hologram', 'gong', 'tree', 'dino', 'flag', 'balloons', 'worldmap', 'neonart', 'worldclocks', 'mosswall'))
@@ -158,6 +169,7 @@ export function* idle(s: OfficeSim, a: Actor): Script {
     } else if (star && !s.workerOf(a.id)?.won && s.t > a.weptAt) add(has('joker') ? 0.4 : 1.2, () => mope(s, a))
   }
   if (s.decor.length) add(1.1, () => admireSeason(s, a))
+  add(spareWeight(s, a), () => spareTime(s, a))
   mention(s, a)
   const own = s.smallTalk(a.id)
   if (own && !a.say && Math.random() < 0.12) s.say(a, pick(own.idle), 3)

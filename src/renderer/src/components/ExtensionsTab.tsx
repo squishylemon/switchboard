@@ -3,9 +3,11 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { ChevronDown, ChevronRight, ExternalLink, LoaderCircle, LogIn, Plus, RefreshCw, Search, Trash2, TriangleAlert } from 'lucide-react'
 import { connectorLabel } from '../../../shared/connectors'
 import type { Connector, ConnectorInput, PluginInfo, PluginOffer } from '../../../shared/types'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { basename } from '../util'
+import { openFolderAsk } from './FolderAsk'
 
 const toast = (e: unknown) => useApp.getState().showToast((e as Error).message)
 
@@ -14,7 +16,15 @@ export const CONNECTOR_STATUS: Record<Connector['status'], { text: string; tone:
   pending: { text: 'Connecting…', tone: 'info' },
   'needs-auth': { text: 'Needs sign-in', tone: 'warn' },
   failed: { text: 'Couldn’t connect', tone: 'hot' },
-  disabled: { text: 'Off in this folder', tone: 'muted' }
+  disabled: { text: 'Off in this folder', tone: 'muted' },
+  'not-started': { text: 'Not started', tone: 'muted' }
+}
+
+const FOLDER_STATE = {
+  none: '',
+  ask: 'Not started, because you haven’t decided yet',
+  trusted: 'Trusted: they run in this folder’s sessions',
+  without: 'Off: sessions start without them'
 }
 
 function sourceText(c: Connector): string {
@@ -28,7 +38,7 @@ function sourceText(c: Connector): string {
     case 'here':
       return 'Added for this folder'
     case 'folder':
-      return 'From this folder’s .mcp.json'
+      return c.status === 'not-started' ? 'From this folder' : 'From this folder’s .mcp.json'
     case 'account':
       return 'Only on this account'
   }
@@ -86,7 +96,7 @@ function ConnectorRow({ c }: { c: Connector }) {
               <RefreshCw size={13} className={busy ? 'spin' : ''} /> Try again
             </button>
           )}
-          <button
+          {c.status !== 'not-started' && <button
             role="switch"
             className="switch"
             aria-checked={c.status !== 'disabled'}
@@ -94,7 +104,7 @@ function ConnectorRow({ c }: { c: Connector }) {
             title={c.status === 'disabled' ? 'Use it in this folder' : 'Don’t use it in this folder'}
             disabled={busy}
             onClick={() => run(api.toggleConnector(c.name, c.status === 'disabled'))}
-          />
+          />}
         </>
       }
     >
@@ -320,7 +330,7 @@ function FindPlugins({ installed, busy }: { installed: PluginInfo[]; busy: boole
             </div>
           ))}
           {found.total === 0 && <div className="empty-card">No plugin matches “{query}”.</div>}
-          {found.total > found.offers.length && <p className="hint">Showing {found.offers.length} of {found.total.toLocaleString()}. Type to narrow it down.</p>}
+          {found.total > found.offers.length && <p className="hint">Showing {found.offers.length} of {fmtNumber(found.total)}. Type to narrow it down.</p>}
         </div>
       )}
       <p className="hint">A plugin can run programs on your computer, so install the ones you trust.</p>
@@ -427,6 +437,18 @@ export default function ExtensionsTab() {
         </div>
       </div>
 
+      {mine?.folder && mine.folder.state !== 'none' && (
+        <div className="ext-list">
+          <div className="ext-row ext-offer">
+            <span className="ext-ident">
+              <span className="ext-name">This folder’s own programs</span>
+              <span className="ext-sub">{FOLDER_STATE[mine.folder.state]}</span>
+            </span>
+            <button className="btn small" onClick={() => void openFolderAsk(cwd).then((done) => done && setRefreshing((n) => n + 1))}>Look and decide…</button>
+          </div>
+        </div>
+      )}
+
       <div className="tab-head ext-section">
         <h3>Connectors</h3>
         <button className="btn small ghost" title="Look again" onClick={() => setRefreshing((n) => n + 1)}>
@@ -448,7 +470,7 @@ export default function ExtensionsTab() {
       )}
       <div className="ext-list">
         {connectors.map((c) => (
-          <ConnectorRow key={c.name} c={c} />
+          <ConnectorRow key={`${c.name} ${c.status === 'not-started'}`} c={c} />
         ))}
         {!connectors.length && !mine?.error && (
           <div className="empty-card">

@@ -1,15 +1,19 @@
 // What somebody uses the network for: the cable of their desk, looked into. It's read from the tools and
 // commands their agent used, so it says what they were for, but it doesn't see everything on the wire.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { MANAGER, NOBODY, YOU, type Live, type NetEntry, type OfficeState } from '../../../shared/office'
+import { fmtAmount, fmtBytes, fmtNumber, fmtTime } from '../../../shared/format'
+import { isHere, MAX_SITES, NET_LEVELS, NET_NAMES, NET_PARTLY, NET_PERSON, NET_WORDS, onList, ruleFor, toSite, type NetLevel, type NetworkPatch, type NetworkState, type Refused } from '../../../shared/network'
+import { portWords, usually, type Port as Listening, type PortList } from '../../../shared/ports'
 import { api } from '../api'
 import { pluggedIn, type Cable } from '../office/network'
-import { CLOSE_W, closeUp, connected, drawLights, planOf, RACKS, rackOf, signPic, useOf, type Use } from '../office/rack'
+import { CLOSE_W, closeUp, connected, DEVICE_NAMES, DEVICES, deviceSays, DOOR_WORDS, doorOf, doorPic, DOORS, drawLights, levelPic, planOf, RACKS, rackOf, signPic, tellPorts, useOf, type Device, type Door, type Known, type Use } from '../office/rack'
 import type { OfficeSim } from '../office/sim'
-import { amountText } from '../room/safe'
+import { useApp } from '../state'
 import { useFresh } from './OfficeRepo'
 import { RACK, type ExtraProps } from './officePanels'
-import { Btn, Face, lookOf, Pic, titleOf, useNow } from './OfficeUi'
+import { useDevices } from './rackDevices'
+import { Btn, Face, lookOf, Pic, Pick, Sure, titleOf, useNow } from './OfficeUi'
 import '../office/screens.css'
 
 type Kind = NetEntry['kind']
@@ -21,17 +25,18 @@ const KINDS = Object.keys(KIND) as Kind[]
 const MINUTES = 15
 const PAGE = 60
 
-const size = (n: number): string => (n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0)} kB` : n < 1e9 ? `${(n / 1e6).toFixed(1)} MB` : `${(n / 1e9).toFixed(2)} GB`)
-const took = (ms: number): string => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`)
-const clock = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-const count = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString()} ${n === 1 ? one : many}`
+const size = fmtBytes
+const took = (ms: number): string => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${fmtNumber(ms / 1000, 1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`)
+const clock = (at: number): string => fmtTime(at, true)
+const count = (n: number, one: string, many = `${one}s`): string => `${fmtNumber(n)} ${n === 1 ? one : many}`
 
 interface Entry extends NetEntry { who: string }
 
 type Props = ExtraProps<'network'>
 
 export function NetPanel(p: Props) {
-  return p.panel.id === RACK ? <RackPanel {...p} /> : <UsePanel {...p} />
+  const { id } = p.panel
+  return id === RACK ? <RackPanel {...p} /> : id === 'firewall' ? <FirewallPanel {...p} /> : id === 'router' ? <RouterPanel {...p} /> : id === 'ups' ? <UpsPanel {...p} /> : <UsePanel {...p} />
 }
 
 /** A cable is lit in the office for as long as something about it is shown. */
@@ -100,8 +105,8 @@ function UsePanel({ panel, state, live, sim, onOpen, onPerson }: Props) {
             <h3 className="o-text">Connections</h3>
             {entries.length > 0 && (
               <div className="net-kinds" role="group" aria-label="Show only">
-                <button aria-pressed={!kind} onClick={() => { setKind(null); setRoom(PAGE) }}>All {entries.length.toLocaleString()}</button>
-                {KINDS.filter((k) => counts.get(k) || k === kind).map((k) => <button key={k} aria-pressed={kind === k} onClick={() => { setKind(kind === k ? null : k); setRoom(PAGE) }}><i className={`net-${k}`} aria-hidden />{KIND[k][1]} {counts.get(k)!.toLocaleString()}</button>)}
+                <button aria-pressed={!kind} onClick={() => { setKind(null); setRoom(PAGE) }}>All {fmtNumber(entries.length)}</button>
+                {KINDS.filter((k) => counts.get(k) || k === kind).map((k) => <button key={k} aria-pressed={kind === k} onClick={() => { setKind(kind === k ? null : k); setRoom(PAGE) }}><i className={`net-${k}`} aria-hidden />{KIND[k][1]} {fmtNumber(counts.get(k)!)}</button>)}
               </div>
             )}
             {shown.length ? (
@@ -134,7 +139,7 @@ function Row({ e, by }: { e: Entry; by: string }) {
         {e.ok === false && <span className="o-bad">Failed</span>}
         <span>Time {e.ms === null ? <i>unknown</i> : took(e.ms)}</span>
         <span>Size {e.bytes === null ? <i>unknown</i> : size(e.bytes)}</span>
-        {(e.kind === 'claude' || e.tokens !== null) && <span>Tokens {e.tokens === null ? <i>unknown</i> : amountText(e.tokens)}</span>}
+        {(e.kind === 'claude' || e.tokens !== null) && <span>Tokens {e.tokens === null ? <i>unknown</i> : fmtAmount(e.tokens)}</span>}
       </p>
     </li>
   )
@@ -149,10 +154,10 @@ function Totals({ entries }: { entries: NetEntry[] }) {
     <section>
       <h3 className="o-text">Altogether</h3>
       <dl className="o-facts">
-        <div><dt>Connections</dt><dd>{entries.length.toLocaleString()}, to {count(hosts, 'known address', 'known addresses')}</dd></div>
-        <div><dt>Tokens to and from Claude</dt><dd>{amountText(entries.reduce((n, e) => n + (e.tokens ?? 0), 0))}</dd></div>
-        <div><dt>Size</dt><dd>{sized.length ? `${size(sized.reduce((n, e) => n + e.bytes!, 0))} known` : 'unknown'}{sized.length && sized.length < entries.length ? `, ${(entries.length - sized.length).toLocaleString()} unknown` : ''}</dd></div>
-        <div><dt>Failed</dt><dd>{failed.toLocaleString()}</dd></div>
+        <div><dt>Connections</dt><dd>{fmtNumber(entries.length)}, to {count(hosts, 'known address', 'known addresses')}</dd></div>
+        <div><dt>Tokens to and from Claude</dt><dd>{fmtAmount(entries.reduce((n, e) => n + (e.tokens ?? 0), 0))}</dd></div>
+        <div><dt>Size</dt><dd>{sized.length ? `${size(sized.reduce((n, e) => n + e.bytes!, 0))} known` : 'unknown'}{sized.length && sized.length < entries.length ? `, ${fmtNumber(entries.length - sized.length)} unknown` : ''}</dd></div>
+        <div><dt>Failed</dt><dd>{fmtNumber(failed)}</dd></div>
       </dl>
     </section>
   )
@@ -203,6 +208,7 @@ function RackPanel({ panel, state, live, sim, width, onOpen, onPerson }: Props) 
   })
   const [kept, setKept] = useState(() => Math.max(0, cables.findIndex((c) => c.who === panel.port)))
   const [over, setOver] = useState<number | null>(null)
+  const { known } = useDevices(state.id)
   const at = Math.min(over ?? kept, ports.length - 1)
   const port = ports[at]
   useLit(sim, port.who)
@@ -221,9 +227,12 @@ function RackPanel({ panel, state, live, sim, width, onOpen, onPerson }: Props) 
           {network.switch && next && ` It grows when ${next.at} people are connected, with you and Claude.`}
         </p>
       </div>
-      <Rack step={step} ports={ports} router={network.router} hub={network.switch} sim={sim} width={Math.min(width, 340)} kept={Math.min(kept, ports.length - 1)} at={at} onKeep={setKept} onOver={setOver} onRouter={() => onOpen({ kind: 'network', id: YOU })} />
+      <Rack step={step} ports={ports} router={network.router} hub={network.switch} sim={sim} width={Math.min(width, 340)} kept={Math.min(kept, ports.length - 1)} at={at} onKeep={setKept} onOver={setOver} known={known} onDevice={(id) => onOpen({ kind: 'network', id })} />
       <div className="rack-side">
         {network.switch && <PortCard key={port.who ?? port.n} port={port} state={state} live={live} onOpen={onOpen} onPerson={onPerson} />}
+        <ul className="rack-devices" aria-label="Devices in the rack">
+          {DEVICES.map((d) => <li key={d}><button onClick={() => onOpen({ kind: 'network', id: d })}><b>{DEVICE_NAMES[d]}</b><span>{ASKS[d]}</span></button></li>)}
+        </ul>
         <ul className="rack-key" aria-label="What the lights mean">
           {LEGEND.map(([u, text]) => <li key={u}><Pic img={SIGN_PICS(u)} />{sim.still ? LEGEND_STILL[u] : text}</li>)}
         </ul>
@@ -248,11 +257,12 @@ interface RackProps {
   at: number
   onKeep: (i: number) => void
   onOver: (i: number | null) => void
-  onRouter: () => void
+  known: Known
+  onDevice: (d: Device) => void
 }
 
 /** The picture, with a button over every port. The arrow keys go from port to port. */
-function Rack({ step, ports, router, hub, sim, width, kept, at, onKeep, onOver, onRouter }: RackProps) {
+function Rack({ step, ports, router, hub, sim, width, kept, at, onKeep, onOver, known, onDevice }: RackProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const group = useRef<HTMLDivElement>(null)
   const plan = planOf(step, ports.filter((p) => p.cable).length)
@@ -266,8 +276,8 @@ function Rack({ step, ports, router, hub, sim, width, kept, at, onKeep, onOver, 
     g.clearRect(0, 0, c.width, c.height)
     g.drawImage(still, 0, 0)
     const now = pluggedIn(sim)
-    drawLights(g, step, { router, switch: hub }, ports.map((_, i) => ({ color: null, use: now[i] ? useOf(sim.liveOf(now[i].who), sim.online(now[i].who)) : 'free' })), sim.t, sim.still)
-  }, [still, sim])
+    drawLights(g, step, { router, switch: hub }, ports.map((_, i) => ({ color: null, use: now[i] ? useOf(sim.liveOf(now[i].who), sim.online(now[i].who)) : 'free' })), sim.t, sim.still, known)
+  }, [still, sim, known.ports, known.rule])
   useLayoutEffect(draw)
   useEffect(() => {
     const t = setInterval(() => { if (!document.hidden) draw() }, sim.still ? 400 : 90)
@@ -287,10 +297,12 @@ function Rack({ step, ports, router, hub, sim, width, kept, at, onKeep, onOver, 
     onKeep(to)
     group.current?.querySelectorAll<HTMLButtonElement>('.rack-port')[to]?.focus()
   }
+  const button = (d: Device) => <button className="rack-device" data-device={d} style={place(plan.devices[d])} aria-label={`${DEVICE_NAMES[d]}. ${deviceSays(d, known)}`} title={DEVICE_NAMES[d]} onClick={() => onDevice(d)} />
   return (
     <div className="rack-pic" style={{ width: CLOSE_W * k, height: plan.h * k }}>
       <canvas ref={canvas} className="o-pic" style={{ width: CLOSE_W * k, height: plan.h * k }} aria-hidden />
-      {router && <button className="rack-router" style={place(plan.router)} aria-label="Router: the whole studio’s connections" title="The router. Everybody’s connections go through it" onClick={onRouter} />}
+      {router && button('router')}
+      {button('firewall')}
       {hub && (
         <div ref={group} role="group" aria-label="Ports. The arrow keys go from one to the next" onKeyDown={onKeyDown} onPointerLeave={() => onOver(null)}>
           {ports.map((p, i) => (
@@ -302,6 +314,7 @@ function Rack({ step, ports, router, hub, sim, width, kept, at, onKeep, onOver, 
           ))}
         </div>
       )}
+      {button('ups')}
     </div>
   )
 }
@@ -339,5 +352,368 @@ function PortCard({ port, state, live, onOpen, onPerson }: { port: Port; state: 
         </>
       )}
     </section>
+  )
+}
+
+/* ---------- The devices in it ---------- */
+
+/** The question each of them answers. */
+const ASKS: Record<Device, string> = { router: 'Where may the team go?', firewall: 'Who can come in?', ups: 'A battery for the office' }
+
+function DeviceHead({ id, onOpen }: { id: Device; onOpen: Props['onOpen'] }) {
+  return (
+    <>
+      <Btn icon="left" onClick={() => onOpen({ kind: 'network', id: RACK })}>The rack</Btn>
+      <div>
+        <h2 className="o-text">{ASKS[id]}</h2>
+        <p className="o-dim">{DEVICE_NAMES[id]}</p>
+      </div>
+    </>
+  )
+}
+
+/** The conversation, by its title. A button only when it can be opened. */
+function Session({ id }: { id: string }) {
+  const title = useApp((s) => s.sessions.find((x) => x.id === id)?.title)
+  if (title === undefined) return <b>a conversation that isn’t in the list any more</b>
+  return <button className="o-link" onClick={() => { useApp.getState().setView('chat'); void useApp.getState().openSession(id) }}>{title || 'Untitled conversation'}</button>
+}
+
+/* Firewall */
+
+const doorPics = new Map<Door, HTMLCanvasElement>()
+const DoorSign = ({ is }: { is: Door }) => { let c = doorPics.get(is); if (!c) doorPics.set(is, (c = doorPic(is))); return <Pic img={c} /> }
+const programOf = (p: Listening): string => p.program || 'Unknown program'
+const doorKey = (p: Listening): string => `${p.port} ${p.pid ?? ''}`
+const LOOK_EVERY = 5000
+
+const SORTS = {
+  way: ['Who can reach it', (a, b) => (a.session ? 0 : 1) - (b.session ? 0 : 1)],
+  program: ['Program', (a, b) => (a.program ? 0 : 1) - (b.program ? 0 : 1) || programOf(a).localeCompare(programOf(b))],
+  port: ['Port number', () => 0]
+} satisfies Record<string, [string, (a: Listening, b: Listening) => number]>
+type Sort = keyof typeof SORTS
+
+const WALL: Record<PortList['firewall'], string> = {
+  on: 'This computer’s firewall is on.',
+  off: 'This computer’s firewall is off.',
+  partly: 'This computer’s firewall is off in some of the networks you’re in now.',
+  unknown: 'Whether this computer’s firewall is on can’t be told.'
+}
+
+function FirewallPanel({ onOpen }: Props) {
+  const [list, setList] = useState<PortList | null>(null)
+  const [error, setError] = useState('')
+  const [looking, setLooking] = useState(false)
+  const [show, setShow] = useState<Door | 'team' | null>(null)
+  const [sort, setSort] = useState<Sort>('way')
+  const [find, setFind] = useState('')
+  const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [stopping, setStopping] = useState<string | null>(null)
+  const news = useRef<HTMLParagraphElement>(null)
+  const run = useRef({ on: true, busy: false })
+
+  const look = useCallback(async () => {
+    const r = run.current
+    if (r.busy) return
+    r.busy = true
+    try {
+      const l = await api.ports.look()
+      tellPorts(l)
+      if (r.on) { setList(l); setError('') }
+    } catch (e) {
+      if (r.on) setError((e as Error).message)
+    } finally {
+      r.busy = false
+    }
+  }, [])
+  useEffect(() => {
+    const r = run.current
+    r.on = true
+    void look()
+    const t = setInterval(() => { if (!document.hidden) void look() }, LOOK_EVERY)
+    return () => { r.on = false; clearInterval(t) }
+  }, [look])
+
+  const again = async () => { setLooking(true); await look(); if (run.current.on) setLooking(false) }
+  const stop = async (p: Listening) => {
+    const what = `${programOf(p)} on port ${p.port}`
+    setStopping(doorKey(p))
+    setSaid({ text: `Stopping ${what}…` })
+    news.current?.focus()
+    try {
+      const l = await api.ports.stop(p.port, p.pid!, p.born!)
+      tellPorts(l)
+      if (run.current.on) { setList(l); setSaid({ text: `Stopped ${what}.` }) }
+    } catch (e) {
+      if (run.current.on) { setSaid({ text: (e as Error).message, bad: true }); void look() }
+    }
+    if (run.current.on) setStopping(null)
+  }
+  const settings = async () => {
+    try {
+      if (!(await api.ports.settings())) setSaid({ text: 'Switchboard doesn’t know where this system keeps its firewall settings.', bad: true })
+    } catch (e) {
+      setSaid({ text: (e as Error).message, bad: true })
+    }
+  }
+
+  const doors = list?.ports ?? []
+  const n = (w: Door) => doors.filter((p) => doorOf(p) === w).length
+  const team = doors.filter((p) => p.session).length
+  const words = find.trim().toLowerCase()
+  const number = /^\d{1,5}$/.test(words) && Number(words) > 0 && Number(words) < 65_536 ? Number(words) : null
+  const shown = doors.filter((p) => (!show || (show === 'team' ? p.session : doorOf(p) === show)) &&
+    (!words || (/^\d+$/.test(words) ? String(p.port).startsWith(words) : [programOf(p), p.path, usually(p.port), ...p.services, ...p.addresses].some((x) => x?.toLowerCase().includes(words)))))
+    .sort((a, b) => SORTS[sort][1](a, b) || a.port - b.port)
+  const groups: [Door | null, Listening[]][] = sort === 'way' ? DOORS.map((w): [Door, Listening[]] => [w, shown.filter((p) => doorOf(p) === w)]).filter(([, l]) => l.length) : [[null, shown]]
+  const chip = (id: typeof show, text: string, many: number) => (many > 0 || show === id) && (
+    <button key={id} aria-pressed={show === id} onClick={() => setShow(show === id ? null : id)}>{id && id !== 'team' && <DoorSign is={id} />}{text} {fmtNumber(many)}</button>
+  )
+  return (
+    <div className="o-scroll door">
+      <DeviceHead id="firewall" onOpen={onOpen} />
+      {list && (
+        <div>
+          <p className="net-big">{!doors.length ? 'No program is waiting for connections.' : n('open') ? `Others can reach ${fmtNumber(n('open'))} of ${count(doors.length, 'open port')}.` : n('unknown') ? 'No port is known to be reachable from other devices.' : 'Other devices can’t reach any of the open ports.'}{n('unknown') > 0 && ` For ${fmtNumber(n('unknown'))}, it can’t be told.`}</p>
+          <p>{WALL[list.firewall]}{!list.details && ' Programs and firewall rules couldn’t be read this time, so only the ports themselves are certain.'}</p>
+        </div>
+      )}
+      <p className={`net-said ${said?.bad ? 'o-bad' : ''}`} role={said?.bad ? 'alert' : 'status'} tabIndex={-1} ref={news}>{said?.text}</p>
+      {error && <p className="o-bad" role="alert">{list ? 'The last look didn’t work, so this list may be old' : 'The ports couldn’t be read'}: {error}</p>}
+      {!list && !error && <p className="o-dim" role="status">Looking at the ports…</p>}
+      <div className="o-row">
+        <Btn onClick={() => void again()} aria-disabled={looking}>{looking ? 'Looking…' : 'Look again'}</Btn>
+        <Btn onClick={() => void settings()}>Open the system’s firewall</Btn>
+      </div>
+      {doors.length > 0 && (
+        <>
+          <div className="door-tools">
+            <label className="net-field">Find a program or port<input className="o-field" type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="node or 5173" spellCheck={false} /></label>
+            <label className="net-field">Sort by<Pick value={sort} onChange={(e) => setSort(e.target.value as Sort)}>{(Object.keys(SORTS) as Sort[]).map((s) => <option key={s} value={s}>{SORTS[s][0]}</option>)}</Pick></label>
+          </div>
+          <div className="net-kinds" role="group" aria-label="Show only">
+            {chip(null, 'All', doors.length)}{DOORS.map((w) => chip(w, DOOR_WORDS[w], n(w)))}{chip('team', 'From the team', team)}
+          </div>
+        </>
+      )}
+      {list && number !== null && !doors.some((p) => p.port === number) && <p role="status">Port {number} is closed: no program is waiting there.</p>}
+      {groups.map(([w, l]) => l.length > 0 && (
+        <section key={w ?? 'all'}>
+          {w && <h3 className="o-text">{DOOR_WORDS[w]} ({fmtNumber(l.length)})</h3>}
+          <ul className="door-list">{l.map((p) => <DoorRow key={doorKey(p)} p={p} busy={stopping !== null} onStop={() => void stop(p)} />)}</ul>
+        </section>
+      ))}
+      {doors.length > 0 && !shown.length && number === null && (
+        <div className="o-row"><p>Nothing in the list fits.</p><Btn onClick={() => { setFind(''); setShow(null) }}>Show all</Btn></div>
+      )}
+      <p className="net-source">{list && 'Every other TCP port is closed: no program is waiting there. '}Ports for UDP aren’t in the list. Switchboard only looks. It never changes this computer’s firewall, and never sends the list anywhere. It can’t see whether your router at home lets the internet in.</p>
+    </div>
+  )
+}
+
+function DoorRow({ p, busy, onStop }: { p: Listening; busy: boolean; onStop: () => void }) {
+  const way = doorOf(p)
+  const { who, tip } = portWords(p)
+  const habit = usually(p.port)
+  return (
+    <li>
+      <p className="door-top"><DoorSign is={way} /><b>{programOf(p)}</b><span>Port {p.port}</span></p>
+      <p>{who}</p>
+      {!p.program && <p className="o-dim">The system doesn’t say which program this is.</p>}
+      {p.session && <p className="door-team">From the team: <Session id={p.session} /></p>}
+      {tip && <p className="o-dim">{tip}</p>}
+      <details>
+        <summary>Details</summary>
+        <dl className="o-facts">
+          {habit && <div><dt>This port is often</dt><dd>{habit}</dd></div>}
+          {p.services.length > 0 && <div><dt>Services</dt><dd>{p.services.join(', ')}</dd></div>}
+          <div><dt>Listens on</dt><dd>{p.addresses.join(', ')}</dd></div>
+          <div><dt>Process</dt><dd>{p.pid ?? 'unknown'}</dd></div>
+          <div><dt>File</dt><dd>{p.path ?? 'unknown'}</dd></div>
+          <div><dt>Started by Claude</dt><dd>{p.session ? 'yes' : 'not that Switchboard knows'}</dd></div>
+        </dl>
+      </details>
+      {p.born !== null && (
+        <Sure ask={`Stop ${programOf(p)} on port ${p.port}? It ends at once, with everything it started. Claude can start it again.`} yes="Stop it" no="Keep it running" onYes={onStop} disabled={busy}>
+          {(open) => <Btn onClick={open} aria-disabled={busy} aria-label={`Stop ${programOf(p)} on port ${p.port}`}>Stop…</Btn>}
+        </Sure>
+      )}
+    </li>
+  )
+}
+
+/* Router */
+
+const levelPics = new Map<NetLevel, HTMLCanvasElement>()
+const LevelSign = ({ is }: { is: NetLevel }) => { let c = levelPics.get(is); if (!c) levelPics.set(is, (c = levelPic(is))); return <Pic img={c} /> }
+
+function RouterPanel({ state, onOpen }: Props) {
+  const [net, setNet] = useState<NetworkState | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const office = state.id
+  const refused = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    let on = true
+    api.network.state(office).then((s) => { if (on) setNet(s) }, (e: Error) => { if (on) setError(`The rule couldn’t be read: ${e.message}`) })
+    const off = api.onEvent((e) => { if (e.type === 'network' && e.state.office === office) setNet(e.state) })
+    return () => { on = false; off() }
+  }, [office])
+  /** One change at a time, because the list goes over as a whole. True when it's kept. */
+  const change = async (go: () => Promise<NetworkState>): Promise<boolean> => {
+    if (busy) return false
+    setBusy(true)
+    setError('')
+    try {
+      setNet(await go())
+      return true
+    } catch (e) {
+      setError(`That wasn’t changed: ${(e as Error).message}`)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  const set = (patch: NetworkPatch) => change(() => api.network.set(office, patch))
+  // The button goes with it, so the keyboard needs another place.
+  const allow = async (host: string) => { if (await change(() => api.network.allow(office, host, false))) refused.current?.focus() }
+  if (!net) return <div className="o-scroll"><DeviceHead id="router" onOpen={onOpen} />{error ? <p className="o-bad" role="alert">{error}</p> : <p className="o-dim" role="status">Reading the rule…</p>}</div>
+  const people = [MANAGER, ...state.workers.map((w) => w.id)]
+  const listed = net.level === 'sites' || (net.level === 'all' && people.some((id) => net.people[id] === 'sites'))
+  return (
+    <div className="o-scroll router" aria-busy={busy}>
+      <DeviceHead id="router" onOpen={onOpen} />
+      {error && <p className="o-bad" role="alert">{error}</p>}
+      {net.trouble && <p className="net-warn" role="alert">Sessions under this rule can’t start or connect right now: {net.trouble}</p>}
+      <fieldset className="router-levels">
+        <legend className="o-text">For the whole studio</legend>
+        {NET_LEVELS.map((l) => (
+          <label key={l} className={net.level === l ? 'on' : ''}>
+            <input type="radio" name="net-level" checked={net.level === l} onChange={() => void set({ level: l })} aria-describedby={`net-level-${l}`} />
+            <LevelSign is={l} />
+            <span><b>{NET_NAMES[l]}</b><span id={`net-level-${l}`}>{NET_WORDS[l]}</span></span>
+          </label>
+        ))}
+      </fieldset>
+      {net.partly.length > 0 && (
+        <section className="net-warn" role="status">
+          <h3 className="o-text">{net.partly.length === 1 ? 'One session needs a restart' : `${net.partly.length} sessions need a restart`}</h3>
+          <p>{NET_PARTLY} Then Claude restarts by itself.</p>
+          <ul>{net.partly.map((id) => <li key={id}><Session id={id} /></li>)}</ul>
+        </section>
+      )}
+      {listed ? <Sites net={net} set={set} /> : net.sites.length > 0 && <p className="o-dim">Your list of {count(net.sites.length, 'allowed site')} is kept, but it only counts under “{NET_NAMES.sites}”.</p>}
+      <section>
+        <h3 className="o-text" ref={refused} tabIndex={-1}>What was refused</h3>
+        {net.refused.length ? (
+          <ul className="router-refused">{net.refused.map((r) => <RefusedRow key={`${r.sessionId} ${r.who} ${r.host} ${r.what}`} r={r} net={net} listed={listed} by={r.who === null ? 'A command, it isn’t known whose' : nameOf(r.who, state)} onAllow={() => void allow(r.host)} />)}</ul>
+        ) : <p className="o-dim">Nothing since Switchboard started.</p>}
+      </section>
+      <section>
+        <h3 className="o-text">Stricter for one person</h3>
+        {net.level === 'none' ? <p>“{NET_NAMES.none}” already goes for everybody.</p> : (
+          <>
+            <p className="o-dim">{NET_PERSON}</p>
+            <ul className="router-people">
+              {people.map((id) => {
+                const own = net.people[id]
+                // Only a stricter one counts, so only those are offered. An older choice that doesn't count now is named.
+                const counts = own && ruleFor(net.level, own) !== net.level
+                return (
+                  <li key={id}>
+                    <Face look={lookOf(id, state)} />
+                    <div><b>{nameOf(id, state)}</b><span className="o-dim">{titleOf(id, state)}</span></div>
+                    <Pick aria-label={`Rule for ${nameOf(id, state)}`} value={counts ? own : ''} onChange={(e) => void set({ people: { [id]: (e.target.value || null) as NetLevel | null } })}>
+                      <option value="">Same as the studio</option>
+                      {NET_LEVELS.filter((l) => l !== net.level && ruleFor(net.level, l) === l).map((l) => <option key={l} value={l}>{NET_NAMES[l]}</option>)}
+                    </Pick>
+                  </li>
+                )
+              })}
+            </ul>
+          </>
+        )}
+      </section>
+      <Btn onClick={() => onOpen({ kind: 'network', id: YOU })}>The whole studio’s connections</Btn>
+    </div>
+  )
+}
+
+function RefusedRow({ r, net, listed, by, onAllow }: { r: Refused; net: NetworkState; listed: boolean; by: string; onAllow: () => void }) {
+  const on = !!r.host && (onList(r.host, net.sites) || isHere(r.host))
+  return (
+    <li>
+      <p className="net-top"><b title={r.host || r.what}>{r.host || r.what}</b><time dateTime={new Date(r.at).toISOString()}>{clock(r.at)}</time></p>
+      <p className="net-what"><b>{by}</b>{r.host && r.what !== r.host ? `: ${r.what}` : ''}{r.times > 1 && `, ${fmtNumber(r.times)} times`}</p>
+      <div className="o-row">
+        <span className="o-dim">Rule: {NET_NAMES[r.level]}</span>
+        {!r.host ? <span className="o-dim">There’s no site to allow here.</span>
+          : on ? <span className="router-ok">On your list now</span>
+            : listed && <Btn onClick={onAllow} aria-label={`Allow ${r.host}`}>Allow</Btn>}
+      </div>
+    </li>
+  )
+}
+
+function Sites({ net, set }: { net: NetworkState; set: (p: NetworkPatch) => Promise<boolean> }) {
+  const head = useRef<HTMLHeadingElement>(null)
+  const [text, setText] = useState('')
+  const [below, setBelow] = useState(true)
+  const [bad, setBad] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  const add = async (e: FormEvent) => {
+    e.preventDefault()
+    const site = toSite(text)
+    const why = !text.trim() ? 'Type a site first, such as github.com.' : !site ? 'That isn’t the name of a site. It looks like github.com.' : net.sites.length >= MAX_SITES ? `The list is full, with ${MAX_SITES} sites. Remove one first.` : ''
+    setBad(why)
+    field.current?.focus()
+    // "Everything below" makes no sense for a number or a name without a dot.
+    if (!why && (await set({ sites: [...net.sites, { host: site!.host, below: site!.below || (below && !!toSite(`*.${site!.host}`)?.below) }] }))) setText('')
+  }
+  const remove = async (host: string) => {
+    if (await set({ sites: net.sites.filter((s) => s.host !== host) })) head.current?.focus()
+  }
+  return (
+    <section>
+      <h3 className="o-text" ref={head} tabIndex={-1}>Allowed sites{net.sites.length > 0 && ` (${net.sites.length})`}</h3>
+      {net.sites.length ? (
+        <ul className="router-sites">
+          {net.sites.map((s) => <li key={s.host}><span><b>{s.host}</b>{s.below && ' and everything below it'}</span><Btn icon="close" title="Remove" aria-label={`Remove ${s.host}`} onClick={() => void remove(s.host)} /></li>)}
+        </ul>
+      ) : <p>No site is allowed yet.</p>}
+      <form onSubmit={(e) => void add(e)} noValidate>
+        <label className="net-field" htmlFor="net-site">Add a site</label>
+        <div className="router-add">
+          <input id="net-site" ref={field} className="o-field" value={text} onChange={(e) => { setText(e.target.value); setBad('') }} placeholder="github.com" spellCheck={false} autoComplete="off" aria-invalid={!!bad} aria-describedby={bad ? 'net-site-bad' : undefined} />
+          <Btn type="submit">Add</Btn>
+        </div>
+        {bad && <p id="net-site-bad" className="o-bad" role="alert">{bad}</p>}
+        <label className="o-check"><input type="checkbox" checked={below} onChange={(e) => setBelow(e.target.checked)} /><span>And everything below it, such as api.github.com</span></label>
+      </form>
+      {net.known.length > 0 && (
+        <div>
+          <p className="o-dim">The studio got an answer from these since Switchboard started. Click one to allow it:</p>
+          <div className="net-kinds">{net.known.slice(0, 20).map((h) => <button key={h} aria-label={`Allow ${h}`} onClick={() => void set({ sites: [...net.sites, { host: h, below: false }] })}><span>{h}</span></button>)}</div>
+        </div>
+      )}
+      <label className="o-check router-home">
+        <input type="checkbox" checked={net.home} onChange={(e) => void set({ home: e.target.checked })} />
+        <span><b>Things in my home network</b><span className="o-dim">Printers, routers and other computers, such as 192.168.1.20 or nas.local. While this is off, only those on your list are allowed.</span></span>
+      </label>
+    </section>
+  )
+}
+
+/* UPS */
+
+/** It must not look like a reading: no percent, no light that seems to say "protected". */
+function UpsPanel({ onOpen }: Props) {
+  return (
+    <div className="o-scroll">
+      <DeviceHead id="ups" onOpen={onOpen} />
+      <p className="net-big">This one is only for the office.</p>
+      <p>It shows nothing about your computer’s power, and it doesn’t protect your computer from a power cut.</p>
+    </div>
   )
 }

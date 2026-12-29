@@ -36,7 +36,6 @@ interface Task extends BackgroundTask {
   born: number
   gone: number | null
   /** The user pressed Stop, and it isn't over yet. */
-  stopping: boolean
 }
 
 export interface TaskHost {
@@ -91,7 +90,7 @@ export class BackgroundTasks {
   constructor(private host: TaskHost) {}
 
   list(): BackgroundTask[] {
-    return [...this.all.values()].map(({ taskId: _i, toolUseId: _u, text: _t, child: _c, born: _b, gone: _g, stopping: _s, ...t }) => ({ ...t, outside: this.host.session(t.sessionId)?.outside ?? true }))
+    return [...this.all.values()].map(({ taskId: _i, toolUseId: _u, text: _t, child: _c, born: _b, gone: _g, ...t }) => ({ ...t, outside: this.host.session(t.sessionId)?.outside ?? true, stopping: t.stopping && t.status === 'running' }))
   }
 
   shells(sessionId: string): TaskShell[] {
@@ -213,11 +212,18 @@ export class BackgroundTasks {
   async stop(id: unknown): Promise<void> {
     const t = this.get(id)
     if (t.status !== 'running') return
-    if (t.own) return this.end(t)
-    await this.host.ask(t.sessionId, 'stop_task', { task_id: t.taskId })
-    // It answers when the task is gone, and has reported that by then. It answers the same for one it doesn't know.
-    for (let i = 0; i < 50 && t.status === 'running'; i++) await new Promise((r) => setTimeout(r, 100))
-    if (t.status === 'running') throw new Error('Claude Code didn’t stop it. Press Stop in the session to end the whole turn.')
+    t.stopping = true
+    this.changed()
+    try {
+      if (t.own) return await this.end(t)
+      await this.host.ask(t.sessionId, 'stop_task', { task_id: t.taskId })
+      // It answers when the task is gone, and has reported that by then. It answers the same for one it doesn't know.
+      for (let i = 0; i < 50 && t.status === 'running'; i++) await new Promise((r) => setTimeout(r, 100))
+      if (t.status === 'running') throw new Error('Claude Code didn’t stop it. Press Stop in the session to end the whole turn.')
+    } finally {
+      t.stopping = false
+      this.changed()
+    }
   }
 
   /** The user's changed command instead of a task: that one is stopped first. */

@@ -9,7 +9,7 @@ import { projectFinder } from '../../../shared/projects'
 import { EFFORT_LABEL, NEWEST_MODELS, type Effort, type ModelOption, type PermissionMode } from '../../../shared/types'
 import { api } from '../api'
 import { MAX_ATTACHMENTS, fmtBytes, toAttachment, type PendingAttachment } from '../attachments'
-import { NEW_SESSION, supportsFast, useApp, type ComposerPrefs, type Draft } from '../state'
+import { NEW_SESSION, supportsFast, useApp, type ComposerPrefs, type Draft, useFormats } from '../state'
 import { accountColor, basename, fmtPct, isLimited, usageScore } from '../util'
 import { stopSpeaking } from '../voice'
 import { pickMode } from './BypassAsk'
@@ -468,6 +468,7 @@ interface ComposerProps {
 }
 
 export const Composer = memo(function Composer({ sessionKey, projectId, cwd, busy, onStop, currentAccount, placeholder = 'Ask Claude to do something' }: ComposerProps) {
+  useFormats()
   const draft = useApp((s) => s.drafts[sessionKey]) ?? EMPTY
   const prefs = useApp((s) => s.prefs[sessionKey]) ?? useApp.getState().prefsFor(sessionKey)
   const voice = useApp((s) => s.settings?.voice)

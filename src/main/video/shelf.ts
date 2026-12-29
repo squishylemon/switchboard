@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CHANNELS } from '../../shared/channels'
+import { channelIn, channelVia } from '../../shared/services'
 import { canEdit, type ChannelInfo, type Draft, type DraftFile, type DraftInput, type DraftKind } from '../../shared/outreach'
 import { checkStoryboard, isPictureRef, picturesOf, shownIn, tooFast, type PictureRef, type Problem, type Storyboard } from '../../shared/storyboard'
 import type { VideoBoard, VideoEntry, VideoPicture, VideoResult } from '../../shared/video'
@@ -365,7 +365,7 @@ export class VideoShelf {
       title: d.title !== null && before && before.title !== v.title ? v.title : d.title,
       // A post for many channels has words and pictures of its own.
       body: !d.group && before && before.description !== v.description ? v.description : d.body,
-      files: [...(d.group ? d.files.filter((f) => f.role === 'image') : []), ...filesFor(CHANNELS[d.channel], d.kind, v)]
+      files: [...(d.group ? d.files.filter((f) => f.role === 'image') : []), ...filesFor(channelVia(d.channel, d.via)!, d.kind, v)]
     }, v.shown)
   }
 
@@ -379,9 +379,9 @@ export class VideoShelf {
   }
 
   /** What a draft with its last video would be. `more`: what the Marketer wrote for this channel. */
-  draftFor(project: string, id: string, channel: string, more: { title?: string; body?: string; options?: Record<string, string> } = {}): { input: DraftInput; shown: string } {
+  async draftFor(project: string, id: string, channel: string, more: { title?: string; body?: string; options?: Record<string, string> } = {}): Promise<{ input: DraftInput; shown: string }> {
     const v = this.finished(project, id)
-    const info = CHANNELS[channel]
+    const info = channelIn((await this.outreach.state(project)).connections, channel)
     const kind = videoKind(info)
     if (!info || !kind) throw new Error(`${info?.name ?? 'This channel'} takes no videos.`)
     const title = more.title || v.title
@@ -393,7 +393,7 @@ export class VideoShelf {
 
   /** The user puts a video into a new draft. */
   async toDraft(project: string, id: string, channel: string): Promise<string> {
-    const { input, shown } = this.draftFor(project, id, channel)
+    const { input, shown } = await this.draftFor(project, id, channel)
     const draft = await this.outreach.at(project).add(input, shown)
     emit({ type: 'videos', project })
     return draft

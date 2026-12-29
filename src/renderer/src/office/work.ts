@@ -4,6 +4,8 @@ import { actOf } from '../../../shared/plot'
 import type { Doing } from '../../../shared/tools'
 import { turnTo } from './board'
 import { pick, rand } from './chance'
+import { sipping } from './desk'
+import { proudOf } from './days'
 import { nextErrand } from './errands'
 import { BOARD, BREAK, fill, OVERTIME } from './lines'
 import type { Arms } from './people'
@@ -24,10 +26,12 @@ function handsFor(doing: Doing, t: number, seed: number): Arms {
   return k % 6 < 5.2 ? (beat(8) ? 'type1' : 'type0') : 'type0'
 }
 
-/** With nothing to do until a command is through: a sip, and a look at the screen. */
-function waitingHands(t: number, seed: number): Arms {
-  const k = (t + seed * 0.61) % 12
-  return k < 2.4 ? 'cup' : k < 3.6 ? 'sip' : k < 5 ? 'cup' : k < 9 ? 'chin' : 'type0'
+/** From here on they wait for a command, up close as well. */
+const WAITS = 900
+/** With nothing to do until a command is through: a sip, at the same moment as up close, and a look at the screen. */
+function waitingHands(ms: number): Arms {
+  const { mug } = sipping(ms)
+  return mug > 0.7 ? 'sip' : mug > 0.05 ? 'cup' : 'chin'
 }
 
 /** Off to the board for the card of their job. The work itself doesn't wait for this. */
@@ -98,7 +102,7 @@ export function* work(s: OfficeSim, a: Actor): Script {
       const p = s.deskOf(a.id)
       if (!a.sitting && p) s.sitAt(a, p)
       const waited = l.waiting ? Date.now() - l.waiting.since : 0
-      a.arms = waited > 4000 ? waitingHands(s.t, a.seed) : handsFor(l.doing, s.t, a.seed)
+      a.arms = waited > WAITS ? waitingHands(waited - WAITS) : handsFor(l.doing, s.t, a.seed)
       a.face = 'plain'
       const errand = worker && a.sitting ? nextErrand(s, a) : undefined
       if (errand) {
@@ -124,7 +128,7 @@ export function* work(s: OfficeSim, a: Actor): Script {
   const last = worker ? s.state.jobs.findLast((j) => j.worker === a.id) : null
   if (last?.status === 'failed') s.say(a, 'Hmm…', 2.4, 'cross')
   else if (last?.status === 'stopped') s.say(a, 'Okay, stopping', 2)
-  else { s.say(a, a.kind === 'manager' ? '' : 'Done!', 2.4, 'check'); yield* s.hold(a, 1.1, 'up') }
+  else { s.say(a, a.kind === 'manager' ? '' : 'Done!', 2.4, 'check'); if (worker && proudOf(s, a)) a.proud = s.t + 300; yield* s.hold(a, 1.1, 'up') }
   yield* s.hold(a, 1.2)
   s.release(a)
 }

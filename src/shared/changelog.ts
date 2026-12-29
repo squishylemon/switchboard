@@ -30,6 +30,11 @@ export function readChangelog(md: string, lite: boolean): ChangelogVersion[] {
     })
 }
 
+/** The versions to list in the app. In Lite, those with nothing for it are left out. */
+export function listedChanges(md: string, lite: boolean): ChangelogVersion[] {
+  return readChangelog(md, lite).filter((v) => !lite || v.text)
+}
+
 /** Whether version `a` comes after `b`. Nightlies count as the version they lead up to. */
 export function isNewer(a: string, b: string): boolean {
   const parts = (v: string) => v.split('-')[0].split('.').map((n) => Number(n) || 0)
@@ -40,5 +45,5 @@ export function isNewer(a: string, b: string): boolean {
 
 /** What changed in `to` since `from` ('' when that isn't known: just `to`'s own changes). */
 export function changesSince(md: string, lite: boolean, from: string, to: string): ChangelogVersion[] {
-  return readChangelog(md, lite).filter((v) => !isNewer(v.version, to) && (from ? isNewer(v.version, from) : !isNewer(to, v.version)))
+  return listedChanges(md, lite).filter((v) => !isNewer(v.version, to) && (from ? isNewer(v.version, from) : !isNewer(to, v.version)))
 }

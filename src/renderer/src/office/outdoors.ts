@@ -13,6 +13,7 @@ import {
   birdAt, CREW, drawBird, drawFalling, drawHeap, drawCone, drawPuddles, drawGrowth, drawSquirrel, drawTrimmer, findTrees, makeLawn, newGrass, PACE, REACH, squirrelAt, walkerRoom,
   type BirdKind, type Lawn, type Tool, type Tree, type Walker, type WalkerKind
 } from './outside'
+import { snows } from './when'
 import { newSwept, sweep, type Moment, type SnowCover, type Swept } from './seasons'
 import type { Actor, Car, OfficeSim, Script } from './sim'
 import { LANE, LOWER, PARKED, pause, stroll, UPPER, WAY } from './street'
@@ -44,7 +45,7 @@ function spells(now: number, of: (n: number) => number): number {
 const rainAt = (now: number): number => spells(now, (n) => (chance(n, 5) < 0.15 ? 0.35 + 0.65 * chance(n, 6) : 0))
 const snowAt = (now: number): number => spells(now, (n) => 0.2 + 0.8 * chance(n, 7))
 /** How hard it snows (at Christmas) or rains, 0 to 1. */
-export const fallingAt = (season: Season | null, now = Date.now()): number => (season === 'christmas' ? snowAt(now) : rainAt(now))
+export const fallingAt = (season: Season | null, now = Date.now()): number => (season === 'christmas' ? (snows() ? snowAt(now) : 0) : rainAt(now))
 /** How much water stands about: it takes half an hour to dry. */
 export function wetAt(season: Season | null, now = Date.now()): number {
   if (season === 'christmas') return 0
@@ -134,7 +135,7 @@ export function makeYard(s: OfficeSim, ground: HTMLCanvasElement, season: Season
   const trees = findTrees(ground)
   const near = new Set(trees.filter((t) => t.x > zone.x + 16 && t.x < zone.x + zone.w - 16 && t.y > zone.y + 36 && t.y < zone.y + zone.h - 6))
   const y: Yard = { trees, near, zone, lawn: null, cover: null, swept: newSwept(), shown: null, id: s.state.id, strips: [] }
-  if (season === 'christmas') return y
+  if (season === 'christmas' && s.snow) return y
   const wild = newGrass(0.2 + 0.25 * GROWTH[new Date().getMonth()])
   y.lawn = makeLawn(ground, season, tier, grown(y, wild, grassAt(s.state.id), zone))
   y.shown = document.createElement('canvas')
@@ -596,7 +597,7 @@ export function* passer(s: OfficeSim, late = false, kind = kindNow(s, late)): Sc
 function lineFor(s: OfficeSim, kind: WalkerKind): readonly string[] {
   if (kind === 'dog' || kind === 'pram') return PASSER[kind]
   if (kind === 'jogger' || kind === 'cyclist') return PASSER.fast
-  if (s.season === 'christmas') return Math.random() < 0.5 ? PASSER.snow : PASSER.any
+  if (s.season === 'christmas' && s.snow) return Math.random() < 0.5 ? PASSER.snow : PASSER.any
   return fallingAt(s.season) > 0.15 && kind === 'umbrella' ? PASSER.rain : PASSER.any
 }
 
@@ -608,7 +609,7 @@ export function windowLine(s: OfficeSim): string {
   if (s.firm) return pick(w[s.firm])
   const walkers = [...s.actors.values()].filter((a) => a.walker)
   if (walkers.length && Math.random() < 0.7) return pick(walkers.some((a) => a.walker!.kind === 'dog') ? w.dog : w.walker)
-  if (s.season === 'christmas') return pick(Math.random() < 0.6 ? w.snow : w.any)
+  if (s.season === 'christmas' && s.snow) return pick(Math.random() < 0.6 ? w.snow : w.any)
   if (fallingAt(s.season) > 0.15) return pick(w.rain)
   if (outsideOn() && day(s) && Math.random() < 0.4) return pick(w.bird)
   return pick(w.any)

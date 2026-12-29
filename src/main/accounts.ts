@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { forTitle } from './settings'
 import { randomUUID } from 'node:crypto'
 import {
   copyFileSync, existsSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync
@@ -8,6 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { Account, AccountUsage, AccountView, ModelOption, RateWindow, ResetOutcome, ResetStep, UsageNotice, UsageReset } from '../shared/types'
 import { ClaudeProcess, endProcesses, settingsFile } from './cli'
 import { emit } from './events'
+import { powershell } from './leftovers'
 import { log } from './log'
 import { cliEnv, dataDir, launchCommand } from './paths'
 import { store } from './store'
@@ -171,24 +173,42 @@ function readNotices(accountDir: string): UsageNotice[] {
 
 /** How long Claude Code answers from its copy of the last reading, and a bit more. */
 const COPY_MS = 75_000
+/** When its copy is old, Claude Code answers from it all the same and asks Anthropic meanwhile. This long at most. */
+const ASKING_MS = 45_000
 
 /**
- * When the usage in a reply was read from Anthropic. The reply doesn't say, but the CLI keeps its copy,
- * with the time, in the account's config file. `asked`: when a process that had just started was asked;
- * it knows no other copy, so when the reply isn't the one from before that, it was read just now.
- * `copy` is the mark of the copy it came from, and `sure` says whether the time is more than a guess.
+ * A question for the usage. `from`: the earliest the CLI process can have asked Anthropic, which is its start when it
+ * was started only for this. `at`: when it was asked, and `done` when it can't bring a new copy any more, which is when
+ * it answered, or later when it answered from its old copy. Null: not yet, or it never will.
  */
-function readAt(accountDir: string, r: any, asked: number | null): { at: number; copy: number; sure: boolean } {
+interface Asked { from: number; at: number; done: number | null; fresh: boolean }
+
+/**
+ * When Anthropic was asked for the usage in a reply. What was used after that isn't in it, however late it arrives.
+ * The reply doesn't say, but the CLI keeps its copy in the account's config file, with the time it arrived. So it
+ * came from a question (`all`) that was open then: from this one (`mine`), or from another one's copy. A fresh
+ * process knows no other copy, so when its reply isn't the one from before its start, it asked itself.
+ * `at` is the likely time and `from` the earliest possible one. `copy` is the mark of the copy it came from, and
+ * `sure` says whether the times are more than a guess.
+ */
+function readAt(accountDir: string, r: any, mine: Asked, all: Asked[]): { at: number; from: number; copy: number; sure: boolean } {
   const now = Date.now()
-  const old = now - COPY_MS
+  const guess = (at: number, copy: number) => ({ at, from: at, copy, sure: false })
   try {
     const copy = JSON.parse(readFileSync(join(accountDir, '.claude.json'), 'utf8')).cachedUsageUtilization
     const at = Number(copy?.fetchedAtMs) || 0
     const gist = (u: any) => JSON.stringify([u?.five_hour, u?.seven_day].map((w) => [w?.utilization ?? null, w?.resets_at ?? null]))
-    if (at > 0 && gist(copy.utilization) === gist(r?.rate_limits)) return at <= now ? { at, copy: at, sure: true } : { at: old, copy: at, sure: false }
-    return asked && at < asked ? { at: asked, copy: 0, sure: true } : { at: old, copy: at, sure: false }
+    if (at > 0 && gist(copy.utilization) === gist(r?.rate_limits)) {
+      if (at > now) return guess(now - COPY_MS, at)
+      const open = all.filter((q) => q.from <= at && (q.done === null || q.done >= at))
+      // Without any, Claude Code asked by itself, and nobody can say when.
+      if (!open.length) return { ...guess(at, at), from: at - ASKING_MS }
+      const from = Math.min(...open.map((q) => q.from))
+      return { at: mine.at <= at ? mine.at : from, from, copy: at, sure: true }
+    }
+    return mine.fresh && at < mine.from ? { at: mine.at, from: mine.from, copy: 0, sure: true } : guess(now - COPY_MS, at)
   } catch {
-    return { at: old, copy: 0, sure: false }
+    return guess(now - COPY_MS, 0)
   }
 }
 
@@ -303,8 +323,10 @@ export interface Resetting {
   opened: number
   /** The empty folder it's open in. */
   folder?: string
-  /** The process that ends when the terminal is closed. */
+  /** The process that waits for the terminal. Somebody can end it while the terminal stays open. */
   pid?: number
+  /** The cmd.exe in the terminal, and when it was started (ms): Windows gives a number out again. */
+  inner?: { pid: number; born: number }
   closed?: number
   /** Who was signed in then. Null when nobody could say. */
   email: string | null
@@ -404,14 +426,79 @@ function trustedAbove(accountDir: string): string | null {
 /** What waits for a terminal to be closed. */
 const shell = (): string => process.env.ComSpec || 'cmd.exe'
 
-/** Whether a process from before a restart is still that one: Windows gives a number out again. */
-async function stillOpen(r: Resetting): Promise<boolean> {
-  if (!r.pid || r.opened < Date.now() - uptime() * 1000) return false
-  return new Promise((done) =>
-    execFile('tasklist', ['/FI', `PID eq ${r.pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 20_000 }, (e, out) =>
-      // Not knowing counts as open, as long as something runs under that number.
-      done(e ? running(r.pid!) : String(out).toLowerCase().startsWith(`"${basename(shell()).toLowerCase()}"`))))
+interface Running {
+  pid: number
+  parent: number
+  /** When it was started (ms). */
+  born: number
+  name: string
 }
+
+const PROCESSES = `
+$ErrorActionPreference = 'Stop'
+foreach ($w in ([wmisearcher]'select ProcessId, ParentProcessId, CreationDate, Name from Win32_Process').Get()) {
+  if ($w.CreationDate) { [Console]::Out.WriteLine(($w.ProcessId, $w.ParentProcessId, ([DateTimeOffset][Management.ManagementDateTimeConverter]::ToDateTime($w.CreationDate)).ToUnixTimeMilliseconds(), $w.Name) -join '|') }
+}
+[Console]::Out.WriteLine('done')
+`
+
+/** What runs on this PC, or null when Windows doesn't say. */
+function processes(): Promise<Running[] | null> {
+  const [file, args, env] = powershell(PROCESSES, {})
+  return new Promise((done) =>
+    execFile(file, args, { windowsHide: true, timeout: 20_000, maxBuffer: 16 * 1024 * 1024, env }, (e, out) => {
+      const lines = String(out).trim().split(/\r?\n/)
+      if (e || lines.pop() !== 'done') return done(null)
+      done(lines.map((l) => {
+        const [pid, parent, born, ...name] = l.split('|')
+        return { pid: Number(pid), parent: Number(parent), born: Number(born), name: name.join('|') }
+      }))
+    }))
+}
+
+/** Whether a program is still in the terminal's folder: Windows doesn't delete it then. */
+function folderHeld(r: Resetting): boolean {
+  if (!r.folder) return false
+  try {
+    rmdirSync(join(resetFolders(), r.folder))
+    return false
+  } catch (e) {
+    return ['EBUSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')
+  }
+}
+
+/**
+ * The processes of a free reset's terminal that still run; none when it's closed. Null when that can't be told.
+ * Any of them can be ended alone, and the window stays open for the others: the one that waits for it, the
+ * cmd.exe in it, and what that one started (choice.exe, then Claude Code).
+ */
+async function terminalOf(r: Resetting): Promise<Running[] | null> {
+  // The PC was started again since.
+  if (uptime() < r.up) return []
+  const all = await processes()
+  if (!all) return folderHeld(r) || [r.pid, r.inner?.pid].some((pid) => pid && running(pid)) ? null : []
+  const atOpening = (p: Running): boolean => Math.abs(p.born - r.opened) < 60_000
+  const waiting = all.filter((p) => p.pid === r.pid && atOpening(p) && p.name.toLowerCase() === basename(shell()).toLowerCase())
+  if (!r.inner && r.pid) {
+    const inner = all.find((p) => p.parent === r.pid && atOpening(p) && p.name.toLowerCase() === 'cmd.exe')
+    if (inner) {
+      r.inner = { pid: inner.pid, born: inner.born }
+      store.flush()
+    }
+  }
+  const { inner } = r
+  const now = all.find((p) => p.pid === inner?.pid)
+  const alive = !!now && now.born === inner?.born
+  // Once it's gone, its number can belong to another one, which has children of its own.
+  let started = !inner ? [] : all.filter((p) => p.parent === inner.pid && p.born >= inner.born && (alive || !now || p.born < now.born) && p.name.toLowerCase() !== 'conhost.exe')
+  const held = folderHeld(r)
+  if (!alive && !held) started = []
+  const open = [...(alive ? [now] : []), ...started]
+  if (open.length || waiting.length) return open.length ? open : waiting
+  return held ? null : []
+}
+
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
 
 function running(pid: number): boolean {
   try {
@@ -439,7 +526,7 @@ export class AccountManager {
   private stalled = new Set<string>()
   /** Stop waiting for the terminal of an account's free reset. */
   private letGo = new Map<string, () => void>()
-  /** When a reading last showed that a free reset was used, so sessions that wait for the account needn't wait for the old time. */
+  /** When a reading last showed that a limit was over before its time, for one because a free reset was used, so sessions that wait for the account needn't wait for the old time. */
   readonly resetAt = new Map<string, number>()
   /** Supplied by the session runner so the UI can show how many sessions each account is serving. */
   liveCount: (accountId: string) => number = () => 0
@@ -513,7 +600,9 @@ export class AccountManager {
   update(id: string, patch: Partial<Pick<Account, 'label' | 'enabled'>>): void {
     const acc = this.get(id)
     if (!acc) return
-    Object.assign(acc, patch)
+    // Only these two: its folder, which is deleted with it, isn't the window's to say.
+    if (typeof patch.label === 'string' && patch.label.trim()) acc.label = patch.label.trim()
+    if (typeof patch.enabled === 'boolean') acc.enabled = patch.enabled
     store.save()
     this.broadcast()
   }
@@ -549,7 +638,7 @@ export class AccountManager {
     if (isWin) {
       // `start` gives the CLI a real console window so it can show the sign-in URL and accept input.
       const inner = /\.(cmd|bat)$/i.test(claude) ? `cmd /c ""${claude}" auth login"` : `"${claude}" auth login`
-      child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "Switchboard - sign in to ${acc.label.replace(/"/g, '')}" /wait ${inner}`], {
+      child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "Switchboard - sign in to ${forTitle(acc.label)}" /wait ${inner}`], {
         env,
         cwd: acc.dir,
         windowsHide: true,
@@ -613,15 +702,16 @@ export class AccountManager {
       settingsFile('probe.json', { disableAllHooks: true })
       const file = join(dataDir(), 'free-reset.cmd')
       if (!existsSync(file) || readFileSync(file, 'utf8') !== TERMINAL) writeFileSync(file, TERMINAL)
-      const title = `Switchboard - free reset for ${acc.label.replace(/["%^&<>|!]/g, '')}`
+      const title = `Switchboard - free reset for ${forTitle(acc.label)}`
       store.flush()
       log({ kind: 'spawn', accountId: id, summary: `claude /limit-reset   (CLAUDE_CONFIG_DIR=${acc.dir})` })
       // Detached, or it would end with Switchboard, and the next start couldn't tell that the terminal is still open.
       const child = spawn(shell(), ['/d', '/c', `start "${title}" /wait cmd /d /c ..\\..\\free-reset.cmd`], { env: { ...cliEnv(acc.dir), SWITCHBOARD_CLAUDE: claude }, cwd, detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
-      shut = new Promise<void>((resolve) => child.on('exit', () => resolve()))
+      const ended = new Promise<void>((resolve) => child.on('exit', () => resolve()))
       await new Promise<void>((resolve, reject) => { child.on('spawn', resolve); child.on('error', reject) })
       r.pid = child.pid
       store.flush()
+      shut = this.terminalClosed(id, r, ended)
     } catch (e) {
       // It never opened.
       delete store.data.resetting[id]
@@ -640,26 +730,59 @@ export class AccountManager {
         if (!this.get(id)) delete store.data.resetting[id]
         continue
       }
-      const shut = async (): Promise<void> => {
-        if (await stillOpen(r)) while (!r.closed && running(r.pid!)) await new Promise((done) => setTimeout(done, 1000))
+      void this.follow(id, r, r.closed ? Promise.resolve() : this.terminalClosed(id, r))
+    }
+  }
+
+  /** Wait until nothing of the terminal runs any more. `ended`: the end of the process that waits for it, when that's a child of this Switchboard. */
+  private async terminalClosed(id: string, r: Resetting, ended?: Promise<void>): Promise<void> {
+    if (ended) {
+      // Note the cmd.exe in it now: without it, nobody could tell later whose Claude Code is.
+      let over = false
+      void ended.then(() => { over = true })
+      for (let i = 0; i < 5 && !over && !r.inner; i++) {
+        await terminalOf(r)
+        if (!r.inner) await pause(1000)
       }
-      void this.follow(id, r, r.closed ? Promise.resolve() : shut())
+      await ended
+    }
+    const began = performance.now()
+    for (let unsure = 0; !r.closed; ) {
+      const open = await terminalOf(r)
+      if (open && !open.length) return
+      // Nobody can unlock it for an account that was removed.
+      if (!open && !this.get(id) && performance.now() - began > CHECK_AT_MOST) return
+      // Now and then it looks again anyway, in case Windows gave a number to another process.
+      const seconds = open ? 5 * 60 : Math.min(60, 2 ** ++unsure)
+      for (let i = 0; i < seconds && !r.closed && (!open || open.every((p) => running(p.pid))); i++) await pause(1000)
     }
   }
 
   /**
-   * The user says so when Switchboard can't see it. That the terminal is closed only ends the wait for
-   * it: what came of the reset is still checked. After that, it allows another one.
+   * The user asks for it when Switchboard doesn't notice that the terminal is closed. That only ends the wait
+   * for it: what came of the reset is still checked. After that, it allows another one. Never while the terminal
+   * is open. When that can't be told, this returns 'unsure', and only does it once the user knows the risk (`sure`).
    */
-  unlockReset(id: string): void {
+  async unlockReset(id: string, sure = false): Promise<'unsure' | null> {
     const r = store.data.resetting[id]
-    if (!r) return
-    log({ kind: 'info', accountId: id, summary: `Free reset: the user ${r.closed ? 'allowed another one' : 'said that the terminal is closed'}` })
-    if (!r.closed) return this.letGo.get(id)?.()
+    if (!r) return null
+    const { closed } = r
+    const open = await terminalOf(r)
+    // It went on meanwhile, so this was about something else.
+    if (store.data.resetting[id] !== r || r.closed !== closed) return null
+    if (open?.length)
+      throw new Error(`The Claude Code window for “${this.get(id)?.label ?? id}” is still open, so it stays locked. Close that window first. If you can’t find it, end ${open.length > 1 ? 'these processes' : 'this process'} in Task Manager, under Details: ${open.map((p) => `${p.name} (PID ${p.pid})`).join(', ')}.`)
+    if (!open && !sure) return 'unsure'
+    log({ kind: 'info', accountId: id, summary: `Free reset: the user ${closed ? 'allowed another one' : 'said that the terminal is closed'}${open ? '' : ', which Switchboard couldn’t tell'}` })
+    if (!closed) {
+      this.letGo.get(id)?.()
+      return null
+    }
     delete store.data.resetting[id]
     this.stalled.delete(id)
     store.save()
     this.step(id, null)
+    return null
   }
 
   /** Wait until the terminal is closed (`shut`), and then until a reading shows what came of the reset. */
@@ -824,11 +947,38 @@ export class AccountManager {
     store.save()
   }
 
-  applyUsage(id: string, raw: any, asked: number | null = null): void {
+  /** Questions for the usage of each account in the last minutes. */
+  private asked = new Map<string, Asked[]>()
+
+  /** Ask a CLI process how much of its account is used. `started`: when it was started, if that was only for this. */
+  async readUsage(id: string, proc: ClaudeProcess, timeout: number, started: number | null = null): Promise<void> {
+    const now = Date.now()
+    const q: Asked = { from: started ?? now, at: now, done: null, fresh: started !== null }
+    this.asked.set(id, [...(this.asked.get(id) ?? []).filter((o) => Math.abs(now - (o.done ?? o.at)) < 5 * 60_000), q])
+    try {
+      const usage = await proc.request('get_usage', { skip_behaviors: true }, timeout)
+      q.done = Date.now()
+      const its = this.get(id)?.dir
+      if (its && copyMark(its) < q.at) q.done += ASKING_MS
+      // It may have changed accounts meanwhile.
+      if (proc.spec.accountId === id) this.applyUsage(id, usage, q)
+    } finally {
+      // One that's only slow can still get its answer, and keep a copy.
+      if (!proc.alive) q.done ??= Date.now()
+    }
+  }
+
+  private applyUsage(id: string, raw: any, q: Asked): void {
     const u = normUsage(raw)
     const its = this.get(id)?.dir
-    const read = its ? readAt(its, raw, asked) : null
+    const read = its ? readAt(its, raw, q, this.asked.get(id) ?? []) : null
     if (read) u.fetchedAt = read.at
+    // It was asked for before the one that's known, so it's no news. A time that's still to come is from another clock.
+    const known = store.data.usage[id]
+    if (known?.available && known.fetchedAt > u.fetchedAt && known.fetchedAt <= Date.now()) {
+      delete known.error
+      return
+    }
     // Claude Code can still answer from before the limit was hit. That would look like a reset.
     const limitedAt = this.get(id)?.limitedAt ?? 0
     if (store.data.usage[id] && limitedAt <= Date.now() && u.fetchedAt <= limitedAt && usageScore(u) < 100) return
@@ -836,8 +986,9 @@ export class AccountManager {
     const same = !its || sameEmail(signedInAs(its), this.get(id)?.email)
     const r = store.data.resetting[id]
     // The mark counts first: with a clock that was put back, an old copy can look new.
-    if (same && r?.closed && read?.sure && (!read.copy || read.copy !== r.copy) && (read.at >= r.closed || r.closed > Date.now())) r.read = true
-    const used = same && resetUsed(store.data.usage[id], u)
+    if (same && r?.closed && read?.sure && (!read.copy || read.copy !== r.copy) && (read.from >= r.closed || r.closed > Date.now())) r.read = true
+    // A lower reading says so only when it's certainly the later one.
+    const used = same && (!known || !read || read.from >= known.fetchedAt || known.fetchedAt > Date.now()) && resetUsed(known, u)
     if (used) {
       if (r) r.used = true
       this.resetAt.set(id, Date.now())
@@ -850,6 +1001,8 @@ export class AccountManager {
       if (u.subscriptionType) acc.subscriptionType = u.subscriptionType
       // A fresh reading under 100% clears an old rate-limit flag.
       if (acc.limitedUntil && u.available && usageScore(u) < 100 && u.fetchedAt > limitedAt) {
+        // It's over before its time, however little was given back.
+        if (acc.limitedUntil > Date.now()) this.resetAt.set(id, Date.now())
         acc.limitedUntil = null
         acc.limitedReason = null
       }
@@ -893,6 +1046,7 @@ export class AccountManager {
     if (!acc) return
     const claude = this.requireClaude()
     this.prepare(acc)
+    const started = Date.now()
     const proc = new ClaudeProcess(claude, { accountId: id, cwd: acc.dir, sessionId: null, resume: false, probe: true }, cliEnv(acc.dir))
     try {
       const init = await proc.request('initialize', {}, 45000)
@@ -910,9 +1064,7 @@ export class AccountManager {
         )
       }
       if (acc.loggedIn) {
-        const asked = Date.now()
-        const usage = await proc.request('get_usage', { skip_behaviors: true }, 45000)
-        this.applyUsage(id, usage, asked)
+        await this.readUsage(id, proc, 45000, started)
       }
       acc.lastError = null
     } catch (e) {

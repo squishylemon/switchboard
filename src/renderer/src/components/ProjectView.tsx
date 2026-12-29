@@ -1,6 +1,6 @@
 // A project's page: what its sessions are told, which of them need you, and a message box that
 // starts a new one.
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { ExternalLink, Folder, Megaphone, Pencil } from 'lucide-react'
 import { projectFinder } from '../../../shared/projects'
 import type { Project, SessionRuntime } from '../../../shared/types'
@@ -10,6 +10,7 @@ import { basename } from '../util'
 import { Composer } from './Composer'
 import { SessionRow } from './SessionRow'
 
+const Board = __LITE__ ? null : lazy(() => import('./ProjectBoard'))
 const SHOWN = 30
 const noop = () => {}
 
@@ -76,6 +77,7 @@ export function ProjectView({ project }: { project: Project }) {
               <span className="project-instructions-text">{project.instructions}</span>
             </button>
           )}
+          {Board && <Suspense><Board project={project.id} /></Suspense>}
           {mine.length === 0 && <div className="empty-card">No sessions yet. Write a message below to start one.</div>}
           {GROUPS.map(({ label, has }) => {
             const list = mine.filter((s) => has(runtimes[s.id]))

@@ -6,10 +6,12 @@ import type { Backstage } from './backstage'
 import { PAGE_ROWS, type Desktop } from './desktop'
 import { deviceSize, drawDevice } from './devices'
 import { box, oval, WOOD, type Shade } from './furniture'
-import { drawTinyLock } from './lockscreens'
+import { drawTinyLock, roleOf } from './lockscreens'
 import { SKIN, TOPS } from './people'
 import { disguised, drawTinyRole, headsetOf, KIT, outreachOf, SHORT } from './roleScreens'
 import { drawScreen, type Look } from './screens'
+import { drawFramed, type SpareApp, type SpareView } from './spareScreens'
+import { drawWork, onSmall, programsOf, workView, type WorkApp } from './workScreens'
 
 type G = CanvasRenderingContext2D
 type Rect = [number, number, number, number]
@@ -51,11 +53,29 @@ export interface DeskView {
   /** Dark while nobody's in, their lock screen while they're here and not working. */
   state: 'off' | 'rest' | 'on'
   screens: Screen[]
+  /** What they're doing, for the programs they make things with. */
+  live?: Live
   /** A page lies in front of them. */
   writing: boolean
+  /** Their mug is in their hand. */
+  drinking?: boolean
+  /** What they spend a break with. Never drawn while there's work. */
+  spare?: (SpareView & { app: SpareApp }) | null
+  /** Weeks they've been here: the plant has grown. */
+  weeks?: number
 }
 
 const tables = new Map<string, HTMLCanvasElement>()
+/** How big the plant on a desk is by now: 0 to 3, after 2, 5 and 10 weeks. It never dies. */
+export const grown = (weeks = 0): 0 | 1 | 2 | 3 => (weeks >= 10 ? 3 : weeks >= 5 ? 2 : weeks >= 2 ? 1 : 0)
+/** The plants when they've grown, 10 by 16 with the pot at the bottom. */
+function taller(px: Px, plant: Workspace['plant'], n: number): void {
+  const pot = (c: string, w = 5) => px(5 - Math.ceil(w / 2), 13, w, 3, c)
+  if (plant === 'cactus') { const h = 5 + n * 2; px(3, 13 - h, 3, h, '#5f9a52'); px(3, 13 - h, 1, h, '#93cc7c'); px(1, 9 - n, 2, 1, '#5f9a52'); px(1, 7 - n, 1, 2, '#5f9a52'); if (n > 1) { px(6, 10 - n, 2, 1, '#5f9a52'); px(7, 7 - n, 1, 3, '#5f9a52') } if (n > 2) px(4, 12 - h, 1, 1, '#ff8ab8'); pot('#b9603c') }
+  else if (plant === 'succulent') { const w = 6 + n; px(5 - (w >> 1), 11, w, 2, '#7ab88a'); px(5 - (w >> 1) + 1, 10 - (n >> 1), w - 2, 1 + (n >> 1), '#a8dcb4'); if (n > 1) { px(4, 7, 1, 3, '#5f9a6a'); px(3, 6, 3, 1, '#ffb0a8') } if (n > 2) { px(1, 12, 1, 3, '#7ab88a'); px(8, 12, 1, 2, '#7ab88a') } pot('#e8e2d4', 4) }
+  else if (plant === 'bonsai') { px(5, 8 - n, 1, 5 + n, C.woodD); px(2 - (n > 1 ? 1 : 0), 7 - n * 2, 6 + n, 3, '#4f8f4a'); px(3, 7 - n * 2, 4, 1, '#86c06a'); px(1, 10 - n, 4, 2, '#4f8f4a'); if (n > 1) { px(6, 9 - n, 3, 2, '#4f8f4a'); px(6, 9 - n, 2, 1, '#86c06a') } pot('#3f6ea8', 6) }
+  else { for (let i = 0; i <= n; i++) { const [x, y] = [[4, 10 - n * 2], [7, 9 - n], [1, 10 - n], [5, 11 - n * 3]][i]; px(x + 1, y + 2, 1, 11 - y, '#4f8f4a'); px(x, y, 3, 3, i % 2 ? '#f0b0c0' : '#e58a8a'); px(x + 1, y + 1, 1, 1, '#f7d94a') } pot('#f7f3ea', 3) }
+}
 /** The desk itself: 23 pixels high, the top in its first 10. A plain one has the wood it was bought in. */
 function table(tint: number, wide: number, front: boolean, desk: Workspace['desk'] = PLAIN.desk): HTMLCanvasElement {
   const { style } = desk
@@ -182,7 +202,9 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   g.drawImage(table(d.tint, wide - 2, turned, ws.desk), x, top - 1)
   // The Marketer and Support have their own programs, and something that shows from afar what they do.
   const role = outreachOf(ws)
-  const mine = role && d.state === 'on' ? disguised(role, d.screens) : null
+  const mine = role && d.state === 'on' ? disguised(role, d.screens, now) : null
+  const programs = d.live && d.state === 'on' ? programsOf(roleOf(ws), d.live) : []
+  const shows = (i: number) => onSmall(programs, d.live!, ORDER[ws.monitors]?.[i] ?? i, now)
   const look: Look = { editor: ws.editor, colors: [ws.pad.colors[0], ws.keyboard.accent, ws.mouse.accent] }
   const monitors = () => SMALL[ws.monitors].forEach(([mx, up, w, h], i) => {
     const sx = x + off + mx
@@ -204,10 +226,12 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
     const p = crt ? 3 : 1
     if (d.state === 'rest') {
       const main = MAIN[ws.monitors] ?? 0
+      if (d.spare && i === main) { drawFramed(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.spare.app, d.spare); return }
       drawTinyLock(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), ws, i === main ? 0 : i < main ? i + 1 : i, t, now)
       rect(g, sx + p, sy + p, w - p * 2, 1, 'rgba(255,255,255,0.12)')
     } else if (mine) drawTinyRole(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), role!, mine[ORDER[ws.monitors]?.[i] ?? i], t, now)
-    else drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[ORDER[ws.monitors]?.[i] ?? i] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now)
+    else if (programs.length && typeof shows(i) === 'string') drawWork(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), workView(shows(i) as WorkApp, d.live!, now, false))
+    else drawScreen(g, sx + p, sy + p, w - p * 2, h - p * 2 - (crt ? 1 : 0), d.screens[shows(i) as number] ?? d.screens[0] ?? null, look, d.state, t + i * 3, now)
   })
   const put = (img: HTMLCanvasElement, cx: number, base: number) => g.drawImage(img, Math.round(x + off + cx - img.width / 2), Math.round(top + base - img.height + 1))
   const things = () => {
@@ -217,7 +241,9 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
     else if (l === 'moon') put(small('moon', 7, 9, (px) => { oval(px, 3.5, 3, 3.5, 3, '#fff2c4'); px(4, 1, 1, 2, '#e8cf96'); px(2, 4, 1, 1, '#e8cf96'); px(2, 7, 3, 2, C.woodD) }), 4, 5)
     else if (l === 'banker') put(small('banker', 8, 10, (px) => { px(0, 0, 8, 4, '#3f8f6a'); px(0, 0, 8, 1, '#7cc79f'); px(1, 4, 6, 1, '#fff2a8'); px(3, 5, 1, 4, '#c79a3e'); px(1, 8, 6, 2, '#c79a3e') }), 5, 5)
     const p = ws.plant
-    if (p === 'cactus') put(small('p1', 5, 8, (px) => { px(1, 0, 3, 5, '#5f9a52'); px(1, 0, 1, 5, '#93cc7c'); px(0, 5, 5, 3, '#b9603c') }), 44, 4)
+    const up = grown(d.weeks)
+    if (p !== 'none' && up) put(small(`${p} ${up}`, 10, 16, (px) => taller(px, p, up)), 44, 4)
+    else if (p === 'cactus') put(small('p1', 5, 8, (px) => { px(1, 0, 3, 5, '#5f9a52'); px(1, 0, 1, 5, '#93cc7c'); px(0, 5, 5, 3, '#b9603c') }), 44, 4)
     else if (p === 'succulent') put(small('p2', 6, 6, (px) => { px(0, 1, 6, 2, '#7ab88a'); px(1, 0, 4, 1, '#a8dcb4'); px(1, 3, 4, 3, '#e8e2d4') }), 44, 4)
     else if (p === 'bonsai') put(small('p3', 8, 9, (px) => { px(1, 0, 6, 3, '#4f8f4a'); px(0, 2, 4, 2, '#4f8f4a'); px(1, 0, 4, 1, '#86c06a'); px(4, 3, 1, 3, C.woodD); px(1, 6, 6, 3, '#3f6ea8') }), 43, 4)
     else if (p === 'flower') put(small('p4', 5, 9, (px) => { px(1, 0, 3, 3, '#e58a8a'); px(2, 1, 1, 1, '#f7d94a'); px(2, 3, 1, 3, '#4f8f4a'); px(1, 6, 3, 3, '#f7f3ea') }), 44, 4)
@@ -226,7 +252,7 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   if (role) put(small(`kit ${role} ${d.state === 'on'}`, ...KIT[role](d.state === 'on')), 40, turned ? 3 : 2)
   if (!turned) monitors()
   things()
-  // The keyboard, the pad with the mouse, the mug
+  // The keyboard, the pad with the mouse, the mug where its owner's head doesn't hide it
   const kb = ws.keyboard
   const kw = kb.size === 'full' ? 15 : kb.size === 'compact' ? 12 : kb.size === 'split' ? 14 : 9
   if (ws.monitors !== 'laptop' || turned) {
@@ -243,7 +269,7 @@ export function drawDesk(g: G, x: number, y: number, d: DeskView, t: number, now
   rect(g, x + off + 34, top + 6, pw - 4, 1, pad.colors[2])
   rect(g, x + off + 37, top + 4, 3, 3, ws.mouse.color)
   rect(g, x + off + 38, top + 4, 1, 1, ws.mouse.accent)
-  put(small('mug' + ws.mug, 4, 4, (px) => { px(0, 0, 3, 4, ws.mug); px(0, 0, 3, 1, '#4b2517'); px(3, 1, 1, 2, ws.mug) }), 30, 9)
+  if (!d.drinking) put(small('mug' + ws.mug, 4, 4, (px) => { px(0, 0, 3, 4, ws.mug); px(0, 0, 3, 1, '#4b2517'); px(3, 1, 1, 2, ws.mug) }), 45, 9)
   // Headphones hang from the edge; earbuds lie in their case. The controller is beside the papers.
   const worn = headsetOf(ws)
   const hung = worn && worn.style !== 'buds' && extra('headset', ws)
@@ -391,6 +417,8 @@ export interface Cam {
   still: boolean
   /** The manager's: what's on their monitor when there's no work. */
   office?: Backstage
+  /** What they spend a break with, on their main monitor. */
+  spare?: DeskView['spare']
 }
 
 /** The wall goes on a little above the picture, for when they lean back. */
@@ -628,7 +656,7 @@ const ease = (k: number) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k))
 
 /** Drinking: reach for the mug, lift it, drink, put it down, and sit back for a while. */
 const SIP = 9500
-function sipping(ms: number): { mug: number; drink: number; holds: boolean } {
+export function sipping(ms: number): { mug: number; drink: number; holds: boolean } {
   const c = ms % SIP
   return { mug: c < 1500 ? ease((c - 550) / 950) : c < 3300 ? 1 : 1 - ease((c - 3300) / 1000), drink: c > 1500 && c < 3300 ? Math.sin(((c - 1500) / 1800) * Math.PI) : 0, holds: c < 4500 }
 }
@@ -647,7 +675,7 @@ export function drawCam(g: G, c: Cam, t: number, now: number): void {
   if (b?.key !== key) backs.set(ws, (b = { key, img: backdrop(c, devices.length > 0), keys: keyBoxes(ws) }))
   const { keys } = b!
 
-  desktop.step({ live, seated: c.seated, on: c.state === 'on', playing: c.playing, still, office: c.office, role: outreachOf(ws) }, now)
+  desktop.step({ live, seated: c.seated, on: c.state === 'on', playing: c.playing, still, office: c.office, role: outreachOf(ws), work: programsOf(roleOf(ws), live) }, now)
   const hands = desktop.hands
   let body = bodies.get(desktop)
   if (!body || now - body.at > 4000) bodies.set(desktop, (body = { at: now, mode: '', left: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, right: { x: 0, y: 0, dx: 0, dy: 0, to: '' }, mug: 0, sipAt: 0, lean: 0, page: 0 }))
@@ -668,6 +696,7 @@ export function drawCam(g: G, c: Cam, t: number, now: number): void {
     const p = ws.monitors === 'crt' ? 9 : 3
     const box = [x + p, y + p, w - p * 2, h - p * 2 - (ws.monitors === 'crt' ? 4 : 1)] as const
     if (c.state === 'off') drawScreen(g, ...box, null, { editor: ws.editor, colors: ws.pad.colors }, 'off', t, now)
+    else if (c.spare && c.state === 'rest' && i === (MAIN[ws.monitors] ?? 0)) drawFramed(g, ...box, c.spare.app, c.spare)
     else if (i === (MAIN[ws.monitors] ?? 0)) desktop.draw(g, ...box, ws, t, now)
     else desktop.drawSide(g, ...box, side++, ws, t, now)
   })

@@ -18,13 +18,7 @@ export default {
     { key: 'site', label: 'API URL', help: 'Next to the key in Ghost. Starts with https', secret: false },
     { key: 'key', label: 'Admin API key', help: 'The long one with a colon in it, not the Content API key', secret: true }
   ],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to the admin of your Ghost site and open Settings. Search there for “integrations”.',
-    '2. Add a custom integration and give it a name, like “Switchboard”.',
-    '3. It shows two keys and an address. Copy the “Admin API key” and the “API URL”.',
-    '4. Paste both here.',
-    'On Ghost’s own hosting, the smallest plan has no custom integrations.'
-  ].join('\n'),
+  setup: 'On Ghost’s own hosting, the smallest plan has no custom integrations.',
   setupUrl: null,
   can: abilities('Ghost', {
     comments: no('Ghost doesn’t let integrations read comments.'),
@@ -35,6 +29,7 @@ export default {
   why: 'It’s your own site, and Ghost has integrations for programs like this one.',
   auto: { post: { perHour: 1, perDay: 1 } },
   ai: { how: 'text' },
+  cost: { tag: 'free', price: 'Free on a Ghost of your own. On Ghost(Pro), the smallest plan has no custom integrations.', checked: '28 December 2026' },
   max: { post: { title: 255, body: 100_000, ours: true } },
   format: 'html',
   options: [

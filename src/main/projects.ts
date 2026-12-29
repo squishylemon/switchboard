@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fmtNumber } from '../shared/format'
 import { MAX_PROJECT_INSTRUCTIONS, claudeUrl, folderKey, projectFinder } from '../shared/projects'
 import type { Project, ProjectInput, ProjectList } from '../shared/types'
 import { emit } from './events'
@@ -26,7 +27,7 @@ export function saveProject(id: string | null, input: ProjectInput): Project {
   const name = input.name.trim()
   if (!name) throw new Error('Give the project a name.')
   const instructions = input.instructions.trim()
-  if (instructions.length > MAX_PROJECT_INSTRUCTIONS) throw new Error(`Instructions can be up to ${MAX_PROJECT_INSTRUCTIONS.toLocaleString()} characters.`)
+  if (instructions.length > MAX_PROJECT_INSTRUCTIONS) throw new Error(`Instructions can be up to ${fmtNumber(MAX_PROJECT_INSTRUCTIONS)} characters.`)
   const url = input.url?.trim() ? claudeUrl(input.url) : null
   if (input.url?.trim() && !url) throw new Error('The link has to be a page on claude.ai.')
   const folders = new Map(input.folders.filter((f) => f.trim()).map((f) => [folderKey(f), f]))

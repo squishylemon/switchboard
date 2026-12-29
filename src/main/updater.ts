@@ -15,18 +15,21 @@ import { app, shell, type BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import semver from 'semver'
 import { APP_ID, APP_NAME, LITE, TAG_PREFIX } from '../shared/edition'
 import type { UpdateChannel, UpdateState } from '../shared/types'
 import { emit } from './events'
+import { standIn } from './lab'
 import { log } from './log'
 import { store } from './store'
 
 const REPO = 'squishylemon/switchboard'
-// Overridable so the update flow can be tested against a local server.
-const API = process.env.SWITCHBOARD_UPDATE_API || 'https://api.github.com'
-const DOWNLOADS = process.env.SWITCHBOARD_UPDATE_DOWNLOADS || 'https://github.com'
+// Tests put a local server here. An installed Switchboard doesn't.
+const API = standIn('SWITCHBOARD_UPDATE_API') || 'https://api.github.com'
+const DOWNLOADS = standIn('SWITCHBOARD_UPDATE_DOWNLOADS') || 'https://github.com'
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 /** Sooner, while a release is out but this system's files are still being built. */
 const NOT_READY_MS = 30 * 60 * 1000
@@ -77,12 +80,24 @@ function installedForAll(): Promise<boolean> {
   })
 }
 
+async function isOneOf(file: string, sums: string[]): Promise<boolean> {
+  try {
+    const h = createHash('sha512')
+    for await (const part of createReadStream(file)) h.update(part as Buffer)
+    return sums.includes(h.digest('base64'))
+  } catch {
+    return false
+  }
+}
+
 export class Updater {
   private state: UpdateState
   private timer: NodeJS.Timeout | null = null
   private checking: Promise<void> | null = null
   /** The installer that was downloaded. */
   private file: string | null = null
+  /** What the release says it should be (SHA-512). */
+  private sums: string[] = []
   private watching = new Set<(s: UpdateState) => void>()
   private skipped: (() => void) | null = null
 
@@ -113,6 +128,7 @@ export class Updater {
     autoUpdater.on('download-progress', (p) => this.set({ status: 'downloading', progress: Math.round(p.percent) }))
     autoUpdater.on('update-downloaded', (info) => {
       this.file = info.downloadedFile
+      this.sums = info.files.map((f) => f.sha512)
       this.set({ status: 'ready', progress: 100, latestVersion: info.version })
     })
     autoUpdater.on('error', (e) => this.set({ status: 'error', progress: null, error: e?.message ?? String(e) }))
@@ -217,6 +233,9 @@ export class Updater {
     return list[0] ?? null
   }
 
+  /** The user went on with something else while the small window was open. */
+  leftAlone = false
+
   /**
    * While Switchboard starts: when there's a newer version, install it before the window opens.
    * `open` shows how far it is. Resolves to true when Switchboard is about to quit for it.
@@ -246,7 +265,10 @@ export class Updater {
       log({ kind: 'warn', summary: (e as Error).message })
     }
     this.skipped = null
-    if (!going && !win.isDestroyed()) win.destroy()
+    if (!going && !win.isDestroyed()) {
+      this.leftAlone = !win.isFocused()
+      win.destroy()
+    }
     return going
   }
 
@@ -284,6 +306,14 @@ export class Updater {
       return
     }
     const version = this.state.latestVersion!
+    // It can have been lying there for hours, in a folder any program of the user can write to.
+    if (!(await isOneOf(this.file, this.sums))) {
+      await rm(this.file, { force: true }).catch(() => {})
+      this.file = null
+      const error = 'The downloaded update changed after the download, so Switchboard didn’t install it. Check for updates to download it again.'
+      this.set({ status: 'error', progress: null, error })
+      throw new Error(error)
+    }
     log({ kind: 'info', summary: `Restarting to install ${version}` })
     store.data.updateTried = { version, at: Date.now() }
     store.flush()

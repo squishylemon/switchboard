@@ -322,6 +322,14 @@ function leavesWay(p: Placed, others: Placed[], before: Uint8Array, tier: number
   return usable(p, after) && others.every((o) => usable(o, after) || !usable(o, before))
 }
 
+/** Whether people can get to all of these in the garden, and still to what was there before. */
+export function findWay(added: Placed[], others: Placed[], tier: number): boolean {
+  const garden = others.filter((o) => placeOf(o.item) === 'out' && !isFlat(o.item))
+  const before = walkable(blockedMap(garden, tier))
+  const after = walkable(blockedMap([...garden, ...added], tier))
+  return added.every((p) => isFlat(p.item) || usable(p, after)) && garden.every((o) => usable(o, after) || !usable(o, before))
+}
+
 /** The nearest free place outside, or null. In the garden with room to walk around it, if there is any. */
 export function findOutside(p: Omit<Placed, 'id'>, items: Placed[], tier: number, level = 0): { x: number; y: number } | null {
   const all: [number, number, number][] = []
@@ -337,5 +345,5 @@ export function findOutside(p: Omit<Placed, 'id'>, items: Placed[], tier: number
 }
 
 /** A car that goes without petrol: it plugs in at a charging point. */
-export const isElectric = (c: CarSpec): boolean => c.model === 'voltra' || !!c.mods?.electric
+export const isElectric = (c: CarSpec): boolean => c.model === 'voltra' || c.model === 'glider' || !!c.mods?.electric
 export const isCar = (model: unknown): boolean => Object.hasOwn(CAR, String(model))

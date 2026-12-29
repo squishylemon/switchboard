@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { ArrowDown, ArrowUp, FolderOpen, Gauge, LogIn, LogOut, Megaphone, Palette, Play, Plug, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, TriangleAlert, Users, X } from 'lucide-react'
 import { APP_NAME, LITE } from '../../../shared/edition'
 import { EFFORT_LABEL, NEWEST_MODELS, RULE_RE, type AccountView, type AutoAllow, type Effort, type PermissionMode, type Settings, type Spelling, type Strategy, type UpdateChannel, type UpdateState } from '../../../shared/types'
+import { CURRENCIES, currencyName, fmtDate, fmtMoney, fmtNumber, fmtTime, type Formats } from '../../../shared/format'
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
@@ -253,7 +254,7 @@ function UsageTab() {
             <th>Output</th>
             <th>Cache read</th>
             <th>Cache write</th>
-            <th title="What these tokens would cost at API prices. Subscriptions don't bill this.">API-equivalent</th>
+            <th title="What these tokens would cost at API prices. Subscriptions don't bill this.">API-equivalent, in US dollars</th>
           </tr>
         </thead>
         <tbody>
@@ -315,7 +316,7 @@ function UsageTab() {
                     <UsageEvents account={a} usage={null} />
                   </>
                 )}
-                {u?.fetchedAt ? <div className="stat-sub">Updated {new Date(u.fetchedAt).toLocaleTimeString()}</div> : null}
+                {u?.fetchedAt ? <div className="stat-sub">Updated {fmtTime(u.fetchedAt)}</div> : null}
               </div>
               <div className="breakdown-stats">
                 <div>
@@ -557,6 +558,20 @@ function UpdatesSection() {
   )
 }
 
+function AboutSection() {
+  const version = useApp((s) => s.update?.currentVersion)
+  const link = (path: string, text: string) => <a className="link-btn" href={`https://github.com/squishylemon/switchboard${path}`} target="_blank" rel="noreferrer">{text}</a>
+  return (
+    <>
+      <h3>About</h3>
+      <p className="hint">
+        {APP_NAME} {version} is fully open source under the {link('/blob/main/LICENSE', 'MIT license')}. The code is {link('', 'on GitHub')}.
+      </p>
+      <p className="hint">Forks are welcome. If you publish one, please credit {link('', 'Switchboard by squishylemon')} as the original project, with a link. The license notice has to stay in every copy.</p>
+    </>
+  )
+}
+
 function VoiceSection() {
   const settings = useApp((s) => s.settings)!
   const v = settings.voice
@@ -593,7 +608,7 @@ function VoiceSection() {
           <label htmlFor="voice-rate">Speed</label>
           <div className="range-row">
             <input id="voice-rate" type="range" min={0.5} max={2} step={0.1} value={v.rate} onChange={(e) => save({ rate: Number(e.target.value) })} />
-            <output htmlFor="voice-rate">{v.rate.toFixed(1)}×</output>
+            <output htmlFor="voice-rate">{fmtNumber(v.rate, 1)}×</output>
             <button className="btn small" onClick={() => speak('This is how Claude’s replies will sound.', v)} disabled={!canSpeak()}>
               <Play size={13} /> Test
             </button>
@@ -617,18 +632,34 @@ const languageName = (tag: string) => languageNames.of(tag) ?? tag
 function SpellingSection() {
   const { spellCheck, spellLanguage } = useApp((s) => s.settings)!
   const [has, setHas] = useState<Spelling | null>(null)
+  const toggle = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const load = () => api.spelling.get().then(setHas, () => {})
     load()
     return api.onEvent((ev) => { if (ev.type === 'spelling') load() })
   }, [spellCheck, spellLanguage])
+  const words = [...(has?.words ?? [])].sort((a, b) => a.localeCompare(b))
+  const list = useRef<HTMLUListElement>(null)
+  // The button goes with its word: the focus moves on to the next one, or to the switch after the last.
+  const next = useRef<number | null>(null)
+  const forget = (word: string, i: number) => {
+    next.current = i
+    act(api.spelling.forget(word).catch((e) => { next.current = null; throw e }))
+  }
+  useEffect(() => {
+    if (next.current === null) return
+    const buttons = list.current?.querySelectorAll('button')
+    const to = buttons?.length ? buttons[Math.min(next.current, buttons.length - 1)] : toggle.current
+    next.current = null
+    to?.focus()
+  }, [words.length])
   const mac = navigator.userAgent.includes('Mac')
   const languages = (has?.available ?? []).filter((l) => !SAME.includes(l)).map((l) => [l, languageName(l)]).sort((a, b) => a[1].localeCompare(b[1]))
   return (
     <>
       <h3>Spelling</h3>
       <label className="check">
-        <input type="checkbox" checked={spellCheck} onChange={(e) => act(api.setSettings({ spellCheck: e.target.checked }))} />
+        <input ref={toggle} type="checkbox" checked={spellCheck} onChange={(e) => act(api.setSettings({ spellCheck: e.target.checked }))} />
         Underline misspelled words
       </label>
       {!!languages.length && (
@@ -649,6 +680,58 @@ function SpellingSection() {
           ? 'macOS finds the language by itself, and words you add count in your other programs too.'
           : 'If this computer has no dictionary for the language, Switchboard downloads that one file from Google. Words you add are only for Switchboard.'}
       </p>
+      {!!words.length && (
+        <div className="field">
+          <span className="field-label" id="spell-words">Words you added</span>
+          <ul className="spell-words" aria-labelledby="spell-words" ref={list} tabIndex={-1}>
+            {words.map((w, i) => (
+              <li key={w}>
+                <span>{w}</span>
+                <button className="icon-btn" title={`Remove “${w}”`} aria-label={`Remove “${w}”`} onClick={() => forget(w, i)}><X size={13} /></button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** An example that tells the orders apart in every one of them. */
+const EXAMPLE = new Date(2026, 11, 28, 14, 5)
+
+function FormatsSection() {
+  const { formats } = useApp((s) => s.settings)!
+  const computer = useApp((s) => s.info)?.region
+  if (!computer) return null
+  const set = (patch: Partial<Formats>) => act(api.setSettings({ formats: { ...formats, ...patch } }))
+  const clocks = { 24: '24 hours: 14:05', 12: '12 hours: 2:05 PM' }
+  const dates = { dmy: '28 December 2026', mdy: 'December 28, 2026', ymd: '2026-12-28' }
+  const units = { metric: 'Metric: metres, km/h, °C', imperial: 'Imperial: feet, mph, °F' }
+  const money = Object.fromEntries([...CURRENCIES.map((c) => [c, currencyName(c)]).sort((a, b) => a[1].localeCompare(b[1])), ['none', currencyName('none')]])
+  const field = (key: keyof Formats, label: string, own: string, all: Record<string, string>, hint?: string) => (
+    <div className="field">
+      <label htmlFor={`format-${key}`}>{label}</label>
+      <select id={`format-${key}`} className="select" value={formats[key]} aria-describedby={hint} onChange={(e) => set({ [key]: e.target.value })}>
+        <option value="auto">Same as this computer ({all[own]})</option>
+        {Object.entries(all).map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select>
+    </div>
+  )
+  return (
+    <>
+      <h3>Units, time and money</h3>
+      <div className="format-grid">
+        {field('clock', 'Time', computer.hour12 ? '12' : '24', clocks)}
+        {field('dates', 'Dates', computer.dates, dates)}
+        {field('units', 'Measures', computer.metric ? 'metric' : 'imperial', units, 'units-hint')}
+        {!LITE && field('currency', 'Studio money', computer.currency, money, 'money-hint')}
+      </div>
+      <p className="hint" role="status">Now: {fmtDate(EXAMPLE, { weekday: 'long', month: 'long', year: true })}, {fmtTime(EXAMPLE)}{!LITE && <>, {fmtMoney(24_500)}</>}</p>
+      <p className="hint" id="units-hint">Measures are for lengths, speeds and temperatures. Nothing in Switchboard shows one yet.</p>
+      {LITE
+        ? <p className="hint">API costs are always in US dollars, marked US$.</p>
+        : <p className="hint" id="money-hint">Studio money isn’t real: the currency only changes its sign, never the amounts. API costs are always in US dollars, marked US$.</p>}
     </>
   )
 }
@@ -719,13 +802,24 @@ function GeneralTab() {
         <input type="checkbox" checked={settings.autoFailover} onChange={(e) => save({ autoFailover: e.target.checked })} />
         Move a session to another account automatically when its account hits a usage limit
       </label>
+      {info?.platform === 'win32' && settings.autoFailover && (
+        <div className="check-more">
+          <label className="check">
+            <input type="checkbox" checked={settings.keepAgents} aria-describedby="keep-agents-hint" onChange={(e) => save({ keepAgents: e.target.checked })} />
+            Keep agents working when that happens
+          </label>
+          <div className="hint" id="keep-agents-hint">
+            Claude changes accounts without a restart while agents or commands run in the background, so they work on. With this off, or if it doesn’t work, Claude restarts on the other account and picks up what was cut off.
+          </div>
+        </div>
+      )}
       <div className="check-more">
         <label className="check">
           <input type="checkbox" checked={settings.autoContinue} aria-describedby="auto-continue-hint" onChange={(e) => save({ autoContinue: e.target.checked })} />
           Continue by itself after a limit
         </label>
         <div className="hint" id="auto-continue-hint">
-          When the 5-hour or weekly limit has reset, Switchboard sends Claude a message to continue, as if you had. Messages you send while every account is at its limit wait, and go out one after another after that. When Anthropic’s servers are busy, Switchboard tries again for up to 12 hours. All of this uses your plan. Your computer has to be awake and Switchboard open; if not, it goes on once they are again, unless the limit reset more than a day ago. With this off, nothing goes out by itself after either: a message you send at a limit stays in the message box, and queued ones wait until you resume them.
+          When the 5-hour or weekly limit has reset, Switchboard sends Claude a message to continue, as if you had. Messages you send while every account is at its limit wait, and go out one after another after that. When Anthropic’s servers are busy, Switchboard tries again for up to 12 hours. All of this uses your plan. Your computer has to be awake and Switchboard open; if not, it goes on once they are again, unless the limit reset more than a day ago. If you close or update Switchboard while Claude or its agents are working, they also go on when it opens again, within a day. With this off, nothing goes out by itself after either: a message you send at a limit stays in the message box, and queued ones wait until you resume them.
         </div>
       </div>
       <div className="check-more">
@@ -773,7 +867,11 @@ function GeneralTab() {
 
       <SpellingSection />
 
+      <FormatsSection />
+
       <UpdatesSection />
+
+      <AboutSection />
 
       {!LITE && (
         <>

@@ -2,6 +2,7 @@
 // Images go to Claude as images (large ones are scaled down first), PDFs and text files as
 // documents, and anything else by its path so Claude can open it with its own tools.
 import type { Attachment } from '../../shared/types'
+import { fmtNumber } from '../../shared/format'
 import { api } from './api'
 import { basename } from './util'
 
@@ -33,7 +34,7 @@ function mimeFor(name: string, type: string): string {
 }
 
 export function fmtBytes(n: number): string {
-  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  if (n >= 1024 * 1024) return `${fmtNumber(n / 1024 / 1024, 1)} MB`
   if (n >= 1024) return `${Math.round(n / 1024)} KB`
   return `${n} B`
 }

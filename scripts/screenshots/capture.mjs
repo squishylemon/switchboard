@@ -15,18 +15,13 @@ const data = join(work, 'data')
 const outDir = join(root, 'docs', 'screenshots')
 const PORT = 9333
 
-/** An ordinary day, dry and without a season, so that the pictures look the same whenever this runs. */
+/** An ordinary Tuesday, dry and without a season, so that the pictures look the same whenever this runs. */
 const DAY = '2026-06-09T10:57:00Z'
-/**
- * Pictures that need another day, a taller lawn, or a studio where nothing has happened yet. Each is taken by a run
- * of its own, before the others.
- */
+/** Pictures that need another day or another studio. Each is taken by a run of its own, before the others. */
 const APART = {
   'office-season': { DEMO_DAY: '2026-12-15T11:12:00Z' },
-  'office-outside': { DEMO_MOWN: '75' },
-  'office-lock': {},
   'office-rack': {},
-  'office-decorate': {}
+  'office-decorate': { DEMO_PLAIN: '1' }
 }
 const only = process.argv.slice(2)
 const apart = !!process.env.DEMO_APART
@@ -94,7 +89,7 @@ async function open(folder) {
   const electron = join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env
   if (drive) Object.assign(env, { USERPROFILE: demo, HOME: demo })
-  // The two switches keep the office and the room moving while nobody can see the window.
+  // The two switches keep the office moving while nobody can see the window.
   const flags = ['--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion', `--remote-debugging-port=${PORT}`]
   app = spawn(electron, ['-r', join(import.meta.dirname, 'date.cjs'), '-r', join(import.meta.dirname, 'away.cjs'), folder, ...flags], { env: { ...env, SWITCHBOARD_DATA_DIR: demo }, stdio: 'inherit' })
   let target
@@ -185,6 +180,21 @@ const click = (selector, text = '') =>
     `${selector} "${text}"`
   )
 
+/** Choose from a list the way a click does. */
+const choose = (selector, value) =>
+  evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(selector)})
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+
+/** Have what a click rolls come out the same each time. Another number for `roll` (0 to 1) gives something else. */
+async function dice(roll, then) {
+  await evaluate(`(() => { const real = Math.random; const click = HTMLElement.prototype.click; HTMLElement.prototype.click = function () { Math.random = () => ${roll}; try { click.call(this) } finally { Math.random = real; HTMLElement.prototype.click = click } } })()`)
+  await then()
+}
+const APPLICANTS = 0.4321
+
 /** Fill in a text field the way typing does. */
 const type = (selector, value) =>
   evaluate(`(() => {
@@ -207,12 +217,15 @@ async function shot(name) {
   if (!wants(name)) return
   if (await evaluate(`!!document.querySelector('.office')`)) await evaluate(`document.activeElement.blur()`) // no cursor in the message box
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: size.width - 4, y: size.height - 4 }) // nothing should light up under your mouse
+  await evaluate(`document.documentElement.style.caretColor = 'transparent'`) // it blinks
   await sleep(500) // let transitions and fonts settle
   if (name.startsWith('office')) {
     // The job board stays on its other side, with the employee of the hour. In front of the chat there are no bubbles.
     if (name === 'office') await evaluate('sim.board.turns = sim.scene.flip = 1')
     if (name === 'office-chat') await evaluate(`sim.say = () => {}; for (const a of sim.actors.values()) a.say = null`)
-    await sleep(250)
+    // No bubble that's just fading in or out
+    await evaluate(`for (const a of sim.actors.values()) if (a.say) a.say.t = a.say.secs * 0.4`)
+    await sleep(120)
   }
   // Grass and pixel art make big files, so those get a little less quality.
   let data
@@ -263,10 +276,12 @@ async function studio(text) {
   await click('.view-switch button[aria-label="Office"]')
   await shown('.o-tools')
   await grab()
+  await sleep(300)
+  await evaluate('sim.fitZoom()') // it opened before it knew how wide the team's list is
   if (text) await send(text)
 }
 /** By now the others are at work, and only Mia is still thinking out loud. */
-const busy = () => waitFor(`document.querySelector('.o-team').textContent.includes('Run the settings tests')`, 'the team to get to work')
+const busy = () => waitFor(`document.querySelector('.o-team').innerHTML.includes('Run the settings tests')`, 'the team to get to work')
 
 async function session(title) {
   await click('.session-row', title)
@@ -299,11 +314,7 @@ async function closeSettings() {
 try {
   await open(demoApp)
 
-  // The list of changes opens by itself: seed.mjs says that the version before was the last one.
-  await shown('.whats-new[open]')
   await closeLog()
-  await shot('whats-new')
-  await click('.whats-new .btn', 'Got it')
 
   if (wants('session')) {
     await session('Add CSV export')
@@ -361,6 +372,19 @@ try {
     await closeSettings()
   }
 
+  if (wants('marketing')) {
+    await click('.project-open', 'Spring launch')
+    await click('.project-title .btn', 'Marketing & support')
+    await click('.out .nav-item', 'Channels')
+    await click('.out .ext-open', 'Mastodon')
+    await shown('.guide-steps .pic')
+    await evaluate(`document.querySelector('.guide').style.scrollMarginTop = '20px'`)
+    await scrollTo('.guide', 'start')
+    await shot('marketing')
+    await click('.out .modal-close')
+    await gone('.modal.out')
+  }
+
   if (wants('commands', 'composer')) {
     await click('.new-session-btn')
     await shown('.new-session h1')
@@ -399,7 +423,7 @@ try {
     await gone('.perm-dock-wrap')
   }
 
-  if (wants('permission', 'command-log', 'agents', 'project', 'room')) {
+  if (wants('permission', 'command-log', 'agents', 'project')) {
     await session('Fix proration')
     await send('Go ahead and run them.')
     await shown('.perm-dock-wrap')
@@ -411,7 +435,7 @@ try {
     await resize(1280, 800)
     await closeLog()
 
-    if (wants('agents', 'project', 'room')) {
+    if (wants('agents', 'project')) {
       await click('.new-session-btn')
       await shown('.new-session h1')
       await click('.perm-alert button[aria-label^="Hide"]')
@@ -420,18 +444,8 @@ try {
       await sleep(1500)
       await shot('agents')
 
-      if (wants('room')) {
-        await motion(true)
-        await clock(18) // the sun is going down in the window
-        await click('.view-switch button[aria-label="Room"]')
-        await shown('.room canvas')
-        await sleep(9000)
-        await shot('room')
-        await motion(false)
-        await click('.view-switch button[aria-label="Conversation"]')
-      }
       await click('.project-open', 'Spring launch')
-      await shown('.project-page')
+      await shown('.pb-list')
       await shot('project')
     }
     await session('Fix proration')
@@ -440,27 +454,21 @@ try {
     await gone('.perm-dock-wrap')
   }
 
-  if (wants('office', 'office-worker', 'office-thoughts', 'office-shop', 'office-hire', 'office-books', 'office-files', 'office-chat', 'office-night')) {
+  if (wants('office', 'office-worker', 'office-shop', 'office-hire', 'office-files', 'office-chat', 'office-night')) {
     await studio(DARK)
     await busy()
     await shot('office')
     await click('.o-team button', 'Mia')
     await sleep(1500)
     await shot('office-worker')
-    await click('.o-tabs button', 'Thoughts')
-    await shown('.o-paper')
-    await sleep(1500)
-    await shot('office-thoughts')
-    for (const [name, tool] of [['office-shop', 'Build'], ['office-hire', 'Hire'], ['office-books', 'Books'], ['office-files', 'Files']]) {
+    for (const [name, tool] of [['office-shop', 'Build'], ['office-hire', 'Hire'], ['office-files', 'Files']]) {
       if (!wants(name)) continue
       await click('.o-tools button', tool)
-      if (tool === 'Build') await click('.o-tabs button', 'Fun')
-      // Three new names: no legends, who are often real people, and nobody called like a colleague
-      for (let n = 0; tool === 'Hire' && n < 30; n++) {
+      if (tool === 'Build') await click('.c-tabs [role=tab]', 'Fun')
+      // Always the same three: no legends, who are often real people
+      if (tool === 'Hire') {
         await shown('.o-people button', 3)
-        if (!(await evaluate(`[...document.querySelectorAll('.o-people button')].some((e) => /^(Legend|Mia|Noor|L[eé]o|Tom[aá]s|Ines|Ada)/.test(e.textContent))`))) break
-        await click('.o-panel button', 'Others')
-        await sleep(100)
+        await dice(APPLICANTS, () => click('.o-panel button', 'Others'))
       }
       if (tool === 'Files') {
         await larger()
@@ -491,7 +499,7 @@ try {
       await shot('office-chat')
     }
   }
-  await extra({ wants, studio, DARK, busy, click, evaluate, shot, sleep, larger })
+  await extra({ wants, studio, DARK, busy, click, choose, dice, resize, evaluate, waitFor, shot, sleep, larger })
   await close()
 
   if (wants('office-arrive')) {
@@ -532,6 +540,11 @@ try {
     await closeLog()
     await shot('lite')
   }
+} catch (e) {
+  // What it looked like when it got stuck
+  const seen = await cdp('Page.captureScreenshot', { format: 'png' }).catch(() => null)
+  if (seen) writeFileSync(join(work, 'stopped.png'), Buffer.from(seen.data, 'base64'))
+  throw e
 } finally {
   await close()
   unmap()

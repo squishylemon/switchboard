@@ -69,6 +69,18 @@ Add-Tree
 Stop-Held
 `
 
+/** Ends one process with what it started, if it's still the one that was started then. Says "ended" when there was something to end. */
+const END_ONE = `${TREE}
+foreach ($w in ([wmisearcher]('select ProcessId, ParentProcessId, CreationDate from Win32_Process where ProcessId = ' + [int]$env:SB_ONE)).Get()) {
+  $at = [Management.ManagementDateTimeConverter]::ToDateTime($w.CreationDate)
+  if (([DateTimeOffset]$at).ToUnixTimeMilliseconds() -eq [long]$env:SB_BORN) { $from[[int]$w.ProcessId] = [pscustomobject]@{ ProcessId = $w.ProcessId; ParentProcessId = $w.ParentProcessId; CreationDate = $at } }
+}
+if ($from.Count) {
+  Add-Tree
+  if ($held[[int]$env:SB_ONE]) { Stop-Held; Add-Tree; Stop-Held; [Console]::Out.WriteLine('ended') }
+}
+`
+
 /** Says "ready", waits for a line and ends what's still there, then what only the mark tells. */
 const WATCH = `${TREE}
 # Ten at a time and twice, because reading many of them in one go can fail. No double quotes: this PowerShell would drop them.
@@ -79,15 +91,17 @@ Add-Tree
 [Console]::Out.WriteLine('ready')
 [void][Console]::In.ReadLine()
 Stop-Held
-# What had lost its parent, or was started while the CLI was stopping.
-$marked = @(Get-Marked)
-if ($marked.Count) { Add-Tree $marked; Stop-Held }
+# What had lost its parent, or was started while the CLI was stopping. On a busy computer, one look can miss some.
+foreach ($i in 1, 2) {
+  $marked = @(Get-Marked)
+  if ($marked.Count) { Add-Tree $marked; Stop-Held }
+}
 `
 
 /** A program with its arguments and environment. */
 export type Command = [string, string[], NodeJS.ProcessEnv]
 
-function powershell(script: string, env: Record<string, string>): Command {
+export function powershell(script: string, env: Record<string, string>): Command {
   return [
     join(process.env.SystemRoot || 'C:\\Windows', 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'),
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
@@ -102,6 +116,9 @@ function powershell(script: string, env: Record<string, string>): Command {
 export function treeKiller(roots: number[], gone: { pid: number; born: number; gone: number }[] = []): Command {
   return powershell(END, { SB_ROOTS: roots.join(' '), SB_GONE: gone.map((g) => `${g.pid}:${g.born}:${g.gone}`).join(' ') })
 }
+
+/** Windows only: what ends this one process, with everything it started. `born`: when it was started (ms), so it's never another one with its number. */
+export const oneKiller = (pid: number, born: number): Command => powershell(END_ONE, { SB_ONE: String(pid), SB_BORN: String(born) })
 
 /** Note what these CLI processes started, so that `end` can end what they leave behind. Null when that isn't possible. */
 export function watchTree(roots: number[], bash: string | undefined): Promise<{ end(): Promise<void> } | null> {

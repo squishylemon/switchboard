@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Gift, Sparkles, SquareTerminal } from 'lucide-react'
 import type { AccountUsage, AccountView, ResetStep, UsageReset } from '../../../shared/types'
+import { fmtDate, fmtTime } from '../../../shared/format'
 import { api } from '../api'
 import { own } from '../util'
 
@@ -10,7 +11,7 @@ const usable = (r: UsageReset) => r.left > 0 && !(r.endsAt && Date.parse(r.endsA
 const resetsLeft = (u: AccountUsage | null | undefined) => (u?.resets ?? []).filter(usable).reduce((n, r) => n + r.left, 0)
 const plural = (n: number) => `${n} free limit ${n === 1 ? 'reset' : 'resets'}`
 
-const until = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const until = (iso: string) => `${fmtDate(iso)}, ${fmtTime(iso)}`
 
 const ON_WEB = 'https://claude.ai/settings/usage'
 
@@ -22,8 +23,17 @@ const OUTCOME: Record<Exclude<ResetStep, 'open' | 'checking' | 'unknown'>, strin
 /** The way out when a free reset can't be finished here: `step` says what the user has to be sure of first. */
 function Unlock({ account, step }: { account: AccountView; step: 'open' | 'checking' | 'unknown' }) {
   const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  // Switchboard can't tell whether the window is still open, so the user has to know the risk first.
+  const [unsure, setUnsure] = useState(false)
   // For the keyboard: after "Go back" it goes on where it was.
   const back = useRef(false)
+  const unlock = () => {
+    setBusy(true)
+    setNote('')
+    api.unlockReset(account.id, unsure).then((said) => { setUnsure(said === 'unsure'); if (!said) setAsking(false) }).catch((e) => { setUnsure(false); setNote((e as Error).message) }).finally(() => setBusy(false))
+  }
   if (!asking)
     return (
       <div className="reset-actions">
@@ -33,14 +43,17 @@ function Unlock({ account, step }: { account: AccountView; step: 'open' | 'check
     )
   return (
     <>
-      <p>
-        {step === 'open'
-          ? <>Look for “Switchboard - free reset” in the taskbar first. If the window is really gone, Switchboard stops waiting for it and checks whether a reset was used. <b>If it’s still open, you could use a second reset by mistake.</b></>
+      <p role={unsure ? 'alert' : undefined}>
+        {unsure
+          ? <>Switchboard can’t tell whether the Claude Code window is still open. Look for “Switchboard - free reset” in the taskbar and close it. <b>If you unlock this while it’s open, you could use a second reset by mistake, and that can’t be undone.</b> If you’re not sure, restart your PC first: that closes it.</>
+          : step === 'open'
+          ? <>Look for “Switchboard - free reset” in the taskbar and close it. If it’s gone, Switchboard makes sure that nothing of it is still running, then checks whether a reset was used.</>
           : <>Look at your resets on claude.ai first, under Settings → Usage{account.email ? `, signed in as ${account.email}` : ''}. Unlocking lets you use another one from here. <b>If the last one was used after all, that would be your second, and it can’t be undone.</b></>}
       </p>
+      {note && <p className="reset-note" role="alert">{note}</p>}
       <div className="reset-actions">
-        <button className="btn small" onClick={() => { setAsking(false); void api.unlockReset(account.id) }}>{step === 'open' ? 'The window is closed' : 'I’ve looked. Unlock it'}</button>
-        <button className="btn small ghost" autoFocus onClick={() => { back.current = true; setAsking(false) }}>Go back</button>
+        <button className="btn small" disabled={busy} onClick={unlock}>{busy ? 'Checking…' : unsure ? 'Unlock anyway' : step === 'open' ? 'The window is closed' : 'I’ve looked. Unlock it'}</button>
+        <button className="btn small ghost" autoFocus onClick={() => { back.current = true; setUnsure(false); setNote(''); setAsking(false) }}>Go back</button>
       </div>
     </>
   )

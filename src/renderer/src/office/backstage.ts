@@ -4,7 +4,7 @@
  */
 import { LITTLE, MANAGER, payFor, type ChatMsg, type OfficeState } from '../../../shared/office'
 import { drawText, fit, fontText, textWidth, wrap } from '../room/font'
-import { amountText } from '../room/safe'
+import { fmtAmount, fmtNumber, fmtTime } from '../../../shared/format'
 import { CHAT, fill, gapsOf } from './lines'
 
 type G = CanvasRenderingContext2D
@@ -93,7 +93,7 @@ export function officeAppFor(b: Backstage, now: number): OfficeApp {
 }
 
 /** An amount in as little room as it can have. */
-const short = (n: number): string => (n < 999.5 ? String(Math.round(n)) : n < 999_500 ? `${Math.round(n / 1e3)}k` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)}M` : `${(n / 1e9).toFixed(1)}B`)
+const short = (n: number): string => (n < 999.5 ? String(Math.round(n)) : n < 999_500 ? `${Math.round(n / 1e3)}k` : n < 1e9 ? `${fmtNumber(n / 1e6, n < 1e7 ? 1 : 0)}M` : `${fmtNumber(n / 1e9, 1)}B`)
 const right = (g: G, s: string, x: number, y: number, c: string): void => drawText(g, s, x - textWidth(s), y, c)
 const minutes = (ms: number): string => (ms < 60_000 ? 'under 1 min' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min` : ms < 172_800_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.round(ms / 86_400_000)} days`)
 
@@ -144,7 +144,7 @@ function wages(g: G, x: number, y: number, w: number, h: number, b: Backstage, t
   const foot = y + h - 10
   r(g, x, foot, w, 10, '#cfe3db')
   drawText(g, pages > 1 && w >= 110 ? `Total  ${page + 1}/${pages}` : 'Total', x + 4, foot + 2, '#22332f')
-  right(g, amountText(b.rows.reduce((n, p) => n + p.owed, 0)), due, foot + 2, '#22332f')
+  right(g, fmtAmount(b.rows.reduce((n, p) => n + p.owed, 0)), due, foot + 2, '#22332f')
 }
 
 function talk(g: G, x: number, y: number, w: number, h: number, b: Backstage, now: number, still: boolean): void {
@@ -161,7 +161,7 @@ function talk(g: G, x: number, y: number, w: number, h: number, b: Backstage, no
     if (now - m.at < 6000) r(g, x, top, w, tall - 1, '#f3e8d2')
     r(g, x + 3, top + 1, 2, tall - 4, m.color)
     const d = new Date(m.at)
-    const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+    const time = fontText(fmtTime(d))
     drawText(g, fit(fontText(m.name), w - 20 - textWidth(time)), x + 8, top + 1, m.color)
     right(g, time, x + w - 4, top + 1, '#75697f')
     lines.forEach((l, n) => drawText(g, l, x + 8, top + 10 + n * 9, '#2e2838'))

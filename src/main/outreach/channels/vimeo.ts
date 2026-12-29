@@ -2,7 +2,7 @@
 // https://developer.vimeo.com/api/upload/videos (made first, then the file in parts with the tus protocol),
 // .../api/upload/thumbnails, .../api/reference/videos, .../guidelines/rate-limiting
 import { ChannelError, LOOK_BACK, type Answer, type Channel, type Found, type Line, type Outgoing } from '../channel'
-import { cleanPicture } from '../site'
+import { cleanPicture, videoInParts } from '../site'
 import { linkOn, sameText } from '../text'
 
 const API = 'https://api.vimeo.com'
@@ -98,7 +98,7 @@ async function video(line: Line, d: Outgoing, keep: (trace: string) => Promise<v
   const { privacy, realistic } = d.options
   // Without it, Vimeo would take the account's default.
   if (!['nobody', 'unlisted', 'anybody'].includes(privacy)) throw new ChannelError('refused', 'Choose who can see the video first.')
-  const file = d.files.find((f) => f.role === 'video')!
+  const file = await videoInParts(d.files.find((f) => f.role === 'video')!)
   const { body: v } = await line.ask(`${API}/me/videos?fields=uri,link,privacy.view,upload,metadata.connections.pictures.uri`, {
     method: 'POST',
     json: { upload: { approach: 'tus', size: file.size }, name: d.title, description: d.body, privacy: { view: privacy } }

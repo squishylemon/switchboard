@@ -1,6 +1,7 @@
 /** Everybody's car, seen from the side, from behind and from the front: the models people buy, and the plain shapes of traffic. */
-import { NO_MODS, type CarKind, type CarMods, type CarSpec } from '../../../shared/office'
+import { NO_MODS, plateText, type CarKind, type CarMods, type CarSpec } from '../../../shared/office'
 import { outline, paint, type Dir, type Px } from '../room/art'
+import { tiny } from './signArt'
 import { darkness } from './world'
 
 /** Normal, light, dark. */
@@ -122,11 +123,14 @@ function endView(px: Px, k: CarSpec, c: string, l: string, d: string, front: boo
 
 type P = [number, number]
 type Paint3 = [string, string, string]
-type Lamp = 'round' | 'square' | 'slit' | 'bar' | 'y' | 'eyes' | 'fins' | 'twin' | 'tall'
+type Lamp = 'round' | 'square' | 'slit' | 'bar' | 'y' | 'eyes' | 'fins' | 'twin' | 'tall' | 'close' | 'dots' | 'none'
 
 /** Lengths of the parts from above: bonnet, windscreen, roof, boot; and the height of the end that's near. */
 interface Ends { hood: number; win: number; roof: number; boot: number; face: number; inset: number; lamp: Lamp; tail: Lamp }
 interface Geo { w: number; top: number; far: number; roof: number; win: number; deck: number; face: number; inset: number; front: boolean }
+
+/** `closed`: the hood is up. `driven`: somebody sits in it, which shows in an open car. */
+interface Now { closed: boolean; driven: boolean }
 
 interface Body {
   len: number
@@ -140,9 +144,15 @@ interface Body {
   /** Its own look, whatever the colour. */
   paint?: (p: Paint3) => Paint3
   under?: (px: Px, p: Paint3) => void
-  over: (px: Px, p: Paint3) => void
+  over: (px: Px, p: Paint3, s: Now) => void
   ends: Ends
-  end?: (px: Px, p: Paint3, q: Geo) => void
+  end?: (px: Px, p: Paint3, q: Geo, s: Now) => void
+  /** One wheel in front. */
+  tri?: true
+  /** The rear wheels are covered. */
+  spat?: true
+  /** No body: `end` draws all there is. */
+  bare?: true
 }
 
 const CHROME = '#d5dce3'
@@ -289,7 +299,224 @@ const MODELS: Record<string, Body> = {
       const k = mix(c, '#14161f', 0.72)
       if (q.front) { px(2, q.top, q.w - 2, q.far - q.top, k); px(q.w / 2 - 2, q.face, 6, 8, CHROME); px(q.w / 2 - 1, q.face + 1, 4, 7, DARK); px(q.w / 2, q.face, 2, 1, TAIL); px(q.w / 2, q.deck, 2, q.face - q.deck, k) } else { px(1, q.deck, q.w, q.face - q.deck, k); px(q.w / 2, q.deck - 1, 2, q.face - q.deck, CHROME); for (const x of [5, 8, q.w - 9, q.w - 6]) { px(x, q.deck + 1, 2, 5, DARK) } px(q.w / 2 - 3, 34, 8, 2, CHROME) }
     }
+  },
+  // Hardly longer than it's high, with a black shell around the doors
+  crumb: {
+    len: 27, wide: 20, hull: [[0, 14], [0, 3], [2, -2], [5, -4], [15, -4], [19, 0], [22, 7], [25, 9], [26, 14]], glass: [[[7, 6], [7, -1], [14, -1], [18, 5], [18, 6]]], wheels: [5, 21],
+    over: (px, [c, l, d]) => { for (let i = 0; i < 9; i++) px(1 + (i > 6 ? i - 6 : 0), 6 - i, i > 6 ? 4 : 5 - (i > 4 ? 1 : 0), 1, DARK); px(4, -4, 11, 1, DARK); px(4, 6, 2, 11, DARK); px(19, 8, 1, 6, d); px(15, 9, 3, 1, d); px(7, 7, 12, 1, l); disc(px, 24, 11, 1, LAMP); px(0, 9, 2, 3, TAIL); px(1, 4, 2, 1, c) },
+    ends: { hood: 3, win: 8, roof: 8, boot: 1, face: 11, inset: 1, lamp: 'round', tail: 'round' },
+    end: (px, _, q) => { px(2, q.roof, 2, q.deck - q.roof, DARK); px(q.w - 2, q.roof, 2, q.deck - q.roof, DARK); px(2, q.roof, q.w - 2, 1, DARK); if (q.front) { px(8, q.face + 5, q.w - 14, 1, DARK); px(7, q.face + 4, 1, 1, DARK); px(q.w - 6, q.face + 4, 1, 1, DARK) } }
+  },
+  // A tin with a lid, and the biscuit from the label on the back
+  biscuit: {
+    len: 33, wide: 24, hull: [[0, 14], [0, -4], [23, -4], [24, 4], [31, 4], [32, 6], [32, 14]], glass: [[[3, 5], [3, 0], [10, 0], [10, 5]], [[13, 0], [20, 0], [20, 5], [13, 5]]], wheels: [7, 26],
+    over: (px, [, l, d]) => { px(0, -4, 25, 2, l); px(0, -2, 25, 1, d); for (let x = 2; x < 24; x += 3) px(x, -4, 1, 1, d); px(11, 0, 1, 16, d); px(22, 0, 1, 16, d); px(13, 8, 3, 1, CHROME); px(2, 7, 8, 7, d); px(3, 8, 6, 5, l); px(4, 9, 4, 3, '#d9a464'); px(5, 10, 1, 1, '#7d4a22'); px(7, 11, 1, 1, '#7d4a22'); px(24, 7, 8, 1, d); px(30, 8, 3, 4, LAMP); px(0, 8, 2, 4, TAIL); px(0, 15, 33, 2, DARK) },
+    ends: { hood: 6, win: 5, roof: 13, boot: 0, face: 12, inset: 0, lamp: 'square', tail: 'tall' },
+    end: (px, [, l, d], q) => { for (let y = q.roof + 2; y < q.win - 1; y += 3) { px(3, y, q.w - 4, 1, l); px(3, y + 1, q.w - 4, 1, d) } px(1, q.win - 1, q.w, 1, d); if (q.front) { for (let y = 2; y < 7; y += 2) px(8, q.face + y, q.w - 14, 1, DARK) } else { const m = q.w / 2 + 0.5; disc(px, m, q.face - 1, 4, '#8a5a2c'); disc(px, m, q.face - 1, 3, '#d9a464'); for (const [x, y] of [[-1, -2], [2, 0], [-2, 1]]) px(m + x, q.face - 1 + y, 1, 1, '#7d4a22') } px(1, 35, q.w, 2, DARK) }
+  },
+  // A saloon whose roof goes on to the very end. There's a couch in the back
+  trundle: {
+    len: 48, wide: 25, hull: [[0, 11], [1, 5], [4, 0], [6, -1], [29, -1], [35, 6], [46, 8], [47, 11]], glass: [[[4, 5], [6, 1], [13, 1], [13, 5]], [[15, 1], [21, 1], [21, 5], [15, 5]], [[23, 1], [28, 1], [32, 5], [23, 5]]], wheels: [9, 38],
+    over: (px, [, l, d]) => { px(6, -3, 22, 1, CHROME); for (const x of [7, 16, 26]) px(x, -2, 1, 1, '#8a94a4'); px(5, 3, 8, 3, '#b5533c'); px(5, 2, 2, 3, '#d9735a'); px(11, 2, 2, 3, '#d9735a'); px(14, 6, 1, 11, d); px(22, 6, 1, 11, d); px(16, 8, 3, 1, CHROME); px(24, 8, 3, 1, CHROME); px(1, 6, 34, 1, l); px(1, 12, 45, 1, d); px(44, 8, 3, 3, LAMP); px(0, 6, 2, 5, TAIL); px(0, 15, 4, 1, CHROME); px(44, 15, 4, 1, CHROME) },
+    ends: { hood: 7, win: 5, roof: 15, boot: 0, face: 10, inset: 2, lamp: 'square', tail: 'tall' },
+    end: (px, [, , d], q) => { for (const x of [q.inset + 2, q.w - q.inset - 1]) px(x, q.roof + 1, 1, q.win - q.roof - 2, CHROME); for (let y = q.roof + 4; y < q.win - 1; y += 4) px(q.inset + 4, y, q.w - 2 * q.inset - 6, 1, d); if (q.front) { px(8, q.face + 2, q.w - 14, 4, DARK); px(8, q.face + 3, q.w - 14, 1, CHROME) } else { px(q.inset + 3, q.win + 2, q.w - 2 * q.inset - 4, 3, '#b5533c'); px(q.inset + 3, q.win + 2, q.w - 2 * q.inset - 4, 1, '#d9735a') } px(2, 35, q.w - 2, 1, CHROME) }
+  },
+  // The hatch is open, the soup is on, and the sign is a bowl
+  noodle: {
+    len: 46, wide: 26, hull: [[0, 12], [0, -5], [1, -6], [31, -6], [33, -4], [34, 0], [39, 1], [43, 8], [45, 12]], glass: [[[35, 1], [38, 1], [42, 7], [35, 7]]], wheels: [9, 37],
+    over: (px, [, l, d]) => {
+      px(5, -3, 22, 10, '#4a2a20'); px(5, -3, 22, 2, '#ffcf7a'); px(6, -1, 20, 1, '#a8643a'); px(9, 1, 3, 5, '#e8b48c'); px(8, 3, 5, 4, '#f7f3ea'); px(8, -1, 5, 2, '#ffffff'); px(17, 4, 5, 3, '#9aa3ad'); px(17, 4, 5, 1, CHROME); px(18, 1, 1, 2, '#e8ecf4'); px(20, 0, 1, 2, '#e8ecf4')
+      px(4, 7, 24, 1, '#f3d29a'); px(4, 8, 24, 1, '#8f5330'); for (let x = 4; x < 28; x++) { const c = (x >> 2) % 2 ? '#f7f3ea' : '#d2453c'; px(x, -5, 1, 3, c); if (x % 4 < 3) px(x, -2, 1, 1, c) }
+      px(10, -11, 13, 1, '#d2453c'); px(11, -10, 11, 2, '#f7f3ea'); px(12, -8, 9, 1, '#d2453c'); px(13, -7, 7, 1, '#b5b1a4'); px(12, -12, 9, 1, '#ffd98a'); lineTo(px, [16, -11], [23, -14], '#8f5330')
+      px(29, -3, 1, 19, d); px(33, 1, 1, 15, d); px(1, 13, 43, 1, l); px(42, 10, 3, 3, LAMP); px(0, 7, 1, 4, TAIL)
+    },
+    ends: { hood: 2, win: 7, roof: 19, boot: 0, face: 12, inset: 0, lamp: 'round', tail: 'tall' },
+    end: (px, [, l, d], q) => {
+      for (const x of [1, q.w - 2]) for (let y = q.roof + 2; y < q.win - 2; y++) px(x, y, 3, 1, (y >> 1) % 2 ? '#f7f3ea' : '#d2453c')
+      const m = q.w / 2 + 0.5; const y = q.roof + 9; disc(px, m, y, 6, '#d2453c'); disc(px, m, y, 5, '#f7f3ea'); disc(px, m, y, 4, '#ffd98a'); for (const i of [-2, 0, 2]) px(m - 3, y + i, 6, 1, '#e0a040'); px(m + 1, y - 2, 2, 2, '#ffffff'); px(m + 1, y - 1, 1, 1, '#ff9a2e'); px(m - 3, y + 1, 2, 2, '#4f8f4a'); lineTo(px, [m + 2, y + 1], [m + 7, y - 6], '#8f5330')
+      if (!q.front) { px(2, q.win - 3, q.w - 2, q.face - q.win + 6, d); px(3, q.win - 2, q.w - 4, q.face - q.win + 4, '#f1e6d0'); px(q.w / 2, q.win - 2, 1, 13, d); px(6, q.win, 5, 5, '#a8d8e8'); px(q.w - 9, q.win, 5, 5, '#a8d8e8') } else px(8, q.face + 3, q.w - 14, 1, l)
+    }
+  },
+  // Built for the mountains, washed on Saturdays
+  mudlark: {
+    len: 46, wide: 27, low: 16, hull: [[0, 9], [0, -4], [1, -5], [30, -5], [33, 2], [43, 2], [45, 4], [45, 10]], glass: [[[3, 2], [3, -2], [11, -2], [11, 2]], [[14, -2], [20, -2], [20, 2], [14, 2]], [[23, -2], [29, -2], [31, 2], [23, 2]]], wheels: [10, 36],
+    over: (px, [, l, d]) => { px(1, -5, 30, 1, '#f7f3ea'); px(1, -4, 30, 1, '#d5cfc0'); px(12, -3, 1, 18, d); px(22, -3, 1, 18, d); px(14, 5, 3, 1, DARK); px(24, 5, 3, 1, DARK); px(1, 3, 43, 1, l); for (const x of [10, 36]) { px(x - 6, 10, 12, 2, DARK); px(x - 6, 12, 2, 3, DARK); px(x + 4, 12, 2, 3, DARK) } px(16, 14, 14, 2, DARK); px(33, -7, 2, 10, DARK); px(33, -8, 4, 2, DARK); px(43, 4, 2, 4, LAMP); px(44, 9, 2, 4, DARK); px(0, 5, 1, 4, TAIL); for (const [x, y] of [[17, 9], [18, 8], [19, 7], [19, 9]]) px(x, y, 1, 1, '#ffffff') },
+    ends: { hood: 8, win: 4, roof: 14, boot: 0, face: 13, inset: 1, lamp: 'round', tail: 'square' },
+    end: (px, [, l, d], q) => { px(2, q.roof, q.w - 2, q.win - q.roof, '#f7f3ea'); px(2, q.win - 1, q.w - 2, 1, '#d5cfc0'); for (let x = 6; x < q.w - 3; x += 5) px(x, q.roof + 2, 1, q.win - q.roof - 4, '#d5cfc0'); if (q.front) { px(9, q.face + 2, q.w - 16, 5, DARK); for (let x = 10; x < q.w - 8; x += 2) px(x, q.face + 3, 1, 3, '#8a94a4'); px(4, q.deck + 2, q.w - 6, 1, d); px(q.w - 1, q.roof + 4, 2, 13, DARK) } else { const m = q.w / 2 + 0.5; disc(px, m, q.face + 2, 6, TYRE); disc(px, m, q.face + 2, 4, '#4a4f5c'); disc(px, m, q.face + 2, 2, l) } px(1, 34, q.w, 3, DARK); px(4, 35, 3, 1, CHROME); px(q.w - 5, 35, 3, 1, CHROME) }
+  },
+  // A drop of glass on three wheels
+  bubble: {
+    len: 31, wide: 22, tri: true, hull: [[0, 14], [1, 8], [4, 2], [8, -2], [12, -4], [17, -4], [22, -1], [26, 5], [29, 10], [30, 14]], glass: [[[5, 5], [8, 0], [12, -2], [13, -2], [13, 5]], [[15, -2], [17, -2], [21, 0], [25, 6], [25, 7], [15, 7]]], wheels: [7, 25],
+    over: (px, [, l, d]) => { px(1, 8, 28, 1, CHROME); px(14, -3, 1, 18, d); px(16, 10, 3, 1, d); for (const y of [10, 12]) px(2, y, 4, 1, d); disc(px, 28, 11, 1, LAMP); px(0, 10, 2, 2, TAIL); px(21, 9, 1, 6, d); px(9, -3, 6, 1, l) },
+    ends: { hood: 4, win: 10, roof: 5, boot: 6, face: 9, inset: 3, lamp: 'close', tail: 'round' },
+    end: (px, [c, l, d], q) => {
+      if (q.front) { px(q.w / 2, q.deck, 1, 11, d); px(q.w - 7, q.face + 1, 3, 1, CHROME); px(q.w / 2 - 3, 36, 8, 4, TYRE); px(q.w / 2 - 2, 35, 6, 1, d) } else { for (let y = 0; y < 3; y++) px(7, q.deck + 1 + y * 2, q.w - 12, 1, d); px(1, q.deck, 3, 2, l); px(1, q.face - 1, 1, 6, c) }
+      px(2, 34, q.w - 2, 1, CHROME)
+    }
+  },
+  // Two seats, a strap over the bonnet and the sky. The hood goes up when it rains
+  sunday: {
+    len: 44, wide: 25, hull: [[0, 12], [1, 8], [6, 6], [22, 7], [27, 7], [40, 8], [43, 12]], glass: [], wheels: [9, 35],
+    over: (px, [, l, d], s) => {
+      if (s.closed) { area(px, [[9, 7], [12, 2], [15, 0], [22, 0], [27, 7]], '#c9b48c', '#e8d8b4'); area(px, [[18, 6], [18, 3], [22, 3], [24, 6]], '#a8d8e8', '#d8f0f8'); px(14, 1, 1, 6, '#a08c66'); px(9, 6, 18, 1, '#a08c66') } else {
+        px(10, 6, 16, 2, '#3a2418'); px(11, 2, 4, 5, '#a9693f'); px(11, 2, 4, 1, '#cf8f54'); px(18, 4, 3, 3, '#a9693f'); px(6, 5, 5, 2, '#c9b48c'); px(6, 5, 5, 1, '#e8d8b4')
+        if (s.driven) { px(16, 4, 4, 4, '#3f6ea8'); px(16, 0, 4, 4, '#e8b48c'); px(15, -1, 5, 2, '#8f5330'); px(20, 0, 1, 1, '#8f5330'); px(18, 1, 2, 1, DARK); px(12, 4, 4, 1, '#e5534b'); px(9, 3, 4, 1, '#e5534b') }
+        lineTo(px, [24, 1], [27, 7], CHROME); lineTo(px, [23, 2], [25, 6], '#a8d8e8'); px(22, 4, 1, 3, DARK)
+      }
+      px(15, 8, 1, 8, d); px(23, 8, 1, 8, d); px(17, 10, 3, 1, CHROME); px(33, 7, 2, 9, '#8f5330'); px(33, 11, 2, 1, '#f7d94a'); px(1, 14, 41, 1, CHROME); px(1, 8, 8, 1, l); disc(px, 40, 10, 1, LAMP); px(0, 10, 2, 2, TAIL); px(0, 16, 3, 1, CHROME)
+    },
+    ends: { hood: 11, win: 4, roof: 7, boot: 7, face: 8, inset: 3, lamp: 'round', tail: 'round' },
+    end: (px, [c, l, d], q, s) => {
+      const x = 2 + q.inset; const w = q.w - 2 - q.inset * 2
+      if (s.closed) { px(x - 1, q.roof, w + 2, q.win - q.roof, '#c9b48c'); px(x - 1, q.roof, w + 2, 1, '#e8d8b4'); px(x, q.roof + 3, w, 1, '#a08c66') } else {
+        const y = q.far; const h = q.deck - y
+        px(x - 1, y, w + 2, h, c); px(x, y, w, h, '#3a2418')
+        const seat = q.front ? y + 2 : q.deck - 6
+        for (const at of [x + 1, x + w - 7]) { px(at, seat, 6, 5, '#a9693f'); px(at, seat, 6, 1, '#cf8f54') }
+        if (s.driven) { const at = q.front ? x + w - 6 : x + 2; px(at, seat - 3, 4, 5, q.front ? '#e8b48c' : '#8f5330'); px(at, seat - 4, 4, 2, '#8f5330'); if (q.front) px(at, seat - 1, 4, 1, DARK); px(at - 1, seat + 2, 6, 2, '#e5534b') }
+        if (q.front) { px(x - 1, q.win + 1, w + 2, 3, '#a8d8e8'); px(x - 1, q.win, w + 2, 1, CHROME); px(x - 1, q.win, 1, 4, CHROME); px(x + w, q.win, 1, 4, CHROME) } else { px(x - 1, y, w + 2, 1, CHROME); px(x, y + 1, w, 1, '#a8d8e8'); px(x, q.deck - 1, w, 3, '#c9b48c'); px(x, q.deck - 1, w, 1, '#e8d8b4') }
+      }
+      if (q.front) { for (const at of [6, q.w - 6]) px(at, q.deck + 1, 2, q.face - q.deck, '#8f5330'); px(9, q.face + 2, q.w - 16, 4, CHROME); for (let at = 10; at < q.w - 8; at += 2) px(at, q.face + 3, 1, 3, DARK) } else px(q.w / 2, q.deck + 2, 1, q.face - q.deck - 2, d)
+      px(2, 35, q.w - 2, 1, CHROME); px(1, q.face, q.w, 1, l)
+    }
+  },
+  // A sailplane that stayed on the ground: covered wheels, sun on the roof, one tail fin
+  glider: {
+    len: 47, wide: 25, hull: [[0, 9], [1, 6], [9, 3], [18, -2], [29, -2], [39, 6], [44, 9], [46, 13]], glass: [[[19, 5], [21, 0], [29, 0], [36, 6], [19, 6]]], wheels: [9, 37], spat: true,
+    over: (px, [, l, d]) => { px(0, -3, 3, 1, l); px(0, -2, 4, 2, l); px(1, 0, 4, 2, l); px(2, 2, 5, 3, l); px(4, -2, 1, 2, d); px(5, 0, 1, 2, d); lineTo(px, [9, 3], [17, -1], '#2a3f6a'); lineTo(px, [10, 4], [17, 0], '#4a6fb0'); px(27, 0, 1, 16, d); px(20, 8, 4, 1, l); px(1, 13, 44, 1, '#8ff0e0'); px(41, 9, 2, 1, '#eaffff'); px(43, 10, 2, 1, '#eaffff'); px(0, 7, 3, 1, TAIL); px(0, 9, 2, 1, TAIL) },
+    ends: { hood: 6, win: 9, roof: 6, boot: 8, face: 8, inset: 4, lamp: 'dots', tail: 'dots' },
+    end: (px, [, l, d], q) => {
+      const x = 3 + q.inset; const w = q.w - 4 - q.inset * 2; const m = q.w / 2
+      const [y, h] = q.front ? [q.roof + 1, q.win - q.roof - 1] : [q.roof + 1, q.deck - q.roof - 1]
+      px(x, y, w, h, '#2a3f6a'); for (let i = 0; i < h; i += 3) px(x, y + i, w, 1, '#4a6fb0'); for (let i = 3; i < w; i += 4) px(x + i, y, 1, h, '#4a6fb0')
+      if (q.front) { px(m, q.top - 5, 2, 6, l); px(2, q.face + 6, q.w - 2, 1, '#8ff0e0') } else { px(m, q.deck - 6, 2, 13, l); px(m + 2, q.deck - 5, 1, 12, d); px(2, q.face + 6, q.w - 2, 1, '#8ff0e0') }
+    }
+  },
+  // Fins like a rocket's, and a boot you could park in
+  finback: {
+    len: 52, wide: 27, hull: [[0, -3], [4, -3], [19, 6], [21, 6], [25, -1], [36, -1], [40, 6], [50, 7], [51, 11]], glass: [[[23, 5], [26, 1], [30, 1], [30, 5]], [[32, 1], [35, 1], [39, 5], [32, 5]]], wheels: [11, 42],
+    over: (px, [, l, d]) => { px(24, -1, 13, 1, '#ffffff'); px(24, 0, 13, 1, '#f7f3ea'); lineTo(px, [0, -3], [19, 6], '#ffffff'); px(0, -4, 5, 1, CHROME); disc(px, 1, 1, 1, TAIL); disc(px, 1, 5, 1, TAIL); px(1, 1, 1, 1, '#ffd0c8'); px(1, 5, 1, 1, '#ffd0c8'); for (let i = 0; i < 26; i++) px(2 + i, 9 - i * 0.05, 1, Math.max(1, 4 - (i >> 3)), '#f7f3ea'); px(2, 13, 48, 1, CHROME); px(31, 7, 1, 9, d); px(33, 9, 3, 1, CHROME); px(46, 8, 3, 3, LAMP); px(50, 8, 2, 3, LAMP); px(0, 15, 7, 2, CHROME); px(45, 14, 7, 3, CHROME); px(46, 14, 5, 1, '#ffffff'); px(41, 6, 9, 1, l) },
+    ends: { hood: 8, win: 5, roof: 6, boot: 12, face: 9, inset: 3, lamp: 'twin', tail: 'none' },
+    end: (px, [, l, d], q) => {
+      px(1 + q.inset, q.roof, q.w - q.inset * 2, q.win - q.roof, '#f7f3ea'); px(1 + q.inset, q.roof, q.w - q.inset * 2, 1, '#ffffff')
+      px(1, 34, q.w, 3, CHROME); px(1, 34, q.w, 1, '#ffffff')
+      if (q.front) { px(9, q.face + 2, q.w - 16, 4, '#8a94a4'); for (let x = 9; x < q.w - 7; x += 2) px(x, q.face + 2, 1, 4, '#ffffff'); for (const x of [1, q.w - 2]) { px(x, q.top - 5, 3, 9, d); px(x, q.top - 6, 3, 1, '#ffffff') } px(q.w / 2, q.deck, 2, 6, CHROME) } else {
+        for (const x of [0, q.w - 2]) { px(x, q.deck - 6, 4, 15, l); px(x + (x ? 0 : 3), q.deck - 5, 1, 14, d); px(x, q.deck - 7, 4, 1, '#ffffff'); disc(px, x + 1.5, q.face - 1, 2, TAIL); disc(px, x + 1.5, q.face + 4, 1, TAIL); px(x + 1, q.face - 2, 1, 1, '#ffd0c8') }
+        px(7, q.face + 1, q.w - 12, 1, CHROME); px(q.w / 2, q.deck + 1, 1, q.face - q.deck, d)
+      }
+    }
+  },
+  // Gold foil, wire wheels and no doors
+  lunar: {
+    len: 42, wide: 27, low: 17, bare: true, hull: [[0, 11], [41, 11]], glass: [], wheels: [7, 35],
+    under: (px) => { for (let y = 11; y < 17; y++) for (let x = 1; x < 41; x++) { const n = noise(x >> 1, y); px(x, y, 1, 1, n > 0.72 ? '#fff0a8' : n > 0.3 ? '#e8b43a' : '#a9741c') } px(0, 11, 42, 1, '#ffe48a') },
+    over: (px, [c, l, d], s) => {
+      px(2, 5, 9, 6, '#d5dce3'); px(2, 5, 9, 1, '#ffffff'); px(2, 7, 9, 2, '#3f6ea8'); px(6, 6, 1, 4, '#8a94a4')
+      px(13, 1, 2, 10, '#8a94a4'); px(13, 9, 8, 2, '#8a94a4'); px(14, 1, 2, 7, c); px(15, 8, 7, 1, l); px(26, 4, 1, 7, '#8a94a4'); px(24, 4, 4, 2, DARK)
+      if (s.driven) { px(16, 3, 5, 6, '#e8ecf4'); px(19, 8, 6, 2, '#d5dce3'); px(16, -4, 6, 6, '#ffffff'); px(18, -3, 4, 4, '#e0a040'); px(18, -3, 2, 1, '#fff0a8'); px(20, 4, 5, 2, '#d5dce3') }
+      px(34, -7, 1, 18, '#8a94a4'); for (let i = 0; i < 5; i++) { px(30 + i, -7 - (4 - i), 10 - i * 2, 1, i ? '#e8b43a' : '#fff0a8') } px(35, -13, 1, 2, CHROME)
+      for (const x of [7, 35]) { px(x - 6, 12, 12, 1, l); px(x - 7, 13, 14, 2, c); px(x - 7, 15, 1, 1, d); px(x + 6, 15, 1, 1, d) } px(40, 12, 2, 2, LAMP); px(0, 12, 1, 3, TAIL)
+    },
+    ends: { hood: 8, win: 0, roof: 10, boot: 8, face: 8, inset: 0, lamp: 'square', tail: 'square' },
+    end: (px, [c, l, d], q, s) => {
+      for (let y = q.top + 2; y < 35; y++) for (let x = 5; x < q.w - 3; x++) { const n = noise(x >> 1, y); px(x, y, 1, 1, n > 0.72 ? '#fff0a8' : n > 0.3 ? '#e8b43a' : '#a9741c') }
+      px(5, q.top + 1, q.w - 8, 1, '#ffe48a'); px(5, 34, q.w - 8, 2, '#8a94a4')
+      const back = q.front ? q.top + 3 : 25; px(7, back, q.w - 12, 7, '#d5dce3'); px(7, back, q.w - 12, 1, '#ffffff'); px(7, back + 3, q.w - 12, 2, '#3f6ea8'); px(q.w / 2, back + 2, 1, 4, '#8a94a4')
+      const seat = q.front ? 15 : 14; for (const x of [6, q.w - 11]) { px(x, seat, 8, 7, c); px(x, seat, 8, 1, l); px(x, seat + 6, 8, 1, d) }
+      if (s.driven) { const x = q.front ? q.w - 10 : 7; px(x, seat - 5, 6, 6, '#ffffff'); if (q.front) { px(x + 1, seat - 4, 4, 4, '#e0a040'); px(x + 1, seat - 4, 2, 1, '#fff0a8') } else px(x + 1, seat + 1, 4, 5, '#d5dce3'); px(x - 1, seat + 1, 1, 4, '#e8ecf4'); px(x + 6, seat + 1, 1, 4, '#e8ecf4') }
+      const dish = q.front ? 27 : 4; const m = q.w / 2 + 0.5; px(m, dish, 1, 6, '#8a94a4'); disc(px, m, dish, 4, '#a9741c'); disc(px, m, dish, 3, '#e8b43a'); px(m - 1, dish - 2, 2, 1, '#fff0a8'); px(m, dish, 1, 1, '#ffffff')
+      for (const x of [0, q.w - 4]) for (const y of [3, 26]) { px(x, y, 6, 4, c); px(x, y, 6, 1, l); px(x, y + 4, 6, 1, d) }
+    }
   }
+}
+
+/* ---------- Finishes and liveries ---------- */
+
+/** What stands on the doors of a car with the studio's name on it: see `nameDoors`. */
+let studio = ''
+/** The studio's name for the doors, as much of it as fits: seven small letters, or the first letters of its words. */
+export function nameDoors(name: string): void {
+  const all = plateWords(name)
+  const words = all.split(' ')
+  studio = all.length <= 7 ? all : words[0].length > 2 && words[0].length <= 7 ? words[0] : words.length > 1 ? words.map((w) => w[0]).join('').slice(0, 7) : all.slice(0, 7)
+}
+const plateWords = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().replace(/[^A-Z0-9 ]+/g, ' ').replace(/ +/g, ' ').trim()
+/** What the pictures of a car depend on besides the car. */
+export const doorName = (k: CarSpec): string => (k.mods?.livery === 'name' ? studio : '')
+
+type Cover = (x: number, y: number, k: number) => string | null
+/** Light and dark follow the bodywork: `k` is 0 for the paint, 1 for its light and 2 for its dark edges. */
+const shade = (c: string, k: number): string => (k === 1 ? mix(c, '#ffffff', 0.4) : k === 2 ? mix(c, '#1c1626', 0.4) : c)
+const fade = (all: string[], at: number): string => { const n = Math.max(0, Math.min(all.length - 1.001, at * (all.length - 1))); const i = Math.floor(n); return mix(all[i], all[i + 1], Math.round((n - i) * 4) / 4) }
+const SHIFT = ['#2fb8a6', '#3f7fd0', '#7a4fd0', '#c84aa8', '#e8934a', '#8fc04a', '#2fb8a6']
+const SUNSET = ['#5a3a8c', '#b0407c', '#e8604a', '#ff9a3c', '#ffd166']
+
+/** The liveries that look the same from every side. */
+function pattern(kind: CarMods['livery'], [c, , d]: Paint3, ink: string, top: number, bottom: number): Cover | null {
+  if (kind === 'dots') return (x, y) => { const row = Math.floor((y + 40) / 4); return (y + 40) % 4 < 2 && (x + (row % 2) * 3 + 60) % 6 < 2 ? ink : null }
+  if (kind === 'sunset') return (_, y, k) => shade(fade(SUNSET, (y - top) / (bottom - top)), k)
+  if (kind === 'camo') { const all = [mix(c, d, 0.75), mix(c, '#f7f3ea', 0.45), mix(c, '#5b6040', 0.6), c]; return (x, y, k) => (k ? null : all[Math.floor(noise(Math.floor(x / 3) + 7, Math.floor((y + 40) / 2)) * 4)]) }
+  return null
+}
+/** What the finish makes of the paint that's still to be seen. `turn` moves the colours when the car turns. */
+function finish(m: CarMods, p: Paint3, turn: number, second: (x: number, y: number) => boolean): Cover | null {
+  if (m.finish === 'metallic') return (x, y, k) => { const n = (x + y + 60 + turn * 5) % 15; return k === 0 ? (n < 2 ? mix(p[0], '#ffffff', 0.5) : n < 4 ? mix(p[0], '#ffffff', 0.24) : n > 10 ? mix(p[0], p[2], 0.35) : null) : k === 1 ? mix(p[1], '#ffffff', 0.55) : null }
+  if (m.finish === 'twotone') { const q = CAR_COLORS[m.second % CAR_COLORS.length].split(' '); return (x, y, k) => (second(x, y) ? q[k] : null) }
+  if (m.finish === 'chameleon') return (x, y, k) => shade(mix(fade(SHIFT, (((x + y * 1.4 + turn * 15 + 90) / 44) % 1)), p[0], 0.2), k)
+  return null
+}
+/** Matt paint has hardly any light on its edges. White and black move a little out of the way of chrome and rubber, so that only the bodywork is painted over. */
+function paintOf(p: Paint3, m: CarMods): Paint3 {
+  if (m.finish === 'gloss' && NO_REPAINT.includes(m.livery)) return p
+  const q = m.finish === 'matt' ? [mix(p[0], '#77757c', 0.22), mix(p[0], '#8d8b92', 0.4), mix(p[0], p[2], 0.6)] : p
+  return q.map((c) => ({ '#ffffff': '#fefefd', '#22242e': '#23252f' })[c] ?? c) as Paint3
+}
+const NO_REPAINT: CarMods['livery'][] = ['none', 'racing', 'checker', 'bolts', 'flames', 'galaxy']
+
+const BEAM: Record<CarMods['lights'], [string, string]> = { warm: [LAMP, '#ffffff'], white: ['#c4e2ff', '#ffffff'], yellow: ['#ffc62e', '#fff0a0'], lashes: [LAMP, '#ffffff'] }
+const LASH = '#120c14'
+/** The rings of light in the wheels. */
+const RING = '#7df0ff'
+
+/** Something small on a string behind the windscreen. */
+function hang(px: Px, kind: CarMods['mirror'], x: number, y: number): void {
+  if (kind === 'dice') { px(x - 1, y, 2, 2, '#ffffff'); px(x + 1, y + 1, 2, 2, '#ff5b6a'); px(x - 1, y, 1, 1, '#d2453c') }
+  if (kind === 'tree') { px(x, y, 1, 1, '#2f8f4a'); px(x - 1, y + 1, 3, 1, '#2f8f4a'); px(x - 1, y + 2, 3, 1, '#49b866'); px(x, y + 3, 1, 1, '#8f5330') }
+  if (kind === 'duck') { px(x, y, 2, 2, '#ffd93a'); px(x + 2, y + 1, 1, 1, '#ff8a2e'); px(x - 1, y + 2, 3, 1, '#ffd93a') }
+  if (kind === 'disco') { px(x - 1, y, 3, 3, '#c8d4e4'); px(x - 1, y, 1, 1, '#ffffff'); px(x + 1, y + 1, 1, 1, '#ff9ad8'); px(x, y + 2, 1, 1, '#7d8ea6') }
+}
+
+/** Something on the roof, from the side: around `x`, on a roof at `y` that's `w` long. */
+function loadSide(px: Px, kind: CarMods['roof'], x: number, y: number, w: number): void {
+  const feet = (at: number) => { for (const s of [-at, at - 1]) px(x + s, y - 2, 1, 2, '#6b6f7c') }
+  if (kind === 'rack') { const h = Math.max(4, Math.min(10, w >> 1)); feet(h - 1); px(x - h, y - 3, h * 2, 1, CHROME); px(x - h, y - 4, 1, 1, CHROME); px(x + h - 1, y - 4, 1, 1, CHROME); px(x - h, y - 2, h * 2, 1, DARK) }
+  if (kind === 'surf') { feet(4); px(x - 13, y - 4, 26, 2, '#ff8a6a'); px(x - 12, y - 4, 24, 1, '#ffd9b0'); px(x + 13, y - 5, 2, 1, '#ffd9b0'); px(x - 6, y - 4, 3, 2, '#3fb0a8'); px(x + 3, y - 4, 2, 2, '#ffffff'); px(x - 12, y - 2, 2, 2, '#3fb0a8') }
+  if (kind === 'ski') { feet(4); for (const [i, c, hi] of [[0, '#d2453c', '#ff9a8a'], [2, '#3f6ea8', '#8ab8f0']] as const) { px(x - 12, y - 3 - i, 24, 1, c); px(x + 12, y - 4 - i, 1, 1, c); px(x + 13, y - 5 - i, 1, 1, c); px(x - 3, y - 3 - i, 4, 1, hi) } }
+  if (kind === 'box') { feet(4); px(x - 9, y - 6, 18, 4, '#3a3f4e'); px(x - 8, y - 7, 15, 1, '#7d8598'); px(x + 9, y - 5, 2, 3, '#3a3f4e'); px(x - 9, y - 4, 20, 1, '#22242e'); px(x - 1, y - 4, 2, 1, CHROME) }
+  if (kind === 'taxi') { px(x - 5, y - 5, 10, 5, '#ffd24a'); px(x - 5, y - 5, 10, 1, '#fff2b0'); for (let i = 0; i < 8; i++) px(x - 4 + i, y - 3 + (i % 2), 1, 1, DARK); px(x - 5, y - 1, 10, 1, '#a87c1f') }
+  if (kind === 'bike') {
+    for (const s of [-6, 5]) for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) { const q = i * i + j * j; if (q > 5 && q < 12) px(x + s + i, y - 4 + j, 1, 1, '#aeb6c4') }
+    lineTo(px, [x - 6, y - 4], [x - 2, y - 7], '#ff6a3c'); lineTo(px, [x - 2, y - 7], [x + 3, y - 7], '#ff6a3c'); lineTo(px, [x - 6, y - 4], [x, y - 4], '#ff6a3c'); lineTo(px, [x, y - 4], [x + 3, y - 7], '#ff6a3c'); lineTo(px, [x + 3, y - 7], [x + 5, y - 4], '#ff6a3c'); px(x - 4, y - 8, 4, 1, '#8f5330'); px(x + 3, y - 8, 3, 1, '#ffffff')
+  }
+}
+/** The same from above, on a roof from `y0` to `y1` around `m`. `front`: its nose points down. */
+function loadEnd(px: Px, kind: CarMods['roof'], m: number, y0: number, y1: number, cw: number, front: boolean): void {
+  const h = y1 - y0
+  if (kind === 'rack') { const w = cw - 6; const n = Math.max(4, h); for (const x of [m - w / 2, m + w / 2 - 1]) px(x, y0 - 1, 1, n + 1, CHROME); for (let y = 0; y <= n; y += 3) { px(m - w / 2, y0 - 1 + y, w, 1, CHROME); px(m - w / 2 + 1, y0 + y, w - 2, 1, DARK) } }
+  if (kind === 'surf') { const a = y0 - 5; const n = h + 12; for (let i = 0; i < n; i++) { const t = front ? i : n - 1 - i; const w = t < 2 ? 4 : t > n - 3 ? (t > n - 2 ? 2 : 4) : 6; px(m - w / 2, a + i, w, 1, '#ffd9b0'); if (w === 6) px(m - 3, a + i, 1, 1, '#ff8a6a') } px(m - 3, a + (n >> 1), 6, 2, '#3fb0a8'); px(m - 0.5, a + 2, 1, n - 4, '#ff8a6a') }
+  if (kind === 'ski') for (const [x, c, hi] of [[-4, '#d2453c', '#ff9a8a'], [2, '#3f6ea8', '#8ab8f0']] as const) { px(m + x, y0 - 5, 2, h + 11, c); px(m + x, y0 - 5, 1, h + 11, hi); px(m + x - 0.5, y0 + (h >> 1), 3, 3, DARK) }
+  if (kind === 'box') { const n = Math.max(9, h + 1); px(m - 5, y0 - 1, 10, n, '#3a3f4e'); px(m - 4, y0 - 2, 8, 1, '#7d8598'); px(m - 5, y0 - 1, 1, n, '#7d8598'); px(m - 5, y0 + n - 4, 10, 3, '#22242e'); px(m - 1, y0 + n - 3, 2, 1, CHROME) }
+  if (kind === 'taxi') { const y = y0 + (h >> 1) - 3; px(m - 6, y, 12, 6, '#ffd24a'); px(m - 6, y, 12, 1, '#fff2b0'); for (let i = 0; i < 10; i++) px(m - 5 + i, y + 2 + (i % 2), 1, 1, DARK); px(m - 6, y + 5, 12, 1, '#a87c1f') }
+  if (kind === 'bike') { px(m - 1, y0 - 5, 2, 7, '#1c1a22'); px(m - 1, y1 - 2, 2, 7, '#1c1a22'); px(m - 1, y0 + 1, 2, h - 1, '#ff6a3c'); const bar = front ? y1 - 2 : y0; px(m - 5, bar, 10, 1, CHROME); px(m - 5, bar, 2, 1, '#1c1a22'); px(m + 3, bar, 2, 1, '#1c1a22'); px(m - 1.5, front ? y0 : y1 - 3, 3, 3, '#1c1a22'); px(m - 3, y0 + (h >> 1), 6, 1, '#6b6f7c') }
+}
+
+/** A number plate too small to read, but a different one for each text. */
+function plate(px: Px, m: number, y: number, text: string): void {
+  const all = [...plateText(text)]
+  const w = Math.max(9, all.length * 2 + 3)
+  const x = Math.round(m - w / 2)
+  px(x, y, w, 4, '#fdfbf2'); px(x, y, 1, 4, '#3f6ea8')
+  all.forEach((c, i) => { const n = c.codePointAt(0)! % 3; if (c !== ' ') px(x + 2 + Math.floor((w - 2 - all.length * 2) / 2) + i * 2, y + (n === 1 ? 2 : 1), 1, n ? 1 : 2, '#2a2c38') })
 }
 
 const GLASS: Record<CarMods['tint'], [string, string]> = { none: ['#a8d8e8', '#d8f0f8'], light: ['#6a93a8', '#9cc0d0'], dark: ['#2a3140', '#5a6880'] }
@@ -309,10 +536,14 @@ function area(px: Px, pts: P[], c: string, top: string): void {
 }
 
 /** Wheels of 8 pixels, standing on the road at y 22. */
-function wheel(px: Px, cx: number, kind: CarMods['wheels']): void {
+function wheel(px: Px, cx: number, kind: CarMods['wheels'], c0: string): void {
   const x = cx - 4
   px(x + 1, 14, 6, 8, TYRE); px(x, 15, 8, 6, TYRE)
   if (kind === 'steel') { px(x + 2, 16, 4, 4, '#b7bcc8'); px(x + 3, 17, 2, 2, '#6b6f7c'); return }
+  if (kind === 'white') { px(x + 2, 15, 4, 6, '#fdfbf2'); px(x + 1, 16, 6, 4, '#fdfbf2'); px(x + 2, 16, 4, 4, c0); px(x + 3, 17, 2, 2, CHROME); return }
+  if (kind === 'spokes') { px(x + 2, 15, 4, 6, '#3a3d4a'); px(x + 1, 16, 6, 4, '#3a3d4a'); for (let i = 0; i < 6; i++) { px(x + 1 + i, 15 + i, 1, 1, CHROME); px(x + 6 - i, 15 + i, 1, 1, CHROME) } px(x + 3, 15, 2, 1, '#8a94a4'); px(x + 3, 20, 2, 1, '#8a94a4'); px(x + 3, 17, 2, 2, '#ffffff'); return }
+  if (kind === 'retro') { px(x + 2, 15, 4, 6, '#c3ccd8'); px(x + 1, 16, 6, 4, '#c3ccd8'); px(x + 2, 15, 3, 1, '#ffffff'); px(x + 1, 16, 1, 2, '#ffffff'); px(x + 3, 17, 2, 2, c0); px(x + 3, 20, 3, 1, '#7d8ea6'); return }
+  if (kind === 'rings') { px(x + 2, 15, 4, 6, RING); px(x + 1, 16, 6, 4, RING); px(x + 2, 16, 4, 4, '#22242e'); px(x + 3, 17, 2, 2, '#4a4f5c'); px(x + 2, 15, 2, 1, '#eaffff'); return }
   const [c, l, d] = kind === 'gold' ? ['#f6c945', '#fff6c4', '#a96f1b'] : kind === 'chrome' ? ['#dfe9f4', '#ffffff', '#7d8ea6'] : ['#4a4f5c', '#e8ecf4', '#30333f']
   px(x + 2, 15, 4, 6, c); px(x + 1, 16, 6, 4, c)
   if (kind === 'sport') { px(x + 3, 15, 2, 6, l); px(x + 1, 17, 6, 1, l); px(x + 2, 19, 1, 1, l); px(x + 5, 19, 1, 1, l); px(x + 3, 17, 2, 1, d); return }
@@ -338,37 +569,60 @@ function galaxy(x: number, y: number, k: number): string {
   return c > 1 ? '#d0569e' : c > 0.2 ? '#7a3aa8' : k === 1 ? '#5a4a9a' : k === 2 ? '#1c1440' : '#33226a'
 }
 
-function sideOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Paint3, size: [number, number, number]): void {
+function sideOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Paint3, size: [number, number, number], s: Now): void {
   const [c, l, d] = p
-  const mods = k.mods ?? NO_MODS
+  const mods = { ...NO_MODS, ...k.mods }
   const low = m.low ?? 19
-  for (let x = 0; x < m.len; x++) { const y = Math.round(heightAt(m.hull, x)); px(x, y, 1, low - y, c); px(x, y, 1, 1, l) }
-  px(1, low - 2, m.len - 2, 2, d)
+  if (!m.bare) { for (let x = 0; x < m.len; x++) { const y = Math.round(heightAt(m.hull, x)); px(x, y, 1, low - y, c); px(x, y, 1, 1, l) } px(1, low - 2, m.len - 2, 2, d) }
   m.under?.(px, p)
   const [a, b] = GLASS[mods.tint]
-  for (const s of m.glass) area(px, s, a, b)
+  for (const pane of m.glass) area(px, pane, a, b)
   const ink = CAR_COLORS[k.color % CAR_COLORS.length].startsWith('#e8e6de') ? '#3f6ea8' : '#ffffff'
-  const cover = (f: (x: number, y: number, k: number) => string | null) => repaint(g, size[0], size[1], size[2], p, f)
+  const cover = (f: Cover) => repaint(g, size[0], size[1], size[2], p, f)
   if (k.extra === 'stripes') cover((_, y, q) => (q === 0 && (y === 11 || y === 12) ? l : null))
   if (mods.livery === 'racing') { cover((_, y) => (y === 10 || y === 11 || y === 13 ? ink : null)) }
   else if (mods.livery === 'checker') cover((x, y) => (y >= 10 && y < 16 ? (((x >> 1) + (y >> 1)) % 2 ? '#22242e' : '#ffffff') : null))
   else if (mods.livery === 'bolts') cover((x, y) => { const z = 12 + Math.abs(((x + 2) % 12) - 6) * 0.9 - 3; return y >= z && y < z + 2 ? '#f7d94a' : y >= z + 2 && y < z + 3 ? '#a87c1f' : null })
   else if (mods.livery === 'flames') cover((x, y) => { const end = m.len * [0.62, 0.34, 0.5, 0.22, 0.44, 0.3, 0.55][Math.max(0, y - 9) % 7]; return y < 9 || x < end ? null : x < end + 4 ? (k.color % 9 === 0 ? '#ff9a2e' : '#e5432e') : x < end + 9 ? '#ff9a2e' : '#ffe06a' })
-  m.over(px, p)
+  const peak = Math.min(...m.hull.map((q) => q[1]))
+  const paper = pattern(mods.livery, p, ink, peak, 18)
+  if (paper) cover(paper)
+  else if (mods.livery === 'wood') cover((x, y) => (y < 8 || y > 15 || x < 3 || x > m.len - 7 ? null : y === 8 || y === 15 || x === 3 || x === m.len - 7 ? '#e0bd86' : noise(x >> 3, y) > 0.6 ? '#7a4526' : '#96582f'))
+  m.over(px, p, s)
+  if (mods.livery === 'roofcheck') for (let x = 0; x < m.len; x++) { const y = Math.round(heightAt(m.hull, x)); if (y <= peak + 2) for (let i = 0; i < 3; i++) px(x, y + i, 1, 1, ((x >> 1) + i) % 2 ? '#22242e' : '#ffffff') }
+  if (mods.livery === 'name' && studio) {
+    const all = [...studio].map(tiny)
+    const w = all.reduce((n, q) => n + q[0].length + 1, 1)
+    const x0 = Math.round((m.wheels[0] + m.wheels[1]) / 2 - w / 2)
+    px(x0, 8, w, 7, ink === '#ffffff' ? '#f7f3ea' : '#3f6ea8')
+    let at = x0 + 1
+    for (const q of all) { q.forEach((row, i) => [...row].forEach((dot, j) => { if (dot === '#') px(at + j, 9 + i, 1, 1, ink === '#ffffff' ? '#30303a' : '#ffffff') })); at += q[0].length + 1 }
+  }
+  const coat = finish(mods, p, 0, (_, y) => y < Math.min(peak + 5, 5) || y >= 13)
+  if (coat) cover(coat)
   if (mods.livery === 'galaxy') cover(galaxy)
   if (mods.livery === 'racing') { const x = Math.round(m.len / 2) - 3; disc(px, x, 12, 3, '#ffffff'); px(x, 10, 1, 5, '#22242e'); px(x - 1, 11, 1, 1, '#22242e') }
   if (k.extra === 'flowers') for (const [x, f] of [[14, '#ffd1e0'], [Math.round(m.len * 0.62), '#fff2a8']] as const) { px(x, 11, 3, 1, f); px(x + 1, 10, 1, 3, f); px(x + 1, 11, 1, 1, '#d98a2c') }
-  const peak = Math.min(...m.hull.map((q) => q[1]))
-  if (k.extra === 'rack') { const on = m.hull.filter((q) => q[1] <= peak + 1); const x = Math.max(4, on[0][0]); const w = Math.min(18, on[on.length - 1][0] - x); px(x, peak - 2, w, 1, '#6b6f7c'); px(x + 1, peak - 1, 1, 1, '#6b6f7c'); px(x + w - 2, peak - 1, 1, 1, '#6b6f7c'); px(x + 1, peak - 5, Math.min(7, w - 2), 3, '#8f5330'); px(x + 1, peak - 5, Math.min(7, w - 2), 1, '#cf8f54') }
-  for (const x of m.wheels) { px(x - 5, 14, 10, low - 14, d); wheel(px, x, mods.wheels) }
+  if (k.extra === 'rack' && mods.roof === 'none') { const on = m.hull.filter((q) => q[1] <= peak + 1); const x = Math.max(4, on[0][0]); const w = Math.min(18, on[on.length - 1][0] - x); px(x, peak - 2, w, 1, '#6b6f7c'); px(x + 1, peak - 1, 1, 1, '#6b6f7c'); px(x + w - 2, peak - 1, 1, 1, '#6b6f7c'); px(x + 1, peak - 5, Math.min(7, w - 2), 3, '#8f5330'); px(x + 1, peak - 5, Math.min(7, w - 2), 1, '#cf8f54') }
+  if (mods.roof !== 'none') { const on = Array.from({ length: m.len }, (_, x) => x).filter((x) => heightAt(m.hull, x) <= peak + 1.4); loadSide(px, mods.roof, Math.round((on[0] + on[on.length - 1]) / 2), peak, on.length) }
+  if (mods.mirror !== 'none' && m.glass.length) { const top = m.glass.flat().reduce((a, q) => (q[1] < a[1] || (q[1] === a[1] && q[0] > a[0]) ? q : a)); hang(px, mods.mirror, top[0] - 1, top[1] + 1) } else if (mods.mirror !== 'none') hang(px, mods.mirror, s.closed ? 21 : 22, 3)
+  if (mods.lights !== 'warm') {
+    // Its lamps are the bright spots at the nose.
+    const [w, h, dy] = size
+    const q = g.getImageData(0, 0, w, h).data
+    const spots: P[] = []
+    for (let y = 0; y < h; y++) for (let x = m.len - 9; x < w; x++) { const i = (y * w + x) * 4; if (['255,242,168', '216,240,122', '234,255,255'].includes(`${q[i]},${q[i + 1]},${q[i + 2]}`)) spots.push([x, y - dy]) }
+    if (!spots.length) spots.push([m.len - 4, 10], [m.len - 3, 10])
+    if (mods.lights === 'lashes') { const x = Math.round((Math.min(...spots.map((q) => q[0])) + Math.max(...spots.map((q) => q[0]))) / 2); const y = Math.min(...spots.map((q) => q[1])); for (const i of [-2, 0, 2]) px(x + i, y - 3 + (i < 0 ? 1 : 0), 1, 2, LASH); px(x - 2, y - 1, 5, 1, LASH) } else for (const [x, y] of spots) px(x, y, 1, 1, BEAM[mods.lights][0])
+  }
+  for (const [i, x] of m.wheels.entries()) { if (!m.bare) px(x - 5, 14, 10, low - 14, d); wheel(px, x, mods.wheels, c); if (m.spat && !i) { px(x - 5, 13, 10, 5, c); px(x - 5, 17, 10, 1, l); if (mods.finish === 'twotone') px(x - 5, 13, 10, 4, CAR_COLORS[mods.second % CAR_COLORS.length].split(' ')[0]) } }
   const back = Math.round(heightAt(m.hull, 3))
   if (mods.spoiler === 'lip') { px(0, back - 1, 6, 1, DARK); px(0, back - 2, 3, 1, DARK) }
   if (mods.spoiler === 'wing') { px(2, back - 3, 1, 3, DARK); px(5, back - 3, 1, 4, DARK); px(0, back - 5, 9, 2, c); px(0, back - 5, 9, 1, l); px(0, back - 6, 1, 4, d) }
 }
 
-function lamps(px: Px, kind: Lamp, w: number, y: number, front: boolean): void {
-  const c = front ? LAMP : TAIL
-  const hi = front ? '#ffffff' : '#ff9a8a'
+function lamps(px: Px, kind: Lamp, w: number, y: number, front: boolean, light: CarMods['lights']): void {
+  const [c, hi] = front ? BEAM[light] : [TAIL, '#ff9a8a']
   const both = (f: (x: (n: number, wide: number) => number) => void) => { f((n) => 1 + n); f((n, wide) => w + 1 - n - wide) }
   both((x) => {
     if (kind === 'round') { px(x(1, 4), y + 2, 4, 4, c); px(x(2, 2), y + 1, 2, 6, c); px(x(0, 6), y + 3, 6, 2, c); px(x(2, 2), y + 2, 2, 1, hi) }
@@ -376,16 +630,20 @@ function lamps(px: Px, kind: Lamp, w: number, y: number, front: boolean): void {
     else if (kind === 'twin') { px(x(1, 3), y + 2, 3, 3, c); px(x(5, 3), y + 2, 3, 3, c); px(x(1, 3), y + 2, 3, 1, hi); px(x(5, 3), y + 2, 3, 1, hi) }
     else if (kind === 'tall') { px(x(1, 3), y + 1, 3, 6, c); px(x(1, 3), y + 1, 3, 1, hi); px(x(1, 3), y + 5, 3, 1, front ? hi : '#ffb35c') }
     else if (kind === 'slit') { px(x(1, 6), y + 2, 6, 1, c); px(x(1, 2), y + 3, 2, 2, c) }
+    else if (kind === 'close') { px(x(5, 4), y + 2, 4, 4, c); px(x(6, 2), y + 1, 2, 6, c); px(x(6, 2), y + 2, 2, 1, hi) }
+    else if (kind === 'dots') for (const [i, at] of [1, 4, 7].entries()) { px(x(at, 2), y + 2, 2, 2, c); if (!i) px(x(at, 2), y + 2, 2, 1, hi) }
+    else if (kind === 'eyes' && light !== 'warm' && light !== 'lashes') { px(x(1, 6), y + 1, 6, 3, c); px(x(2, 4), y, 4, 1, hi); px(x(3, 1), y, 1, 4, DARK) }
     else if (kind === 'eyes') { px(x(1, 6), y + 1, 6, 3, '#d8f07a'); px(x(2, 4), y, 4, 1, '#d8f07a'); px(x(3, 1), y, 1, 4, DARK) }
     else if (kind === 'fins') { px(x(0, 3), y - 1, 3, 6, c); px(x(0, 3), y - 2, 3, 1, hi); px(x(1, 1), y + 1, 1, 2, '#ffb35c') }
     else if (kind === 'y') { px(x(1, 2), y + 1, 2, 1, c); px(x(1, 2), y + 4, 2, 1, c); px(x(2, 2), y + 2, 2, 2, c); px(x(4, 3), y + 2, 3, 1, c) }
   })
-  if (kind === 'bar') { px(2, y + 2, w - 2, 1, front ? '#ffffff' : '#ff3a30'); px(2, y + 3, 3, 1, c); px(w - 2, y + 3, 3, 1, c) }
+  if (kind === 'bar') { px(2, y + 2, w - 2, 1, front ? (light === 'yellow' ? c : '#ffffff') : '#ff3a30'); px(2, y + 3, 3, 1, c); px(w - 2, y + 3, 3, 1, c) }
+  if (front && light === 'lashes') { const [a, b] = kind === 'close' ? [5, 8] : [1, 6]; both((x) => { px(x(a, b - a + 1), y + 1, b - a + 1, 1, LASH); for (const i of [a - 1, a + 2, a + 5]) px(x(i, 1), y - (i === a + 2 ? 2 : 1), 1, 2, LASH) }) }
 }
 
-function endOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Paint3, front: boolean, size: [number, number, number]): void {
+function endOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Paint3, front: boolean, size: [number, number, number], s: Now): void {
   const [c, l, d] = p
-  const mods = k.mods ?? NO_MODS
+  const mods = { ...NO_MODS, ...k.mods }
   const e = m.ends
   const w = m.wide
   const face = 38 - e.face
@@ -395,14 +653,17 @@ function endOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Pain
   const far = roof - 3
   const top = far - Math.round((front ? e.boot : e.hood) * 0.8)
   const q: Geo = { w, top, far, roof, win, deck, face, inset: e.inset, front }
-  for (const y of [Math.max(top + 3, 4), 26]) { px(0, y, 2, 8, TYRE); px(w, y, 2, 8, TYRE) }
-  px(0, 36, 4, 4, TYRE); px(w - 2, 36, 4, 4, TYRE)
-  if (mods.wheels !== 'steel') { const r = { sport: '#e8ecf4', chrome: '#ffffff', gold: '#f6c945' }[mods.wheels]; for (const x of [0, w + 1]) for (const y of [Math.max(top + 5, 6), 28]) px(x, y, 1, 3, r) }
+  // One wheel in front: far away and out of sight, or in the middle.
+  const axles = [Math.max(top + 3, 4), 26].filter((_, i) => !m.tri || front !== !!i)
+  for (const y of axles) { px(0, y, 2, 8, TYRE); px(w, y, 2, 8, TYRE) }
+  if (!m.tri || !front) { px(0, 36, 4, 4, TYRE); px(w - 2, 36, 4, 4, TYRE) }
+  if (mods.wheels !== 'steel') { const r = { sport: '#e8ecf4', chrome: '#ffffff', gold: '#f6c945', white: '#fdfbf2', spokes: '#8a94a4', retro: '#c3ccd8', rings: RING }[mods.wheels]; for (const x of [0, w + 1]) for (const y of axles) px(x, y + 2, 1, 3, r) }
+  const x0 = 1 + e.inset
+  const cw = w - e.inset * 2
+  if (m.bare) { m.end?.(px, p, q, s) } else {
   // The body, narrower at the far end
   px(3, top, w - 4, 2, l); px(2, top + 1, w - 2, 3, c); px(1, top + 3, w, face - top - 3, c); px(1, top + 3, 1, face - top - 3, l); px(w, top + 3, 1, face - top - 3, d)
   // The cabin stands on it
-  const x0 = 1 + e.inset
-  const cw = w - e.inset * 2
   const [a, b] = GLASS[mods.tint]
   if (e.inset) px(x0, roof, cw, deck - roof + 1, d)
   px(x0 + 1, far, cw - 2, 3, a)
@@ -410,19 +671,30 @@ function endOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Pain
   px(x0 + 1, win, cw - 2, e.win, a); px(x0 + 1, win, cw - 2, 1, b); px(x0 + 3, win + 2, 2, 2, b)
   px(1, deck, w, 1, l)
   px(1, face, w, 9, c); px(1, face, w, 1, l); px(1, 35, w, 3, d); px(3, 37, w - 4, 1, DARK)
+  }
   const ink = CAR_COLORS[k.color % CAR_COLORS.length].startsWith('#e8e6de') ? '#3f6ea8' : '#ffffff'
   const mid = (w + 1) / 2
-  const cover = (f: (x: number, y: number, k: number) => string | null) => repaint(g, size[0], size[1], size[2], p, f)
+  const cover = (f: Cover) => repaint(g, size[0], size[1], size[2], p, f)
   if (k.extra === 'stripes') cover((x, y, n) => (n === 0 && y < face + 1 && Math.abs(x - mid) > 3 && Math.abs(x - mid) < 6 ? l : null))
   if (mods.livery === 'racing') cover((x, y) => (y < face + 2 && Math.abs(x - mid) > 1 && Math.abs(x - mid) < 5 ? ink : null))
   else if (mods.livery === 'checker') cover((x, y) => ((y >= roof && y < win) || (y >= face && y < face + 2) ? (((x >> 1) + (y >> 1)) % 2 ? '#22242e' : '#ffffff') : null))
   else if (mods.livery === 'bolts') cover((x, y) => { const z = mid - 2 + (Math.floor((y + 40) / 5) % 2 ? 1 : -1) * (((y + 40) % 5) - 2); return y < face && x >= z && x < z + 4 ? '#f7d94a' : null })
   else if (mods.livery === 'flames') cover((x, y) => { const h = [4, 9, 6, 11, 5, 8][Math.floor(x / 2) % 6]; const y1 = front ? face + 3 - y : y - top; return y1 < 0 || y1 > h || (!front && y > far) ? null : y1 > h - 2 ? (k.color % 9 === 0 ? '#ff9a2e' : '#e5432e') : y1 > h - 5 ? '#ff9a2e' : '#ffe06a' })
-  if (front) { px(9, face + 3, w - 16, 2, DARK) } else { px(9, face + 3, w - 16, 3, '#f7f3ea'); px(11, face + 4, w - 20, 1, '#5b6070') }
-  m.end?.(px, p, q)
+  const paper = pattern(mods.livery, p, ink, top, 38)
+  if (paper) cover(paper)
+  else if (mods.livery === 'wood') cover((x, y) => ((x <= 2 || x >= w - 1) && y > top + 4 ? '#96582f' : !front && y > face && y < face + 7 ? (y === face + 1 || y === face + 6 ? '#e0bd86' : '#96582f') : null))
+  if (m.bare) { /* It has drawn itself. */ } else if (front) { px(9, face + 3, w - 16, 2, DARK) } else { px(9, face + 3, w - 16, 3, '#f7f3ea'); px(11, face + 4, w - 20, 1, '#5b6070') }
+  if (!m.bare) m.end?.(px, p, q, s)
+  if (mods.livery === 'roofcheck') for (let y = roof; y < win; y++) for (let x = x0; x < x0 + cw; x++) px(x, y, 1, 1, ((x - x0) >> 1) + ((y - roof) >> 1) & 1 ? '#22242e' : '#ffffff')
+  const coat = finish(mods, p, front ? 2 : 1, (_, y) => (y >= roof && y < deck) || y >= face + 5)
+  if (coat) cover(coat)
   if (mods.livery === 'galaxy') cover(galaxy)
-  lamps(px, front ? e.lamp : e.tail, w, face, front)
-  if (k.extra === 'rack') { px(5, roof + 1, w - 8, 5, '#8f5330'); px(5, roof + 1, w - 8, 1, '#cf8f54'); px(4, roof + 1, 1, 7, '#6b6f7c'); px(w - 3, roof + 1, 1, 7, '#6b6f7c') }
+  lamps(px, front ? e.lamp : e.tail, w, face, front, mods.lights)
+  if (mods.plate) plate(px, mid, 33, mods.plate)
+  // The windscreen is near when the front is, and seen through the car from behind.
+  if (mods.mirror !== 'none' && !m.bare) { if (front) hang(px, mods.mirror, Math.round(mid) - 1, win + 1); else px(Math.round(mid) - 1, far + 1, 2, 2, { dice: '#ff5b6a', tree: '#2f8f4a', duck: '#ffd93a', disco: '#e8f0fa' }[mods.mirror]) }
+  if (mods.roof !== 'none') loadEnd(px, mods.roof, mid, roof + 1, win, cw, front)
+  if (k.extra === 'rack' && mods.roof === 'none') { px(5, roof + 1, w - 8, 5, '#8f5330'); px(5, roof + 1, w - 8, 1, '#cf8f54'); px(4, roof + 1, 1, 7, '#6b6f7c'); px(w - 3, roof + 1, 1, 7, '#6b6f7c') }
   if (k.extra === 'flowers') for (const [x, y] of [[6, roof + 1], [w - 8, top + 3]]) { px(x, y + 1, 3, 1, '#ffd1e0'); px(x + 1, y, 1, 3, '#ffd1e0'); px(x + 1, y + 1, 1, 1, '#d98a2c') }
   if (mods.spoiler !== 'none') {
     // At the back, which is far away when the front is near; on the roof when there's no boot.
@@ -435,27 +707,31 @@ function endOf(px: Px, g: CanvasRenderingContext2D, k: CarSpec, m: Body, p: Pain
 /** Room above and beside a model for wings and racks. */
 const HEAD = 14
 const cache = new Map<string, HTMLCanvasElement>()
-function sprite(k: CarSpec, way: Way): HTMLCanvasElement {
+function sprite(k: CarSpec, way: Way, now: Now): HTMLCanvasElement {
   const m = MODELS[k.model ?? '']
-  const mods = k.mods ?? NO_MODS
-  const key = `${m ? k.model : k.kind} ${k.color} ${k.extra} ${way} ${mods.livery} ${mods.tint} ${mods.wheels} ${mods.spoiler}`
+  const mods = { ...NO_MODS, ...k.mods }
+  // Only an open car looks different with somebody in it, or in the rain.
+  const open = k.model === 'sunday' || k.model === 'lunar'
+  const s: Now = { closed: k.model === 'sunday' && now.closed, driven: open && now.driven }
+  const { underglow: _light, electric: _motor, ...seen } = mods
+  const key = `${m ? k.model : k.kind} ${k.color} ${k.extra} ${way} ${m ? Object.values(seen).join('|') : ''} ${s.closed} ${s.driven} ${doorName(k)}`
   let c = cache.get(key)
   if (!c) {
     if (cache.size > 400) cache.clear()
     const p = CAR_COLORS[k.color % CAR_COLORS.length].split(' ') as Paint3
     if (m) {
-      const own = m.paint?.(p) ?? p
+      const own = paintOf(m.paint?.(p) ?? p, mods)
       const [w, h] = way === 'side' ? [m.len, 22 + HEAD] : [m.wide + 2, 40 + HEAD]
       c = outline(paint(w, h, (px, g) => {
         g.translate(0, HEAD)
-        if (way === 'side') sideOf(px, g, k, m, own, [w, h, HEAD])
-        else endOf(px, g, k, m, own, way === 'down', [w, h, HEAD])
+        if (way === 'side') sideOf(px, g, k, m, own, [w, h, HEAD], s)
+        else endOf(px, g, k, m, own, way === 'down', [w, h, HEAD], s)
       }), LINE)
     } else {
-      const s = SHAPES[k.kind]
+      const f = SHAPES[k.kind]
       c = way === 'side'
-        ? outline(paint(s.len, 28, (px, g) => { g.translate(0, 6); sideView(px, k, p[0], p[1], p[2]) }), LINE)
-        : outline(paint(s.wide + 2, 45, (px, g) => { g.translate(0, 5); endView(px, k, p[0], p[1], p[2], way === 'down') }), LINE)
+        ? outline(paint(f.len, 28, (px, g) => { g.translate(0, 6); sideView(px, k, p[0], p[1], p[2]) }), LINE)
+        : outline(paint(f.wide + 2, 45, (px, g) => { g.translate(0, 5); endView(px, k, p[0], p[1], p[2], way === 'down') }), LINE)
     }
     cache.set(key, c)
   }
@@ -489,14 +765,46 @@ export function drawUnderglow(g: CanvasRenderingContext2D, x: number, y: number,
   g.restore()
 }
 
-/** A car with its wheels on (x, y): x is its middle, y the lowest point. */
-export function drawCar(g: CanvasRenderingContext2D, x: number, y: number, dir: Dir, k: CarSpec, moving = false, t = 0): void {
-  const c = sprite(k, dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'side')
+/** Whether something about a car shines at night besides its lamps. */
+export const glows = (k: CarSpec): boolean => !!k.mods?.underglow || k.mods?.wheels === 'rings' || k.mods?.roof === 'taxi' || k.model === 'noodle' || k.model === 'glider'
+
+/** What shines about a car itself: light rings, a taxi sign, the kitchen of the noodle truck. Drawn over the night. */
+export function drawCarLights(g: CanvasRenderingContext2D, x: number, y: number, dir: Dir, k: CarSpec, strength = 1): void {
+  const m = MODELS[k.model ?? '']
+  if (!m || strength <= 0) return
+  const long = dir === 'left' || dir === 'right'
+  const side = dir === 'left' ? -1 : 1
+  x = Math.round(x); y = Math.round(y)
+  g.save()
+  /** In the sprite's own places: (0, 0) is its left edge 22 (or 40) above the road. */
+  const dot = (sx: number, sy: number, w: number, h: number, c: string, a: number) => {
+    const left = long ? (side > 0 ? x - ((m.len + 2) >> 1) + 1 + sx : x + ((m.len + 2) >> 1) - 1 - sx - w) : x - ((m.wide + 4) >> 1) + 1 + sx
+    g.globalAlpha = Math.min(1, strength * a); g.fillStyle = c
+    g.fillRect(Math.round(left), Math.round(y + 1 - (long ? 22 : 40) + sy), w, h)
+  }
+  if (k.mods?.wheels === 'rings') {
+    if (long) for (const [i, cx] of m.wheels.entries()) { if (m.spat && !i) continue; dot(cx - 5, 12, 10, 12, RING, 0.09); dot(cx - 6, 13, 12, 10, RING, 0.09); dot(cx - 2, 15, 4, 1, RING, 1); dot(cx - 2, 20, 4, 1, RING, 1); dot(cx - 3, 16, 1, 4, RING, 1); dot(cx + 2, 16, 1, 4, RING, 1) }
+    else for (const sx of [0, m.wide + 1]) for (const sy of m.tri ? [dir === 'up' ? 28 : 6] : [6, 28]) { dot(sx - 1, sy - 1, 3, 5, RING, 0.3); dot(sx, sy, 1, 3, RING, 1) }
+  }
+  if (k.mods?.roof === 'taxi') {
+    if (long) { const peak = Math.min(...m.hull.map((q) => q[1])); const on = Array.from({ length: m.len }, (_, i) => i).filter((i) => heightAt(m.hull, i) <= peak + 1.4); const at = Math.round((on[0] + on[on.length - 1]) / 2); dot(at - 6, peak - 7, 12, 8, '#ffd24a', 0.1); dot(at - 7, peak - 6, 14, 6, '#ffd24a', 0.1); dot(at - 5, peak - 5, 10, 4, '#ffe48a', 0.7) } else { const e = m.ends; const win = 38 - e.face - (dir === 'down' ? e.hood : e.boot) - e.win; const at = win - e.roof + 1 + ((e.roof - 1) >> 1) - 3; const mid = (m.wide + 1) / 2; dot(mid - 7, at - 2, 14, 10, '#ffd24a', 0.1); dot(mid - 8, at - 1, 16, 8, '#ffd24a', 0.1); dot(mid - 6, at, 12, 5, '#ffe48a', 0.7) }
+  }
+  if (k.model === 'noodle' && long) { dot(5, -1, 22, 8, '#ffb84a', 0.42); dot(3, 8, 26, 5, '#ffb84a', 0.14) }
+  if (k.model === 'glider') { if (long) dot(14, 13, 31, 1, '#8ff0e0', 0.9); else dot(2, 36, m.wide - 2, 1, '#8ff0e0', 0.9) }
+  g.restore()
+}
+
+/** A car with its wheels on (x, y): x is its middle, y the lowest point. `wet`: it rains or snows. */
+export function drawCar(g: CanvasRenderingContext2D, x: number, y: number, dir: Dir, k: CarSpec, moving = false, t = 0, wet = false): void {
+  const c = sprite(k, dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'side', { closed: wet, driven: moving })
   x = Math.round(x)
   y = Math.round(y)
   const long = dir === 'left' || dir === 'right'
   g.fillStyle = 'rgba(20,14,30,0.3)'
-  g.fillRect(x - (c.width >> 1) + 1, y - (long ? 4 : 40), c.width - 1, long ? 6 : 42)
+  // A short car has a short shadow.
+  const e = long ? undefined : MODELS[k.model ?? '']?.ends
+  const cut = e ? Math.max(0, 33 - e.face - e.win - e.roof - e.hood - e.boot) : 0
+  g.fillRect(x - (c.width >> 1) + 1, y - (long ? 4 : 40 - cut), c.width - 1, long ? 6 : 42 - cut)
   if (k.mods?.underglow) drawUnderglow(g, x, y, dir, k, 0.45 + 0.55 * darkNow())
   const bump = moving && Math.floor(t * 12) % 4 === 0 ? 1 : 0
   if (dir === 'left') {

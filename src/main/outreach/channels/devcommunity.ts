@@ -45,7 +45,7 @@ export default {
     // DEV takes a title, tags and more from there, over the ones the user approved.
     if (/^\s*---/.test(d.body)) return 'The text can’t start with ---. DEV reads that as settings.'
     // An AI's draft can't go out without the note, so it can't go out with this label either.
-    if (d.options.ai === 'no_ai' && noted(d.body, 'markdown')) return 'The text says an AI wrote it, so the AI label can’t be “No AI”.'
+    if (d.options.ai === 'no_ai' && noted(d.body, 'markdown', true)) return 'The text says an AI wrote it, so the AI label can’t be “No AI”.'
     const tags = tagsOf(d.options.tags)
     if (tags.length > 4) return 'DEV takes four tags at most.'
     const odd = tags.find((t) => !/^[a-z\d]{1,30}$/i.test(t))

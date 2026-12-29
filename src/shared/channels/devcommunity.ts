@@ -23,12 +23,7 @@ export default {
   devlog: true,
   signIn: 'token',
   fields: [{ key: 'token', label: 'API key', help: 'From the settings of your DEV account', secret: true }],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to dev.to, click your picture and open Settings → Extensions.',
-    '2. Scroll down to “DEV Community API Keys”.',
-    '3. Under “Generate a new Key”, type what it’s for, like “Switchboard”, and click “Generate API Key”.',
-    '4. Open the new key in the list, copy it and paste it here.'
-  ].join('\n'),
+  setup: '',
   setupUrl: 'https://dev.to/settings/extensions',
   can: abilities('DEV', {
     comments: direct([], 'Comments on your own articles.'),

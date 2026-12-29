@@ -10,6 +10,7 @@ import { cargoOf, HANG, type Act, type Cargo } from './contractor'
 import { CONTRACTOR } from './lines'
 import type { Actor, Car, OfficeSim, Script } from './sim'
 import { LANE, LOWER, PARKED, pause, UPPER } from './street'
+import { placeOf } from '../../../shared/plot'
 import { DOOR, RAMP_IN, RAMP_OUT, spot, T, tileOf } from './world'
 
 export interface Show {
@@ -55,12 +56,16 @@ export function begin(s: OfficeSim, before: Placed[], state: OfficeState): Show 
   const todo = new Map<string, Placed>()
   const items: Placed[] = []
   const fresh = new Set<string>()
+  const out: Placed[] = []
   for (const p of state.items) {
     const was = old.get(p.id)
+    // What's new in the garden is simply there: that's not their trade.
+    if (!was && placeOf(p.item)) { items.push(p); out.push(p); continue }
     if (!was || !ITEM[p.item]) { if (!ITEM[p.item]) items.push(p); else { todo.set(p.id, { ...p }); fresh.add(p.id) } continue }
     items.push({ ...was })
     if (was.x !== p.x || was.y !== p.y || was.turn !== p.turn) todo.set(p.id, { ...p })
   }
+  if (out.length) shine(s, out)
   if (!todo.size) return null
   if (s.still) { shine(s, [...todo.values()]); return null }
   const n = [...todo.values()].reduce((sum, p) => sum + (fresh.has(p.id) ? 0.6 : rides(p) ? 1.3 : 1), 0)

@@ -20,7 +20,7 @@ export type Extra =
   | { kind: 'requests'; id: string }
   /** The chat, on that computer, with the question that waits there: its requestId, or '' to just have a look. */
   | { kind: 'teams'; id: string }
-  /** What somebody uses the network for: a worker, MANAGER or YOU. With RACK it's the rack up close, and `port` is whose port is chosen there. */
+  /** What somebody uses the network for: a worker, MANAGER or YOU. With RACK it's the rack up close, and `port` is whose port is chosen there. With 'firewall', 'router' or 'ups' (Device in office/rack.ts) it's that device. */
   | { kind: 'network'; id: string; port?: string }
   /** What the studio changed in its folders. `file`: `${folder.path}/${file.path}`. */
   | { kind: 'repo'; file?: string; commit?: string }

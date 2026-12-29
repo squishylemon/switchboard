@@ -69,7 +69,7 @@ export function* stroll(s: OfficeSim, a: Actor, x: number, speed = 48): Script {
 }
 
 /** Without a parking space they come on foot. */
-function* walkIn(s: OfficeSim, a: Actor): Script {
+export function* walkIn(s: OfficeSim, a: Actor): Script {
   const from = spot(WAY.x, WAY.y)
   Object.assign(a, { x: s.edge(-1), y: from.y, where: 'street', up: 'Walking to work' })
   yield* stroll(s, a, from.x)
@@ -77,7 +77,7 @@ function* walkIn(s: OfficeSim, a: Actor): Script {
   a.up = 'Coming in'
 }
 
-function* walkOff(s: OfficeSim, a: Actor): Script {
+export function* walkOff(s: OfficeSim, a: Actor): Script {
   a.up = 'Walking home'
   yield* s.walk(a, WAY)
   a.where = 'street'

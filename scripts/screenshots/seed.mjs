@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from '
 import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readChangelog } from '../../src/shared/changelog.ts'
-import { cantPlace, dayOf } from '../../src/shared/office.ts'
+import { cantPlace, dayOf, ROLE, uniform } from '../../src/shared/office.ts'
 
 const demo = resolve(process.argv[2] ?? '.demo')
 const shared = join(demo, '.claude')
@@ -44,7 +44,7 @@ const connectors = [
 ]
 // The first two were added in regular Claude Code, so every account has them.
 mkdirSync(shared, { recursive: true })
-writeFileSync(join(shared, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries(connectors.slice(0, 2).map((c) => [c.name, c.config])) }, null, 2))
+for (const dir of [shared, demo]) writeFileSync(join(dir, '.claude.json'), JSON.stringify({ mcpServers: Object.fromEntries(connectors.slice(0, 2).map((c) => [c.name, c.config])) }, null, 2)) // `demo` is the home folder
 
 const plugins = [
   ['release-notes', '1.4.0', true, 'Writes release notes from the commits since the last tag.', { commands: ['release-notes.md'], skills: ['changelog-style'] }],
@@ -238,7 +238,6 @@ session('docs-site', 'Fix broken links after the restructure', 2, 3 * DAY / MIN,
 
 // --- Usage history for the Usage tab --------------------------------------------------------
 
-// Together it's more than the safe in the room can hold.
 const K = 1000
 const M = 1_000_000
 const stats = {}
@@ -287,36 +286,41 @@ const people = [
   ['ines', 'Ines', 'researcher', { hair: 7, style: 'ponytail', skin: 0, outfit: 'overalls', top: 9, pants: 1 }, { kind: 'sport', color: 1, model: 'dash', mods: { livery: 'racing', spoiler: 'wing', wheels: 'gold' } }, ['night', 'sporty', 'collector'], 17,
     desk('single', '0d1b2a d8e8ff 7cc4ea f6c945 ef6f6c', ['14233a', '7cc4ea', 'f6c945', '7cc4ea'], ['14233a', 'd8e8ff', 'ef6f6c'], PIXELS.rocket, { keyboard: 'full', mouse: 'gaming', lamp: 'arm', plant: 'none', toys: ['rocket', 'camera', 'figure'], motto: 'source?' })],
   ['ada', 'Ada', 'tester', { hair: 5, style: 'bob', skin: 0, outfit: 'dress', top: 2 }, { kind: 'beetle', color: 4, model: 'bean' }, ['quiet', 'retro', 'books'], 25,
-    desk('crt', '0c1a14 b8f5cf 4fd18b f2c14e ef6f6c', ['d9d2c0', 'efe9da', 'b85c4a', null], ['3d2130', 'ef6f6c', 'f2c14e'], PIXELS.heart, { keyboard: 'full', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'speaker'], motto: 'works on my machine?' })]
+    desk('crt', '0c1a14 b8f5cf 4fd18b f2c14e ef6f6c', ['d9d2c0', 'efe9da', 'b85c4a', null], ['3d2130', 'ef6f6c', 'f2c14e'], PIXELS.heart, { keyboard: 'full', mouse: 'ball', lamp: 'banker', plant: 'succulent', toys: ['globe', 'speaker'], motto: 'works on my machine?' })],
+  ['kiko', 'Kiko', 'devops', { hair: 0, style: 'short', skin: 3, outfit: 'hoodie', top: 6, hat: 'cap', hatColor: 2 }, { kind: 'pickup', color: 4, model: 'mudlark', mods: { wheels: 'sport' } }, ['tea', 'neat', 'sporty'], 19,
+    desk('dual', '1c1f26 e6e8ec 7cc4ea 8fd694 f0a35c', ['2f3542', 'e6e8ec', '8fd694', '8fd694'], ['14233a', '7cc4ea', '8fd694'], PIXELS.rocket, { keyboard: 'compact', mouse: 'vertical', lamp: 'arm', plant: 'cactus', toys: ['robot', 'cube'], motto: 'green on Friday' })],
+  ['bram', 'Bram', 'data', { hair: 4, style: 'curly', skin: 1, outfit: 'stripes', top: 8, glasses: true }, { kind: 'sedan', color: 0, model: 'trundle', mods: { livery: 'wood' } }, ['coffee', 'books', 'plants'], 14,
+    desk('ultrawide', 'fdf6e3 3b3a32 2b8a8a b0478f d0762b', ['f3e6d2', 'ffffff', '2b8a8a', null], ['f7d9c4', '2b8a8a', 'd0762b'], PIXELS.waves, { keyboard: 'full', mouse: 'classic', lamp: 'moon', plant: 'bonsai', toys: ['globe', 'duck'], motto: 'count it twice' })],
+  ['juno', 'Juno', 'marketing', { hair: 6, style: 'long', skin: 2, outfit: 'blazer', top: 3 }, { kind: 'sport', color: 6, model: 'sunday', mods: { wheels: 'white' } }, ['music', 'joker', 'cats'], 11,
+    desk('single', '2b213a f4e9ff ff7edb 72f1b8 fede5d', ['3a2b50', 'fede5d', 'ff7edb', null], ['2b3a67', 'ff7edb', 'fede5d'], PIXELS.heart, { keyboard: 'tiny', mouse: 'classic', lamp: 'lava', plant: 'flower', toys: ['camera', 'plush'], motto: 'say it plainly' })]
 ]
 const said = (kind, words, job, days) => ({ id: randomUUID().slice(0, 8), at: now - days * DAY, kind, text: words, job, jobId: null, doing: '', reached: 'next' })
 /** Kinds of files and tools they've worked with. */
-const KNOWS = { programmer: ['ts', 'tsx', 'css', 'json', 'Bash', 'git', 'sql'], ui: ['css', 'tsx', 'svg', 'html'], artist2d: ['svg', 'png'], writer: ['md', 'html'], researcher: ['md', 'WebSearch', 'WebFetch'], tester: ['ts', 'tsx', 'Bash'] }
+const KNOWS = { programmer: ['ts', 'tsx', 'css', 'json', 'Bash', 'git', 'sql'], ui: ['css', 'tsx', 'svg', 'html'], artist2d: ['svg', 'png'], writer: ['md', 'html'], researcher: ['md', 'WebSearch', 'WebFetch'], tester: ['ts', 'tsx', 'Bash'], devops: ['json', 'Bash', 'git'], data: ['sql', 'json'], marketing: ['md'] }
 /** When somebody was employee of the hour. */
 const best = { mia: [3, 27, 50, 123], noor: [26, 99], leo: [51], ada: [28] }
 const workers = people.map(([id, name, role, look, car, traits, jobs, wish], i) => ({
-  id, name, role, look: { ...looks, ...look }, car: { extra: 'none', ...car }, traits, model: '', effort: 'default', hiredAt: now - (23 - i * 3) * DAY, wish, ownDesign: true,
-  bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'], savings: (310 - i * 40) * K, rate: (185 - i * 12) * K, owed: 0, paid: (23 - i * 3) * (170 - i * 11) * K, raise: null, askedAt: now, askedWon: 9,
+  id, name, role, look: { ...looks, ...look }, car: { extra: 'none', ...car }, traits, model: '', effort: 'default', hiredAt: now - (23 - i * 2) * DAY, wish, ownDesign: true,
+  bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'toys', 'lamp', 'monitors', 'strip'], savings: (310 - i * 30) * K, rate: (185 - i * 12) * K, owed: 0, paid: (23 - i * 2) * (170 - i * 11) * K, raise: null, askedAt: now, askedWon: 9,
   awards: (best[id] ?? []).map((ago, n) => ({ at: Math.floor(now / HOUR - ago) * HOUR, changes: 240 + n * 57 + i * 31, applause: n % 2, tokens: (2.1 + n * 0.4) * M })).reverse(), won: best[id]?.length ?? 0, range: KNOWS[role], tokens: jobs * 1.9 * M, jobs, failed: i % 2, tools: jobs * 17, errors: jobs, files: jobs * 3,
-  added: jobs * 96, removed: jobs * 31, thoughts: jobs * 9, workMs: jobs * 6 * MIN, papers: 4 + ((i * 5) % 9), lastWorkAt: now - 6 * MIN, hunger: 34 + i * 9, thirst: 41 - i * 5, energy: 82 - i * 7, fun: 74 - i * 5,
+  added: jobs * 96, removed: jobs * 31, thoughts: jobs * 9, workMs: jobs * 6 * MIN, papers: 4 + ((i * 5) % 9), lastWorkAt: now - 6 * MIN, hunger: 34 + i * 5, thirst: 41 - i * 4, energy: 82 - i * 5, fun: 74 - i * 5,
   feedback: i ? [] : [said('applause', 'Small functions with a test each. Keep that.', 'Add CSV export', 2), said('criticism', 'Don’t add a package for something ten lines can do.', 'Format invoice dates', 5)],
   agents: [`${id}-${role}`]
 }))
 const tier = 2
 /** The player's and Claude's. */
 const own = (car, wish) => ({ car: { kind: 'sedan', color: 0, extra: 'none', ...car }, bought: ['mug', 'pad', 'keyboard', 'mouse', 'plant', 'lamp', 'monitors', 'headset', 'chair', 'desk'], wish: { desk: { style: 'oak', color: '#8a5a3a' }, chair: { style: 'mesh', color: '#2f3542' }, controller: null, headset: { style: 'over', color: '#e6e8ec' }, ...wish } })
-const items = [
-  // At the back wall
-  ['palm', 15, 14], ['manager', 16, 14], ['books', 20, 14, 1], ['board', 22, 14], ['cabinet', 26, 14, 1], ['printer', 27, 14], ['counter', 30, 14, 1], ['coffee', 33, 14], ['cooler', 34, 14], ['fridge', 35, 14, 2], ['safe', 37, 14], ['server', 41, 14], ['server', 42, 14], ['printer3d', 43, 14], ['network', 28, 14],
-  // Desks
-  ['desk', 16, 18, 0, 'mia'], ['desk', 21, 18, 1, 'noor'], ['desk', 26, 18, 2, 'leo'], ['desk', 31, 18, 3, 'tomas'], ['desk', 36, 18, 4, 'ines'], ['desk', 41, 18, 0, 'ada'], ['desk', 28, 22, 1, 'you'],
-  // A corner to sit in, one to play in
-  ['carpet', 16, 22, 3], ['sofa', 17, 22, 3], ['armchair', 15, 24, 1], ['coffeetable', 18, 24, 1], ['lamp', 20, 22, 1], ['aquarium', 23, 22], ['cattree', 25, 22, 1], ['plant', 15, 27], ['planter', 24, 27, 1],
-  ['pingpong', 33, 23, 0], ['jukebox', 39, 23], ['arcade', 41, 23, 1], ['arcade', 42, 23, 3], ['beanbag', 40, 26, 2], ['beanbag', 42, 25, 4], ['rug', 39, 24, 2], ['palm', 44, 27, 1], ['cactus', 32, 27],
-  // On the walls
-  ['window', 16, 0], ['neon', 25, 0, 1], ['clock', 29, 0], ['window', 30, 0], ['poster', 34, 0, 3], ['dartboard', 36, 0], ['picture', 42, 0, 2],
-  ['mat', 28, 26, 1]
+/**
+ * How the studio is furnished: studio.json, a layout by the app's own "Auto decorate". DEMO_PLAIN has only what
+ * a studio needs, so that "Auto decorate" has something to show.
+ */
+const layout = JSON.parse(readFileSync(process.env.DEMO_LAYOUT ?? join(import.meta.dirname, 'studio.json'), 'utf8'))
+const plain = [
+  ['manager', 16, 14], ['board', 22, 14], ['cabinet', 26, 14, 1], ['printer', 27, 14], ['network', 28, 14], ['counter', 30, 14, 1], ['coffee', 33, 14], ['cooler', 34, 14], ['fridge', 35, 14, 2], ['safe', 37, 14], ['server', 41, 14],
+  ...[...people.map((p) => p[0]), 'you'].map((who, i) => ['desk', 16 + (i % 5) * 5, i < 5 ? 18 : 22, i % 5, who]),
+  ['sofa', 39, 26, 3], ['plant', 15, 27], ['window', 16, 0], ['window', 30, 0], ['clock', 29, 0], ['mat', 28, 26, 1]
 ].map(([item, x, y, tint = 0, worker], i) => ({ id: `demo-${i}`, item, x, y, turn: 0, tint, ...(worker ? { worker } : {}) }))
+const { items, wall, floor } = process.env.DEMO_PLAIN ? { items: plain, wall: 0, floor: 0 } : { ...layout, items: layout.items.map((p, i) => ({ id: `demo-${i}`, ...p })) }
 for (const p of items) {
   const why = cantPlace(p, items, tier, p.id)
   if (why) throw new Error(`${p.item} at ${p.x}, ${p.y}: ${why}`)
@@ -395,7 +399,11 @@ writeFileSync(
   JSON.stringify({
     version: 2, founded: now - 23 * DAY, name: 'Acme Studio', funds: 186.4 * M, delivery: 0, level: 1, earned: 1.8 * M, incomeAt: now + 4 * MIN, rent: 60 * K, loan: 0, payday: { every: 5 * MIN, next: now + 4 * MIN },
     // Open on whichever day the pictures are taken
-    hours: { days: [...new Set([1, 2, 3, 4, 5, new Date(now).getDay()])].sort(), from: 9 * 60, to: 17 * 60 }, control: 'auto', tier, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0, 5],
+    hours: { days: [...new Set([1, 2, 3, 4, 5, new Date(now).getDay()])].sort(), from: 9 * 60, to: 17 * 60 }, control: 'auto', tier, wall, floor, ownWalls: [...new Set([0, wall])], ownFloors: [...new Set([0, 5, floor])],
+    lot: { level: 1, surface: 'paving', surfaces: ['tarmac', 'paving'], marking: 'lines', markings: ['lines'], paint: 0, bays: {}, show: null },
+    // The janitor, a dog and a cat. Lively, but nobody spills anything while a picture is taken (see calm() in capture.mjs).
+    helpers: [{ id: 'demo-janitor', name: 'Otis', look: uniform({ ...looks, hair: 5, style: 'short', skin: 4, beard: true }), hiredAt: now - 12 * DAY, shift: 'team' }],
+    pets: [{ id: 'cat', kind: 'cat', coat: 3, name: 'Biscuit', at: now - 20 * DAY, neck: 'bell', own: ['bell'], bonds: {} }, { id: 'demo-dog', kind: 'dog', coat: 0, name: 'Maple', at: now - 14 * DAY, neck: 'bandana', own: ['bandana'], bonds: {} }],
     items, workers, hired: workers.length,
     mine: own({ kind: 'pickup', color: 3, model: 'wedge', mods: { underglow: '#f6c945', wheels: 'chrome' } }, desk('dual', '1c1f26 e6e8ec f0a35c 8fd694 7cc4ea', ['2f3542', 'e6e8ec', 'f0a35c', null], ['2b3a67', 'f0a35c', 'fede5d'], PIXELS.sun, { keyboard: 'compact', mouse: 'classic', lamp: 'arm', plant: 'bonsai', toys: ['camera'], motto: 'ask the team first' })),
     manager: { ...own({ color: 5, model: 'comet', mods: { tint: 'light' } }, desk('ultrawide', '201a17 f3e6dc d97757 e8b48f a7c4a0', ['3a2a22', 'f3e6dc', 'd97757', 'd97757'], ['3a2a22', 'd97757', 'f3e6dc'], PIXELS.sun, { keyboard: 'split', mouse: 'classic', lamp: 'banker', plant: 'succulent', toys: ['globe'], motto: 'one job each' })), feedback: [], papers: 2, thoughts: 60, tokens: 41 * M, jobs: 64, savings: 540 * K, owed: 0, paid: 6.9 * M },
@@ -410,10 +418,34 @@ writeFileSync(
   JSON.stringify([
     ['The table only has the page you’re looking at. The export has to fetch every page with the same filters, or people get 50 rows and don’t notice.', 'Reading useInvoices.ts'],
     ['Names with commas would break the columns. So every field gets quotes, and quotes inside are doubled.', 'Writing csv.ts'],
-    ['Dates as `2026-12-22`: spreadsheets in every country read those the same way.', 'Editing csv.ts'],
+    ['Dates as `2026-06-08`: spreadsheets in every country read those the same way.', 'Editing csv.ts'],
     ['Accents were wrong when I opened it in a spreadsheet. It wants a marker at the start of the file.', 'Run the export tests']
   ].map(([text, then], i) => ({ at: now - 21 * HOUR - (7 - i) * MIN, text, jobId: csv.id, job: csv.title, then })))
 )
+
+// --- The project's board --------------------------------------------------------------------------
+
+const card = (who) => { const w = workers.find((x) => x.id === who); return w && { id: w.id, name: w.name, role: ROLE[w.role].title, look: w.look } }
+const milestones = [
+  ['Version 3', 'Everything customers were promised for the spring.', '2026-06-26', false], ['Invoices on a phone', 'Reading and sending them without a computer.', '2026-07-17', false]
+].map(([title, text, due, closed], i) => ({ id: `M${i + 1}`, title, text, due, closed, url: null, number: null, taken: false, held: null, sent: null }))
+/** Title, kind, labels, milestone, by, who, hours ago, and the note once it's closed. */
+const board = [
+  ['The first page comes out empty in Safari', 'bug', ['invoices'], 'M1', 'Ada', 'mia', 2],
+  ['Late invoices get no reminder on a holiday', 'bug', ['billing'], 'M1', 'Ada', 'kiko', 5],
+  ['The sum doesn’t fit on small phones', 'bug', ['layout'], 'M2', 'Ada', 'noor', 7],
+  ['Icons for the three payment methods', 'task', [], 'M2', 'Claude', 'leo', 20],
+  ['Explain VAT for customers abroad', 'task', ['help'], 'M1', 'Claude', 'tomas', 26],
+  ['Remember the size of the columns', 'idea', [], null, 'Noor', null, 30],
+  ['Export with odd names', 'bug', [], 'M1', 'Ada', 'mia', 44, 'Quotes inside a name are doubled now.'], ['Icons for paid, open and late', 'task', [], 'M1', 'Claude', 'leo', 60, 'Drawn in three sizes.'],
+  ['Help page about the export', 'task', [], 'M1', 'Claude', 'tomas', 62, 'It’s in the help, under Export.'], ['Filter bar with a keyboard', 'bug', [], 'M1', 'Ada', 'noor', 70, 'Tab reaches every filter.'],
+  ['Dates in the customer’s country', 'task', [], 'M1', 'Claude', 'mia', 75, 'They follow the browser.'], ['More room between rows on phones', 'task', [], 'M2', 'Claude', 'noor', 80, 'Rows have 14 pixels more.']
+].map(([title, kind, labels, milestone, by, who, hours, note], i, all) => ({
+  id: `B${all.length - i}`, title, text: '', kind, labels, milestone, by, who: card(who) ?? null, state: note ? 'closed' : 'open', dropped: false, fix: note ? { note, by: card(who).name, commit: null, pull: null, url: null } : null,
+  security: false, taken: false, outside: false, github: null, createdAt: now - (hours + 8) * HOUR, updatedAt: now - hours * HOUR, closedAt: note ? now - hours * HOUR : null, send: false, held: null, cleared: false, sent: null, tried: null, notes: []
+}))
+mkdirSync(join(demo, 'outreach'), { recursive: true })
+writeFileSync(join(demo, 'outreach', 'demo-launch.board.json'), JSON.stringify({ version: 1, mode: 'here', owner: false, agreed: null, notice: null, issues: board, milestones, next: { issue: board.length + 1, milestone: milestones.length + 1 }, made: [], changes: [], filed: [], labels: [], looked: now }))
 
 // --- A theme of their own ---------------------------------------------------------------------
 
@@ -466,11 +498,11 @@ writeFileSync(
       projects: [
         {
           id: 'demo-launch', name: 'Spring launch', folders: [join(code, 'acme-web'), join(code, 'acme-api')], url: 'https://claude.ai/code/projects/browse', createdAt: now - 9 * DAY,
-          instructions: 'Acme makes invoicing software for small shops. Version 3 goes out on 2 March.\n\nUse the tokens in src/styles, never raw colours. Every change needs a test, and a line in the changelog.'
+          instructions: 'Acme makes invoicing software for small shops. Version 3 goes out on 26 June.\n\nUse the tokens in src/styles, never raw colours. Every change needs a test, and a line in the changelog.'
         }
       ],
       sessionProjects: {},
-      lastVersion: readChangelog(readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8'), false)[1].version, // the one before, so that the list of what's new opens
+      lastVersion: readChangelog(readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8'), false)[0].version, // so that no list of changes opens
       usage: {},
       stats,
       rr: 0

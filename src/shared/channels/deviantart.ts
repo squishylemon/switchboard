@@ -22,14 +22,7 @@ export default {
   group: 'community',
   signIn: 'oauth',
   fields: [{ key: 'clientId', label: 'Client ID', help: 'A number, next to your application', secret: false }],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to DeviantArt and open its page for developers. Register a new application there and give it a name, like “Switchboard”.',
-    '2. For the type of client, choose “Public”. That’s the one for programs on a computer, and it has no secret.',
-    '3. In the list of allowed redirect addresses, add exactly this: http://127.0.0.1:47813/deviantart',
-    '4. Save it, copy the client ID and paste it here.',
-    '5. Connect. DeviantArt opens in your browser: allow it there.',
-    'Every three months, DeviantArt asks you to sign in again.'
-  ].join('\n'),
+  setup: 'Every three months, DeviantArt asks you to sign in again.',
   setupUrl: 'https://www.deviantart.com/developers/register',
   can: abilities('DeviantArt', {
     comments: direct([], 'Comments on your 120 newest works.'),

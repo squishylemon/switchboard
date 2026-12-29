@@ -1,7 +1,8 @@
 // What changed. Opens by itself after an update, and from Settings → General → Updates.
 import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
-import { APP_NAME } from '../../../shared/edition'
+import { isNewer } from '../../../shared/changelog'
+import { APP_NAME, LITE } from '../../../shared/edition'
 import { allChanges, newChanges } from '../changelog'
 import { useApp } from '../state'
 import { Markdown } from './Markdown'
@@ -10,6 +11,8 @@ export default function WhatsNew() {
   const { from } = useApp((s) => s.whatsNew)!
   const version = useApp((s) => s.update?.currentVersion ?? '')
   const list = from === null ? allChanges() : newChanges(from, version)
+  // This version has nothing for Lite, so the newest changes in the list are from an earlier one.
+  const nothingNew = LITE && list.length > 0 && isNewer(version, list[0].version)
   const dialog = useRef<HTMLDialogElement>(null)
   const done = useRef<HTMLButtonElement>(null)
 
@@ -32,6 +35,7 @@ export default function WhatsNew() {
           <div>
             <h2 id="whats-new-title">{from === null ? `What’s new in ${APP_NAME}` : `${APP_NAME} ${version} is installed`}</h2>
             {from !== null && <p className="muted">{from ? `You had ${from}. Here’s what changed since.` : 'Here’s what changed.'}</p>}
+            {from === null && nothingNew && <p className="muted">{`Nothing new for ${APP_NAME} in ${version}. These are the earlier changes.`}</p>}
           </div>
           <button type="button" className="icon-btn" aria-label="Close" onClick={() => dialog.current?.close()}>
             <X size={16} />
@@ -40,7 +44,7 @@ export default function WhatsNew() {
         <div className="dialog-body" tabIndex={0} role="region" aria-label="Changes">
           {list.map((v) => (
             <section key={v.version}>
-              {list.length > 1 && <h3 className="whats-new-version">{v.version}</h3>}
+              {(list.length > 1 || nothingNew) && <h3 className="whats-new-version">{v.version}</h3>}
               <Markdown text={v.text} />
             </section>
           ))}

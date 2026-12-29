@@ -1,6 +1,7 @@
-// What Claude's tools do, in words: shared by the command log, the transcript, the room and the office.
+// What Claude's tools do, in words: shared by the command log, the transcript and the office.
 // And when a limit resets, for the notices and the usage bars.
 import { toolLabel } from './connectors.ts'
+import { fmtTime, fmtWeekday } from './format.ts'
 
 /** The target of links in texts Claude wrote, or others: these ask before they open (see openPage in main/index.ts). */
 export const OUTSIDE = 'outside'
@@ -8,6 +9,10 @@ export const OUTSIDE = 'outside'
 export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 export const AGENT_TOOLS = new Set(['Agent', 'Task'])
 export const COMMAND_TOOLS = new Set(['Bash', 'PowerShell'])
+
+/** An agent's job without the mark that says which skill it needs: that's for the studio (main/officeStaff.ts). */
+export const jobName = (description: unknown): string => String(description ?? '').replace(NEEDS_MARK, '')
+export const NEEDS_MARK = /(?<!\s)\s*\[needs:\s*([a-z0-9]+)\]\s*$/i
 
 export function basename(p: string): string {
   const parts = p.replace(/[\\/]+$/, '').split(/[\\/]/)
@@ -36,7 +41,7 @@ export function toolSummary(name: string, input: any): string {
       return input.query ?? ''
     case 'Task':
     case 'Agent':
-      return input.description ?? ''
+      return jobName(input.description)
     case 'TodoWrite':
       return `${(input.todos ?? []).length} items`
     case 'AskUserQuestion':
@@ -118,7 +123,7 @@ export function doingOf(name: string, input: any): { doing: Doing; label: string
   if (name === 'TodoWrite' || /^Task(Create|Update|List|Get)$/.test(name)) return { doing: 'plan', label: 'Updating the plan' }
   if (name === 'ExitPlanMode') return { doing: 'plan', label: 'Showing you the plan' }
   if (name === 'AskUserQuestion') return { doing: 'tool', label: 'Asking you something' }
-  if (AGENT_TOOLS.has(name)) return { doing: 'call', label: `Calling a helper: ${input?.description ?? ''}` }
+  if (AGENT_TOOLS.has(name)) return { doing: 'call', label: `Calling a helper: ${jobName(input?.description)}` }
   if (name === 'SendMessage') return { doing: 'call', label: `Following up: ${input?.summary ?? ''}` }
   if (/screenshot|screen_?capture|record/i.test(name) || input?.action === 'screenshot') return { doing: 'look', label: 'Taking a screenshot' }
   if (COMMAND_TOOLS.has(name)) return { doing: 'run', label: String(input?.description || input?.command || 'Running a command').split('\n')[0] }
@@ -133,7 +138,5 @@ export function fmtReset(v: string | number | null | undefined): string {
   const t = typeof v === 'number' ? v : Date.parse(v)
   if (!Number.isFinite(t)) return ''
   const d = new Date(t)
-  const sameDay = d.toDateString() === new Date().toDateString()
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  return sameDay ? time : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
+  return d.toDateString() === new Date().toDateString() ? fmtTime(d) : `${fmtWeekday(d, 'short')} ${fmtTime(d)}`
 }

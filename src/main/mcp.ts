@@ -84,11 +84,11 @@ function folderServers(cwd: string): Set<string> {
 }
 
 /** The servers regular Claude Code has for this folder. */
-export function sharedServers(cwd: string): SharedServer[] {
+export function sharedServers(cwd: string, without = false): SharedServer[] {
   const config = readJson(sharedConfigFile())
   const entries = projectEntries(config, cwd)
   const off = new Set(entries.flatMap((e) => (Array.isArray(e.disabledMcpServers) ? e.disabledMcpServers.map(String) : [])))
-  const inFolder = folderServers(cwd)
+  const inFolder = without ? [] : folderServers(cwd)
   const out = new Map<string, SharedServer>()
   const add = (servers: unknown, scope: SharedServer['scope']) => {
     for (const [name, cfg] of Object.entries((servers ?? {}) as Record<string, unknown>)) {
@@ -106,11 +106,20 @@ const serversDir = () => join(dataDir(), 'mcp-servers')
 /**
  * The file that gives an account's sessions in this folder the servers it doesn't have itself, or
  * null when there are none. Its name changes with its contents, so a running session notices.
+ * `without`: the session starts without the folder's settings (see trust.ts), and Claude Code then leaves out what the account has for this folder.
+ * 'all': also the ones that are off, to switch one on again.
  */
-export function mcpConfigFile(accountDir: string, cwd: string): string | null {
+export function mcpConfigFile(accountDir: string, cwd: string, without: boolean | 'all' = false): string | null {
   const own = readJson(join(accountDir, '.claude.json'))
-  const has = new Set([own, ...projectEntries(own, cwd)].flatMap((c) => Object.keys(c.mcpServers ?? {})))
-  const servers = sharedServers(cwd).filter((s) => !s.off && !has.has(s.name))
+  const here = projectEntries(own, cwd)
+  const has = new Set([own, ...(without ? [] : here)].flatMap((c) => Object.keys(c.mcpServers ?? {})))
+  const servers = sharedServers(cwd, !!without).filter((s) => (!s.off || without === 'all') && !has.has(s.name))
+  if (without) {
+    const off = new Set(here.flatMap((e) => (Array.isArray(e.disabledMcpServers) ? e.disabledMcpServers.map(String) : [])))
+    for (const [name, config] of here.flatMap((e) => Object.entries(e.mcpServers ?? {}))) {
+      if (!off.has(name) && config && typeof config === 'object' && !servers.some((s) => s.name === name)) servers.push({ name, config: config as Record<string, unknown>, scope: 'local', off: false })
+    }
+  }
   if (!servers.length) return null
   const text = JSON.stringify({ mcpServers: Object.fromEntries(servers.map((s) => [s.name, s.config])) }, null, 2) + '\n'
   const file = join(serversDir(), createHash('sha256').update(text).digest('hex').slice(0, 16) + '.json')

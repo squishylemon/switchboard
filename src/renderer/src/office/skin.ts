@@ -76,6 +76,8 @@ const ROWS = {
   home: ['....rr....', '...rrrr...', '..rrrrrr..', '.rrrrrrrr.', 'rrrrrrrrrr', '.pppppppp.', '.ppwwpbbp.', '.ppwwpbbp.', '.ppwwpppp.'],
   zoomin: ['..mmmm...', '.mxxxxm..', 'mxxiixxm.', 'mxiiiixm.', 'mxxiixxm.', '.mxxxxmm.', '..mmmmwww', '......www'],
   eye: ['...iiiii...', '.iixxxxxii.', 'ixxxbbbxxxi', 'ixxxbkbxxxi', '.iixbbbxii.', '...iiiii...'],
+  cake: ['....yy....', '....pp....', '....pp....', '.RRRRRRRR.', '.RxRRxRRx.', '.pxppxppx.', '.pppppppp.', '.wwwwwwww.', '.pppppppp.', 'PPPPPPPPPP'],
+  mop: ['.......ww.', '......ww..', '......ww..', '.....ww...', '....ww....', '....ww....', '..bbbb....', '.MMMMMM...', '.MxMxMxM..', '.xMxMxMx..'],
   heart: ['.rr..rr.', 'rRRrrrrr', 'rRrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...'],
   noheart: ['.PP..PP.', 'PppPPppP', 'PppppppP', 'PppppppP', '.PppppP.', '..PppP..', '...PP...'],
   check: ['......gg', '.....ggg', 'gg..ggg.', 'gggggg..', '.gggg...', '..gg....']

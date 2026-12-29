@@ -13,7 +13,7 @@ import type { Shown } from './screens'
 
 type G = CanvasRenderingContext2D
 export type OutreachRole = 'marketing' | 'support'
-export type View = 'post' | 'channels' | 'drafts' | 'video' | 'thumb' | 'files' | 'inbox' | 'message' | 'reply' | 'issues' | 'report' | 'brief'
+export type View = 'post' | 'channels' | 'drafts' | 'video' | 'thumb' | 'files' | 'inbox' | 'message' | 'reply' | 'issues' | 'report' | 'brief' | 'comments' | 'chat'
 export interface RoleScreen extends Screen { view: View; seed: number }
 
 const F = Math.floor
@@ -67,12 +67,12 @@ const make = (view: View, seed: number, when: number): RoleScreen => {
 
 /** What else they have open, for more monitors than they have work on. */
 const ASIDE: Record<OutreachRole, RoleScreen[]> = {
-  marketing: (['thumb', 'video', 'channels'] as const).map((v, i) => make(v, 40 + i, 0)),
-  support: (['inbox', 'issues', 'message'] as const).map((v, i) => make(v, 50 + i, 0))
+  marketing: (['video', 'comments', 'thumb', 'channels'] as const).map((v, i) => make(v, 40 + i, 0)),
+  support: (['chat', 'issues', 'inbox', 'message'] as const).map((v, i) => make(v, 50 + i, 0))
 }
 const made = new WeakMap<Screen, RoleScreen>()
-/** Their screens, newest first, with nothing real left in them. Always at least three. */
-export function disguised(role: OutreachRole, screens: readonly Screen[]): RoleScreen[] {
+/** Their screens, newest first, with nothing real left in them. Always at least three. `now` moves on what they only have open, every two minutes. */
+export function disguised(role: OutreachRole, screens: readonly Screen[], now = 0): RoleScreen[] {
   const out: RoleScreen[] = []
   screens.forEach((s, i) => {
     let d = made.get(s)
@@ -80,18 +80,20 @@ export function disguised(role: OutreachRole, screens: readonly Screen[]): RoleS
     if (!d) { const view = viewOf(role, s); made.set(s, (d = make(view, hash(view + s.at), s.at))) }
     if (!out.some((o) => o.view === d.view) && (!i || d.view !== 'brief')) out.push(d)
   })
-  for (const d of ASIDE[role]) if (!out.some((o) => o.view === d.view || (o.view === 'report' && d.view === 'issues'))) out.push(d)
+  const aside = ASIDE[role]
+  const turn = calm.matches ? 0 : F(now / 120_000)
+  for (const d of aside.map((_, i) => aside[(i + turn) % aside.length])) if (!out.some((o) => o.view === d.view || (o.view === 'report' && d.view === 'issues'))) out.push(d)
   return out
 }
 /** Everything their computer and their page know. What they think could quote somebody, so that's scribbles, too. */
-export const disguise = (role: OutreachRole, l: Live): Live => ({ ...l, screens: disguised(role, l.screens), thought: l.thought && scrawl(l.thoughtAt % 1e6, 1, 60 + (l.thought.length % 200))[0] })
+export const disguise = (role: OutreachRole, l: Live, now = 0): Live => ({ ...l, screens: disguised(role, l.screens, now), thought: l.thought && scrawl(l.thoughtAt % 1e6, 1, 60 + (l.thought.length % 200))[0] })
 
 /* ---------- Programs ---------- */
 
 export type RoleApp = 'post' | 'studio' | 'pictures' | 'inbox' | 'issues'
 export const ROLE_APPS: Record<OutreachRole, RoleApp[]> = { marketing: ['post', 'studio', 'pictures'], support: ['inbox', 'issues'] }
 export const ROLE_APP_NAME: Record<RoleApp, string> = { post: 'Posts', studio: 'Video', pictures: 'Pictures', inbox: 'Inbox', issues: 'Issues' }
-const APP: Record<View, RoleApp> = { post: 'post', channels: 'post', drafts: 'post', brief: 'post', video: 'studio', thumb: 'pictures', files: 'pictures', inbox: 'inbox', message: 'inbox', reply: 'inbox', issues: 'issues', report: 'issues' }
+const APP: Record<View, RoleApp> = { post: 'post', channels: 'post', drafts: 'post', brief: 'post', video: 'studio', thumb: 'pictures', files: 'pictures', inbox: 'inbox', message: 'inbox', reply: 'inbox', issues: 'issues', report: 'issues', comments: 'studio', chat: 'inbox' }
 export const roleApp = (s: RoleScreen, role: OutreachRole | null): RoleApp => (s.view === 'brief' && role === 'support' ? 'inbox' : APP[s.view])
 export const isRoleScreen = (s: Screen | null | undefined): s is RoleScreen => !!s && 'view' in s
 export const ROLE_ICON: Record<RoleApp, [string[], Record<string, string>]> = {
@@ -250,6 +252,23 @@ export function drawTinyRole(g: G, x: number, y: number, w: number, h: number, r
       } else if (!still && F(t * 1.5) % 4) for (let i = 0; i < F(t * 1.5) % 4; i++) px(w - 6 + i * 2, h - 1, 1, 1, S.dark)
       break
     }
+    case 'comments': {
+      // The video on top, and what people say about it
+      px(0, 0, w, h, M.bg)
+      const vh = Math.max(4, F(h * (tall ? 0.34 : 0.42)))
+      px(0, 0, w, vh, '#221c33'); const vw = Math.min(w, F(vh * 1.8)); photo(px, F((w - vw) / 2), 0, vw, vh, seed, t * 0.25); triangle(px, F(w / 2) - 1, F(vh / 2) - 1, 3, '#ffffff')
+      px(0, vh, F(w * (still ? 0.4 : (t * 0.02) % 1)), 1, M.bar)
+      const from = still ? 0 : F(t / 4)
+      for (let i = 0; vh + 2 + i * 3 < h; i++) { const yy = vh + 2 + i * 3; px(1, yy, 2, 2, face(seed, i + from)); px(4, yy, some(seed, i + from, w - 6), 1, M.ink); if (at(seed, i + from) % 3 === 0) px(w - 2, yy, 1, 1, M.bar) }
+      break
+    }
+    case 'chat': {
+      px(0, 0, w, h, S.bg); px(0, 0, w, 2, S.bar)
+      const rows = Math.ceil((h - 3) / 4)
+      const from = still ? 0 : F(t / 4)
+      for (let i = 0; i < rows; i++) { const n = i + from; const yy = 3 + i * 4; const own = n % 3 === 2; const bw = some(seed, n, w - 7, 0.5); if (!own) px(1, yy, 2, 2, face(seed, n)); px(own ? w - bw - 1 : 4, yy, bw, 3, own ? S.bar : '#ffffff'); px((own ? w - bw : 5), yy + 1, Math.max(1, bw - 3), 1, own ? '#ffffff' : S.ink) }
+      break
+    }
     case 'issues':
     case 'report': {
       px(0, 0, w, h, '#ffffff'); px(0, 0, w, 2, '#30363f'); px(1, 0, 2, 1, '#4cc26a')
@@ -271,7 +290,7 @@ export function drawTinyRole(g: G, x: number, y: number, w: number, h: number, r
 
 export interface RoleWin { app: RoleApp; screen: RoleScreen | null; shown: Shown; /** For how long they've had it open, in ms. */ age: number; waiting: boolean; t: number; still: boolean }
 
-const HEAD: Record<View, string> = { post: 'New post', channels: 'Channels', drafts: 'Drafts', video: 'Video', thumb: 'Thumbnail', files: 'Files', inbox: 'Inbox', message: 'Inbox', reply: 'Reply', issues: 'Issues', report: 'New issue', brief: 'New job' }
+const HEAD: Record<View, string> = { post: 'New post', channels: 'Channels', drafts: 'Drafts', video: 'Video', thumb: 'Thumbnail', files: 'Files', inbox: 'Inbox', message: 'Inbox', reply: 'Reply', issues: 'Issues', report: 'New issue', brief: 'New job', comments: 'Comments', chat: 'Questions' }
 
 /** A program's window, at least 70 by 30 pixels. The only words are those of the program. */
 export function drawRoleWindow(g: G, x: number, y: number, w: number, h: number, win: RoleWin): void {
@@ -313,6 +332,58 @@ export function drawRoleWindow(g: G, x: number, y: number, w: number, h: number,
   }
   const ready = shown.lines === Infinity || shown.lines > s.lines.length
   switch (s.view) {
+    case 'comments': {
+      // The video, with its likes, and the comments under it or beside it
+      px(0, 11, w, h, M.bg)
+      const side = w > 100
+      const vw = side ? F(w * 0.46) : F(Math.min(w - 8, H * 0.62))
+      const vh = Math.min(F(vw * 0.6), low ? H - 7 : 60)
+      const vx = side ? 4 : F((w - vw) / 2)
+      px(vx - 1, top - 1, vw + 2, vh + 2, '#221c33'); photo(px, vx, top, vw, vh, seed, t * 0.25); triangle(px, vx + F(vw / 2) - 3, top + F(vh / 2) - 4, 8, '#ffffff')
+      px(vx, top + vh - 2, vw, 2, '#00000055'); px(vx, top + vh - 2, F(vw * (still ? 0.4 : (t * 0.02) % 1)), 2, M.bar)
+      if (side && !low) {
+        px(vx, top + vh + 4, F(vw * 0.8), 3, M.ink); px(vx, top + vh + 9, F(vw * 0.5), 2, M.dim)
+        if (top + vh + 22 < h) for (let i = 0; i < 3; i++) { px(vx + i * 19, top + vh + 15, 16, 7, M.soft); px(vx + 2 + i * 19, top + vh + 17, 3, 3, i ? M.dim : M.bar); px(vx + 7 + i * 19, top + vh + 18, 7, 1, M.ink) }
+      }
+      const cx = side ? vx + vw + 6 : 4
+      let y = side ? top : top + vh + 4
+      const cw = w - cx - 4
+      // A new one comes up every few seconds
+      const from = still ? 0 : F(win.age / 5000)
+      for (let i = from; y + 9 < h + 4; i++) {
+        const long = at(seed, i) % 2
+        px(cx, y, 6, 6, face(seed, i)); px(cx + 9, y, some(seed, i, F(cw * 0.4)), 2, M.dark)
+        for (let q = 0; q <= long; q++) bars(px, cx + 9, y + 4 + q * 4, scrawl(at(seed, i + q * 50), 1, 40)[0], M.ink, 2, 2, q ? F((cw - 9) * 0.6) : cw - 13)
+        if (at(seed, i) % 3 === 0) px(w - 6, y, 3, 3, M.bar)
+        y += 11 + long * 4
+      }
+      break
+    }
+    case 'chat': {
+      // Questions and answers in bubbles, the newest at the bottom
+      const list = w > 118 ? 30 : 0
+      if (list) { px(0, 11, list, h, '#e2f3f1'); for (let i = 0; i * 10 + 8 < H; i++) { if (i === 0) px(0, top - 2, list, 10, S.soft); px(3, top + i * 10, 6, 6, face(seed, i + 20)); px(12, top + 1 + i * 10, some(seed, i + 20, 14), 2, S.ink); px(12, top + 4 + i * 10, some(seed, i + 40, 12), 1, S.dim) } }
+      const foot = low ? 0 : 11
+      g.save(); g.beginPath(); g.rect(list, 12, w - list, h - 12); g.clip()
+      const from = still ? 3 : 3 + F(win.age / 5000)
+      let y = h - foot - 3
+      for (let i = from; y > 11; i--) {
+        const own = at(seed, i) % 3 === 0
+        const lines = 1 + (at(seed, i + 9) % 2)
+        const bw = Math.min(w - list - 20, 34 + (at(seed, i + 5) % 50))
+        const bh = lines * 4 + 4
+        y -= bh + 3
+        const bx = own ? w - bw - 4 : list + 13
+        if (!own) px(list + 4, y + bh - 6, 6, 6, face(seed, i % 2 ? 20 : 21))
+        px(bx, y, bw, bh, own ? S.bar : '#ffffff'); px(own ? bx + bw : bx - 1, y + bh - 2, 1, 2, own ? S.bar : '#ffffff')
+        for (let q = 0; q < lines; q++) bars(px, bx + 3, y + 3 + q * 4, scrawl(at(seed, i + q * 60), 1, 60)[0], own ? '#ffffff' : S.ink, 2, 2, F((bw - 6) * (q ? 0.6 : 1)))
+        // The question they're about to answer
+        if (!own && i === from - 1) px(bx + bw + 2, y + 2, 3, 3, '#f0b23c')
+      }
+      g.restore()
+      if (foot) { px(list, h - foot, w - list, foot, '#ffffff'); px(list, h - foot, w - list, 1, S.dim); px(list + 4, h - 7, F((w - list) * 0.5), 2, S.dim); px(w - 12, h - 9, 8, 7, S.bar); triangle(px, w - 10, h - 8, 5, '#ffffff') }
+      break
+    }
     case 'post': {
       const side = w > 100
       const pw = side ? F(w * 0.38) : w - 10

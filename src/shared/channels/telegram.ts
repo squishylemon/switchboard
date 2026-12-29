@@ -20,14 +20,7 @@ export default {
     { key: 'channel', label: 'Channel', help: 'Like @yourchannel. A private channel has a number instead, which starts with -100', secret: false },
     { key: 'token', label: 'Bot token', help: 'From @BotFather: a number, a colon and a long row of letters', secret: true }
   ],
-  setup: /* @__PURE__ */ [
-    '1. In Telegram, open the chat with @BotFather and send it /newbot.',
-    '2. Choose a name for the bot, then a user name. BotFather answers with the token: copy it.',
-    '3. Open your channel’s settings, add the bot as an administrator and let it post messages.',
-    '4. Paste the token here, with the name of the channel.',
-    '5. To answer comments too, your channel needs a discussion group. Make the bot an administrator of that group as well, or it won’t see the comments.',
-    'Use this bot only here: if another program or project reads its messages too, each gets only some of them.'
-  ].join('\n'),
+  setup: 'Use this bot only here: if another program or project reads its messages too, each gets only some of them.',
   setupUrl: 'https://t.me/BotFather',
   can: abilities('Telegram', {
     comments: direct([], 'Only from the channel’s discussion group, and only from when the bot joined it. Telegram keeps them for 24 hours: if Switchboard is closed for longer, it misses some.'),

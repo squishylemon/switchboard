@@ -1,9 +1,11 @@
 // Auto decorate, in the shop: a new layout for the office to look at first, and to undo. The planner is in
 // shared/arrange.ts, the main process applies what it found, and the sim shows it (preview) and acts it out (movers.ts).
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { arrange, stampOf, type Plan } from '../../../shared/arrange'
+import { arrangeSoon, stampOf, type Plan, type Wish } from '../../../shared/arrange'
 import { STYLES } from '../../../shared/catalog/styles'
-import type { OfficeState } from '../../../shared/office'
+import { RECIPES } from '../../../shared/rooms'
+import { freeFunds, type OfficeState } from '../../../shared/office'
+import { placeOf } from '../../../shared/plot'
 import { api } from '../api'
 import { drawKey, type Sign } from '../office/contractor'
 import { DECORATE, fill } from '../office/lines'
@@ -12,15 +14,15 @@ import { amountText } from '../room/safe'
 import { useApp } from '../state'
 import { oops } from './OfficePeople'
 import { useOffice } from './officePanels'
-import { Btn, Pic, Pick, Stepper, Sure } from './OfficeUi'
+import { Btn, Pic, Pick, Stepper, Sure, tooDear } from './OfficeUi'
 
 /** What can be spent on new décor, as far as the safe goes. */
 const BUDGETS = [0, 0.1, 0.25, 0.5, 1, 2, 5, 10].map((n) => n * 1e6)
 const SIGNS: Sign[] = ['old', 'moved', 'turned', 'new']
-/** How many layouts are tried to find another one than what's on show. */
-const TRIES = 6
+/** How many plans are tried to find another one than what's on show. */
+const TRIES = 4
 /** Round sums, so without what's behind the point. */
-const round = (n: number): string => amountText(n).replace(/\.?0+(?=[kM])/, '')
+const round = (n: number): string => amountText(n, true)
 
 const keys = new Map<Sign, HTMLCanvasElement>()
 function keyOf(sign: Sign): HTMLCanvasElement {
@@ -79,44 +81,53 @@ export function DecorateEntry({ state, onOpen }: { state: OfficeState; onOpen: (
 /** A layout, shown in the office itself; nothing happens until the player agrees. */
 export function Decorate({ state, first = '', onClose }: { state: OfficeState; /** The style to begin with. */ first?: string; onClose: () => void }) {
   const { sim } = useOffice()
-  const [step, setStep] = useState(() => Math.max(0, BUDGETS.filter((n) => n <= state.funds * 0.01).length - 1))
+  const [step, setStep] = useState(() => Math.max(0, BUDGETS.filter((n) => n <= freeFunds(state) * 0.02).length - 1))
   /** Goes up for another layout. */
   const [seed, setSeed] = useState(() => 1 + Math.floor(Math.random() * 1e6))
   const [style, setStyle] = useState(first)
+  const [recipe, setRecipe] = useState('')
+  const [keep, setKeep] = useState(false)
+  const [garden, setGarden] = useState(false)
+  const [papers, setPapers] = useState(false)
   const [plan, setPlan] = useState<Plan | null>(null)
   const [looking, setLooking] = useState(true)
   const [busy, setBusy] = useState(false)
-  const most = BUDGETS.filter((n) => n <= state.funds).length - 1
+  const most = BUDGETS.filter((n) => n <= freeFunds(state)).length - 1
   const budget = BUDGETS[Math.min(step, Math.max(0, most))]
   const now = useRef(state)
   now.current = state
   const shown = useRef({ seed: 0, places: '' })
+  const placesOf = (p: Plan): string => `${stampOf(p.items, state.tier)} ${p.add.map((q) => [q.item, q.x, q.y].join()).join(';')}`
 
-  // A moment later, so that the click shows first
   useEffect(() => {
     setLooking(true)
-    const t = setTimeout(() => {
-      const { items, tier } = now.current
-      const wish = style ? { style } : {}
-      let p = arrange({ items, tier, budget, seed, ...wish })
-      // Another seed can lead to the same places, or to how it is now. The budget alone doesn't ask for others.
-      const known = (q: Plan) => { const places = stampOf(q.items, tier); return places === q.from || (shown.current.seed !== seed && places === shown.current.places) }
-      for (let i = 1; i < TRIES && known(p); i++) p = arrange({ items, tier, budget, seed: seed + i * 7919, ...wish })
-      shown.current = { seed, places: stampOf(p.items, tier) }
+    let over = false
+    const look = async () => {
+      const { items, tier, sign, wall, floor, ownWalls, ownFloors } = now.current
+      const wish: Wish = { items, tier, budget, seed, keep, ...(style ? { style } : {}), ...(recipe ? { recipe } : {}), ...(garden && budget ? { garden, signs: sign } : {}), ...(papers ? { papers: { wall, floor, ownWalls, ownFloors, buy: budget > 0 } } : {}) }
+      let p = await arrangeSoon(wish, () => over)
+      // Another seed can lead to the same plan. A new budget or style alone doesn't ask for others.
+      for (let i = 1; p && i < TRIES && shown.current.seed !== seed && placesOf(p) === shown.current.places; i++) p = await arrangeSoon({ ...wish, seed: seed + i * 7919 }, () => over)
+      if (!p) return
+      shown.current = { seed, places: placesOf(p) }
       setPlan(p)
       setLooking(false)
-    }, 40)
-    return () => clearTimeout(t)
-  }, [budget, seed, style])
+    }
+    // A moment later, so that the click shows first
+    const t = setTimeout(() => void look().catch((e) => { if (!over) { oops(e); setLooking(false) } }), 40)
+    return () => { over = true; clearTimeout(t) }
+  }, [budget, seed, style, recipe, keep, garden, papers])
 
   const stamp = useMemo(() => stampOf(state.items, state.tier), [state.items, state.tier])
   const stale = !!plan && plan.from !== stamp
-  const same = !!plan && !stale && !plan.add.length && stampOf(plan.items, state.tier) === plan.from
+  const same = !!plan && !stale && !plan.add.length && plan.wall === undefined && plan.floor === undefined && stampOf(plan.items, state.tier) === plan.from
   const on = plan && !stale && !same ? plan : null
   useEffect(() => { sim?.preview(on) }, [sim, on])
-  useEffect(() => () => sim?.preview(null), [sim])
+  useEffect(() => { sim?.tryOn('wall', on?.wall ?? null); sim?.tryOn('floor', on?.floor ?? null) }, [sim, on])
+  useEffect(() => () => { sim?.preview(null); sim?.tryOn('wall', null); sim?.tryOn('floor', null) }, [sim])
+  const outside = on ? on.add.filter((p) => placeOf(p.item)).length : 0
 
-  const poor = !!on && on.cost > state.funds
+  const poor = on && tooDear(state, on.cost)
   const signs = useMemo(() => {
     if (!on) return []
     const old = new Map(now.current.items.map((p) => [p.id, p]))
@@ -146,26 +157,43 @@ export function Decorate({ state, first = '', onClose }: { state: OfficeState; /
       <section>
         <Stepper label={DECORATE.budget.label} value={budget ? fill(DECORATE.budget.upTo, { n: round(budget) }) : DECORATE.budget.none} onStep={(by) => setStep(Math.max(0, Math.min(most, Math.min(step, most) + by)))} />
         <p className="o-dim">{DECORATE.budget.hint}</p>
+        <label className="o-label">
+          {DECORATE.recipe.label}
+          <Pick value={recipe} onChange={(e) => { setRecipe(e.target.value); if (e.target.value) setStyle('') }}>
+            <option value="">{DECORATE.recipe.any}</option>
+            {RECIPES.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </Pick>
+        </label>
+        <p className="o-dim">{RECIPES.find((x) => x.id === recipe)?.about ?? DECORATE.recipe.about}.</p>
         {budget > 0 && (
           <label className="o-label">
             {DECORATE.style.label}
             <Pick value={style} onChange={(e) => setStyle(e.target.value)}>
-              <option value="">{DECORATE.style.any}</option>
+              <option value="">{recipe ? RECIPES.find((x) => x.id === recipe)!.styles.map((id) => STYLES.find((s) => s.id === id)!.name).join(' and ') : DECORATE.style.any}</option>
               {STYLES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Pick>
           </label>
         )}
+        <label className="o-check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /><span>{DECORATE.keep}</span></label>
+        <label className="o-check"><input type="checkbox" checked={papers} onChange={(e) => setPapers(e.target.checked)} /><span>{DECORATE.papers}</span></label>
+        <label className="o-check"><input type="checkbox" checked={garden && budget > 0} disabled={!budget} onChange={(e) => setGarden(e.target.checked)} /><span>{DECORATE.garden} <span className="o-dim">{DECORATE.gardenHint}</span></span></label>
       </section>
       {signs.length > 0 && (
         <ul className="o-signs">
           {signs.map((s) => <li key={s}><Pic img={keyOf(s)} /><span>{DECORATE.key[s]}</span></li>)}
         </ul>
       )}
+      {on && !looking && (
+        <p>
+          {fill(DECORATE.score, { n: on.score })} {fill(DECORATE.scoreNow, { n: on.was })}
+          {on.add.length > 0 && ` ${fill(DECORATE.few.inside, { n: on.add.length })}${outside ? `, ${fill(DECORATE.few.garden, { n: outside })}` : ''}.`}
+        </p>
+      )}
       <p role="status" className={stale || poor ? 'o-bad' : ''}>
-        {!plan ? DECORATE.looking : stale ? DECORATE.refused.changed : same ? DECORATE.same : poor ? fill(DECORATE.refused.poor, { n: amountText(plan.cost) }) : plan.cost ? fill(DECORATE.cost, { n: amountText(plan.cost) }) : DECORATE.free}
+        {!plan || looking ? DECORATE.looking : stale ? DECORATE.refused.changed : same ? DECORATE.same : poor ? fill(DECORATE.refused.poor, { n: amountText(plan.cost), why: poor }) : plan.cost ? fill(DECORATE.cost, { n: amountText(plan.cost) }) : DECORATE.free}
       </p>
       <div className="o-foot o-till">
-        <Btn look="go" icon={on?.cost ? 'coin' : undefined} disabled={!on || poor || looking || busy} onClick={() => void accept()}>{on?.cost ? fill(DECORATE.acceptFor, { n: amountText(on.cost) }) : DECORATE.accept}</Btn>
+        <Btn look="go" icon={on?.cost ? 'coin' : undefined} disabled={!on || !!poor || looking || busy} onClick={() => void accept()}>{on?.cost ? fill(DECORATE.acceptFor, { n: amountText(on.cost) }) : DECORATE.accept}</Btn>
         <Btn icon="dice" disabled={busy} onClick={() => setSeed(seed + 1)}>{DECORATE.another}</Btn>
         <Btn disabled={busy} onClick={onClose}>{DECORATE.cancel}</Btn>
       </div>

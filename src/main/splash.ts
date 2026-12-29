@@ -2,6 +2,7 @@
 import { BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { APP_NAME } from '../shared/edition'
+import { standIn } from './lab'
 import { store } from './store'
 import windowIcon from './assets/icon.png?asset'
 
@@ -22,7 +23,8 @@ export function openSplash(): BrowserWindow {
   })
   win.once('ready-to-show', () => win.show())
   const query = { background, text: titleBar.symbolColor }
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/splash.html?${new URLSearchParams(query)}`)
+  const dev = standIn('ELECTRON_RENDERER_URL')
+  if (dev) void win.loadURL(`${dev}/splash.html?${new URLSearchParams(query)}`)
   else void win.loadFile(join(__dirname, '../renderer/splash.html'), { query })
   return win
 }

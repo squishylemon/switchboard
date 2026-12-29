@@ -1,6 +1,7 @@
 // The studio in the office view: what the main process keeps (money, people, jobs) and the view shows.
 // With .ts, so that plain Node can load this file for scripts/screenshots.
 import type { Arranged } from './arrange'
+import type { Budget, IdeasMode, Level, Paced } from './budget'
 import { CATALOG, isOutside, strangerOf } from './catalog/index.ts'
 import type { GiftState } from './gifts'
 import { STYLES as LOOKS } from './catalog/styles.ts'
@@ -8,6 +9,7 @@ import { LEGENDS } from './legends.ts'
 import type { Role as OutreachRole } from './outreach'
 import type { Pet } from './pets'
 import { cantPlaceOutside, placeOf, type Front, type Lot, type Signs } from './plot.ts'
+import type { Staff, Terms } from './staff'
 import type { Doing } from './tools'
 import type { Effort } from './types'
 
@@ -403,15 +405,23 @@ export interface CarSpec {
 export interface CarMods {
   /** A colour, "#rrggbb". */
   underglow: string | null
-  livery: 'none' | 'racing' | 'checker' | 'bolts' | 'flames' | 'galaxy'
+  livery: 'none' | 'racing' | 'checker' | 'bolts' | 'flames' | 'galaxy' | 'wood' | 'roofcheck' | 'dots' | 'sunset' | 'camo' | 'name'
   tint: 'none' | 'light' | 'dark'
-  wheels: 'steel' | 'sport' | 'chrome' | 'gold'
+  wheels: 'steel' | 'sport' | 'chrome' | 'gold' | 'white' | 'spokes' | 'retro' | 'rings'
   spoiler: 'none' | 'lip' | 'wing'
-  /** Made electric. The Voltra Zap is it anyway: see isElectric in plot.ts. */
+  finish: 'gloss' | 'matt' | 'metallic' | 'twotone' | 'chameleon'
+  /** The other colour of a two-tone car, by number (CAR_COLORS). */
+  second: number
+  roof: 'none' | 'rack' | 'surf' | 'bike' | 'ski' | 'box' | 'taxi'
+  /** What's on the number plate (see plateText). Empty: the plain one. */
+  plate: string
+  lights: 'warm' | 'white' | 'yellow' | 'lashes'
+  mirror: 'none' | 'dice' | 'tree' | 'duck' | 'disco'
+  /** Made electric. The Voltra Zap and the Glider 7 are it anyway: see isElectric in plot.ts. */
   electric?: boolean
 }
-export type CarMod = Exclude<keyof CarMods, 'electric'>
-export const NO_MODS: CarMods = { underglow: null, livery: 'none', tint: 'none', wheels: 'steel', spoiler: 'none' }
+export type CarMod = Exclude<keyof CarMods, 'electric' | 'second' | 'plate'>
+export const NO_MODS: CarMods = { underglow: null, livery: 'none', tint: 'none', wheels: 'steel', spoiler: 'none', finish: 'gloss', second: 4, roof: 'none', plate: '', lights: 'warm', mirror: 'none' }
 
 export interface CarModel {
   id: string
@@ -421,15 +431,22 @@ export interface CarModel {
   kind: CarKind
   super?: true
   note?: string
+  /** What's on its roof: nothing at all, or something of its own that leaves no room. */
+  top?: 'open' | 'full'
+  /** Only a frame: nothing to paint on, no windows. */
+  frame?: true
+  /** The version it came with, for what people wished for before (see nextWant). */
+  since?: '0.5.0'
 }
 
+/** New ones go to the end: what came first of its shape is what a car without a model is (see modelOf). */
 export const CARS: CarModel[] = [
   { id: 'pebble', name: 'Pebble', price: 200 * K, kind: 'hatch' },
   { id: 'bean', name: 'Jelly Bean', price: 240 * K, kind: 'beetle' },
   { id: 'metro', name: 'Metronome', price: 320 * K, kind: 'sedan' },
   { id: 'parcel', name: 'Parcel Van', price: 380 * K, kind: 'van' },
   { id: 'hauler', name: 'Hauler', price: 450 * K, kind: 'pickup' },
-  { id: 'camper', name: 'Snail Camper', price: 520 * K, kind: 'van' },
+  { id: 'camper', name: 'Snail Camper', price: 520 * K, kind: 'van', top: 'full' },
   { id: 'comet', name: 'Comet', price: 650 * K, kind: 'sedan' },
   { id: 'dash', name: 'Dash GT', price: 900 * K, kind: 'sport' },
   { id: 'voltra', name: 'Voltra Zap', price: 1.4 * M, kind: 'sedan', super: true, note: 'Silent, quick, and always at 4% battery.' },
@@ -439,7 +456,17 @@ export const CARS: CarModel[] = [
   { id: 'gatto', name: 'Furrari Gatto', price: 4 * M, kind: 'sport', super: true, note: 'It’s red. It purrs.' },
   { id: 'lambada', name: 'Lambada Toro', price: 5 * M, kind: 'sport', super: true, note: 'Too low for the ramp.' },
   { id: 'phantasm', name: 'Rolling Rice Phantasm', price: 6 * M, kind: 'sedan', super: true, note: 'There’s an umbrella in the door.' },
-  { id: 'boogatti', name: 'Boogatti Chirp', price: 8 * M, kind: 'sport', super: true, note: 'Sixteen cylinders and one cup holder.' }
+  { id: 'boogatti', name: 'Boogatti Chirp', price: 8 * M, kind: 'sport', super: true, note: 'Sixteen cylinders and one cup holder.' },
+  { id: 'crumb', name: 'Crumb', price: 160 * K, kind: 'hatch', since: '0.5.0', note: 'Parks in a sentence.' },
+  { id: 'biscuit', name: 'Biscuit Tin', price: 280 * K, kind: 'hatch', since: '0.5.0', note: 'Four corners, no nonsense.' },
+  { id: 'trundle', name: 'Trundle Estate', price: 420 * K, kind: 'sedan', since: '0.5.0', note: 'Room for a couch. It has been tried.' },
+  { id: 'noodle', name: 'Noodle Truck', price: 580 * K, kind: 'van', since: '0.5.0', top: 'full', note: 'Smells of lunch.' },
+  { id: 'mudlark', name: 'Mudlark', price: 750 * K, kind: 'pickup', since: '0.5.0', note: 'Has never seen mud.' },
+  { id: 'bubble', name: 'Bubble Three', price: 850 * K, kind: 'beetle', since: '0.5.0', note: 'Leans on the third.' },
+  { id: 'sunday', name: 'Sunday Roadster', price: 1.1 * M, kind: 'sport', since: '0.5.0', top: 'open', note: 'Hair is an extra.' },
+  { id: 'glider', name: 'Glider 7', price: 1.25 * M, kind: 'sedan', since: '0.5.0', note: 'Hums in B flat.' },
+  { id: 'finback', name: 'Finback ’59', price: 2.7 * M, kind: 'sedan', super: true, since: '0.5.0', note: 'Turning circle: the car park.' },
+  { id: 'lunar', name: 'Lunar Buggy', price: 10 * M, kind: 'pickup', super: true, since: '0.5.0', top: 'open', frame: true, note: 'One careful owner, low gravity.' }
 ]
 export const CAR: Record<string, CarModel> = Object.fromEntries(CARS.map((c) => [c.id, c]))
 /** What somebody who came in a car of this shape drives. */
@@ -447,18 +474,46 @@ export const modelOf = (c: CarSpec): CarModel => CAR[c.model ?? ''] ?? CARS.find
 
 /** The choices for each extra; the first is what a car comes with. Any colour of underglow costs the same. */
 export const CAR_MODS: { [P in Exclude<CarMod, 'underglow'>]: { id: CarMods[P]; name: string; price: number }[] } = {
-  livery: [{ id: 'none', name: 'Plain paint', price: 0 }, { id: 'racing', name: 'Racing stripes', price: 40 * K }, { id: 'checker', name: 'Checkers', price: 60 * K }, { id: 'bolts', name: 'Lightning', price: 80 * K }, { id: 'flames', name: 'Flames', price: 100 * K }, { id: 'galaxy', name: 'Galaxy', price: 160 * K }],
+  livery: [{ id: 'none', name: 'Plain paint', price: 0 }, { id: 'racing', name: 'Racing stripes', price: 40 * K }, { id: 'checker', name: 'Checkers', price: 60 * K }, { id: 'bolts', name: 'Lightning', price: 80 * K }, { id: 'flames', name: 'Flames', price: 100 * K }, { id: 'galaxy', name: 'Galaxy', price: 160 * K },
+    { id: 'dots', name: 'Polka dots', price: 60 * K }, { id: 'roofcheck', name: 'Checkered roof', price: 60 * K }, { id: 'wood', name: 'Wood panels', price: 70 * K }, { id: 'camo', name: 'Pixel camouflage', price: 90 * K }, { id: 'sunset', name: 'Sunset', price: 110 * K }, { id: 'name', name: 'Studio’s name', price: 150 * K }],
   tint: [{ id: 'none', name: 'Clear windows', price: 0 }, { id: 'light', name: 'Light tint', price: 10 * K }, { id: 'dark', name: 'Dark tint', price: 25 * K }],
-  wheels: [{ id: 'steel', name: 'Steel wheels', price: 0 }, { id: 'sport', name: 'Sport wheels', price: 40 * K }, { id: 'chrome', name: 'Chrome wheels', price: 90 * K }, { id: 'gold', name: 'Golden wheels', price: 200 * K }],
-  spoiler: [{ id: 'none', name: 'No spoiler', price: 0 }, { id: 'lip', name: 'Lip spoiler', price: 30 * K }, { id: 'wing', name: 'Big wing', price: 80 * K }]
+  wheels: [{ id: 'steel', name: 'Steel wheels', price: 0 }, { id: 'sport', name: 'Sport wheels', price: 40 * K }, { id: 'chrome', name: 'Chrome wheels', price: 90 * K }, { id: 'gold', name: 'Golden wheels', price: 200 * K },
+    { id: 'white', name: 'White walls', price: 50 * K }, { id: 'retro', name: 'Retro discs', price: 60 * K }, { id: 'spokes', name: 'Wire spokes', price: 70 * K }, { id: 'rings', name: 'Light rings', price: 160 * K }],
+  spoiler: [{ id: 'none', name: 'No spoiler', price: 0 }, { id: 'lip', name: 'Lip spoiler', price: 30 * K }, { id: 'wing', name: 'Big wing', price: 80 * K }],
+  finish: [{ id: 'gloss', name: 'Gloss', price: 0 }, { id: 'matt', name: 'Matt', price: 50 * K }, { id: 'metallic', name: 'Metallic', price: 90 * K }, { id: 'twotone', name: 'Two-tone', price: 120 * K }, { id: 'chameleon', name: 'Chameleon', price: 400 * K }],
+  roof: [{ id: 'none', name: 'Nothing on it', price: 0 }, { id: 'rack', name: 'Roof rack', price: 20 * K }, { id: 'taxi', name: 'Taxi sign', price: 35 * K }, { id: 'box', name: 'Roof box', price: 40 * K }, { id: 'surf', name: 'Surfboard', price: 45 * K }, { id: 'bike', name: 'Bicycle', price: 45 * K }, { id: 'ski', name: 'Skis', price: 45 * K }],
+  lights: [{ id: 'warm', name: 'Warm lights', price: 0 }, { id: 'white', name: 'White lights', price: 15 * K }, { id: 'yellow', name: 'Yellow lights', price: 15 * K }, { id: 'lashes', name: 'Eyelashes', price: 30 * K }],
+  mirror: [{ id: 'none', name: 'Nothing there', price: 0 }, { id: 'dice', name: 'Fluffy dice', price: 8 * K }, { id: 'tree', name: 'Scented tree', price: 8 * K }, { id: 'duck', name: 'Little duck', price: 8 * K }, { id: 'disco', name: 'Disco ball', price: 8 * K }]
 }
 export const UNDERGLOW_PRICE = 60 * K
 export const ELECTRIC_PRICE = 300 * K
-export function modPrice<P extends CarMod | 'electric'>(p: P, v: CarMods[P]): number {
+export const PLATE_PRICE = 25 * K
+/** The longest text on a number plate. */
+export const PLATE_TEXT = 7
+export function modPrice<P extends keyof CarMods>(p: P, v: CarMods[P]): number {
+  if (p === 'plate') return v ? PLATE_PRICE : 0
+  if (p === 'second') return 0
   if (p === 'underglow') return v ? UNDERGLOW_PRICE : 0
   if (p === 'electric') return v ? ELECTRIC_PRICE : 0
   return CAR_MODS[p as Exclude<CarMod, 'underglow'>].find((m) => m.id === v)?.price ?? 0
 }
+/** What it costs to change one thing about a car. Another colour of underglow and another text on the plate are free. */
+export const modCost = <P extends keyof CarMods>(now: CarMods, p: P, v: CarMods[P]): number =>
+  v === now[p] || ((p === 'underglow' || p === 'plate') && now[p] && v) ? 0 : modPrice(p, v)
+
+/** Whether a car can wear something. What it came with always fits. */
+export function modFits<P extends keyof CarMods>(m: CarModel, p: P, v: CarMods[P]): boolean {
+  if (v === NO_MODS[p]) return true
+  if (p === 'spoiler') return m.kind !== 'van' && m.kind !== 'pickup'
+  if (p === 'roof') return !m.top
+  if (p === 'livery') return !m.frame && (v !== 'roofcheck' || !m.top)
+  if (p === 'finish') return !m.frame || v !== 'twotone'
+  if (p === 'tint') return m.top !== 'open'
+  if (p === 'mirror') return !m.frame
+  return true
+}
+/** The text of a number plate as it can be put on: capitals, digits, spaces, dots and dashes. */
+export const plateText = (v: string): string => [...v.normalize('NFC').toUpperCase().replace(/[^\p{L}\p{N} .-]/gu, '').replace(/ +/g, ' ').trimStart()].slice(0, PLATE_TEXT).join('').trimEnd()
 
 export const TRAITS = {
   coffee: 'runs on coffee', tea: 'drinks tea', gamer: 'plays games', books: 'reads a lot', neat: 'keeps a tidy desk', messy: 'works in a mess', plants: 'grows plants',
@@ -570,8 +625,10 @@ export interface Raise {
   rounds: number
 }
 
-export interface Worker {
+export interface Worker extends Terms {
   id: string
+  /** Came with 0.5.0 or later, and can wish for the cars that are new since then. */
+  newCars?: true
   name: string
   role: RoleId
   look: LookSpec
@@ -655,6 +712,8 @@ export interface Job {
   startedAt: number
   endedAt: number | null
   tokens: number
+  /** How much the team could use then. */
+  level?: Level
   tools: number
   errors: number
   /** Times it was picked up again. */
@@ -909,10 +968,7 @@ export interface Portfolio {
  * collect over the working time between two paydays and are delivered on payday. A million is decent,
  * ten million is a lot, a hundred million is very rich. */
 
-/** Tokens the room's safe holds. Any more pile up outside it. */
-export const SAFE_FULL = 600 * M
-
-/** What the office's safe is filled with. When it's full, the tokens can be pressed into the next. */
+/** What the safe is filled with. When it's full, the tokens can be pressed into the next. */
 export const SAFE_LEVELS = [
   { name: 'cash', full: 100 * M },
   { name: 'silver', full: 500 * M },
@@ -936,6 +992,15 @@ export const PAYDAY = 5 * 60_000
 export const payFor = (perDay: number, ms: number): number => (perDay * ms) / 86_400_000
 /** Owed less than this, a payday passes somebody by. */
 export const LITTLE = 1
+
+/** The most the bank lends, in days of pay and rent. Above RULE.debtPay in staff.ts, or that rule would never apply. */
+export const LOAN_DAYS = 8
+type Costs = Pick<OfficeState, 'loan' | 'tier' | 'helpers'> & { workers: Pick<Worker, 'rate'>[]; manager: Pick<Worker, 'rate'> }
+/** The debt after `n` more that the safe couldn't cover. Past the limit nothing is added, but a debt that's above it already stays. */
+export const lent = (s: Costs, n: number): number =>
+  Math.max(s.loan, Math.min(s.loan + n, LOAN_DAYS * (s.workers.reduce((sum, w) => sum + w.rate, s.manager.rate) + upkeepOf(s))))
+/** What the studio can spend: the debt comes first. */
+export const freeFunds = (s: Pick<OfficeState, 'funds' | 'loan'>): number => Math.max(0, s.funds - s.loan)
 
 export interface Day {
   income: number
@@ -969,6 +1034,49 @@ export function isWorkTime(s: { hours: Hours }, now: number): boolean {
   const day = d.getDay()
   if (from < to) return days.includes(day) && min >= from && min < to
   return (days.includes(day) && min >= from) || (days.includes((day + 6) % 7) && min < to)
+}
+
+/* ---------- Around the house ---------- */
+
+/** 'team': half an hour before the first until half an hour after the last. 'evening': three hours from closing time. */
+export type HelperShift = 'team' | 'evening'
+/**
+ * The janitor. In a list of their own and never among the workers: so no agent, no desk, no jobs and no tokens, and
+ * nothing that counts people or gives something out ever meets them.
+ */
+export interface Helper {
+  id: string
+  name: string
+  look: LookSpec
+  hiredAt: number
+  shift: HelperShift
+  /** Let go then; they can be asked back until somebody else is hired. */
+  left?: number
+}
+/** A day (24 hours): half of what anybody else earns at least. It's in the books with the rent. */
+export const HELPER_RATE = 40 * K
+export const helperOf = (s: { helpers?: Helper[] }): Helper | undefined => s.helpers?.find((h) => !h.left)
+/** Rent and power, and the janitor, for 24 hours. */
+export const upkeepOf = (s: { tier: number; helpers?: Helper[] }): number => BUILDINGS[s.tier].upkeep + (helperOf(s) ? HELPER_RATE : 0)
+
+export function helperOnDuty(shift: HelperShift, s: { hours: Hours }, now: number): boolean {
+  const at = (min: number) => isWorkTime(s, now + min * 60_000)
+  if (shift === 'team') return at(0) || at(30) || at(-30)
+  const { from, to } = s.hours
+  // A studio that never closes has its evening at eight.
+  if ((to - from + 1440) % 1440 === 0) { const h = new Date(now).getHours(); return h >= 20 && h < 23 }
+  return !at(0) && [1, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180].some((m) => at(-m))
+}
+
+/** How much goes on besides work: spills, screens in a break and the small things in days.ts. */
+export type Liveliness = 'lively' | 'calm' | 'off'
+export const LIVELINESS: Liveliness[] = ['lively', 'calm', 'off']
+
+/** When somebody has their birthday, always the same day: "03-14". Never the 29th to 31st, so every year has it. */
+export function birthdayOf(id: string): string {
+  const n = [...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) % 336
+  const two = (v: number) => String(v).padStart(2, '0')
+  return `${two(Math.floor(n / 28) + 1)}-${two((n % 28) + 1)}`
 }
 
 /* ---------- Pay ---------- */
@@ -1142,6 +1250,11 @@ export interface OfficeState {
   days: Record<string, Day>
   /** Workers think up their desks with Claude (a little of the plan) instead of rolling dice. */
   ownDesks: boolean
+  /** How much the team may use, and what Automatic chose last and why. */
+  budget: Budget
+  paced: Paced | null
+  /** Whether designers look over a request first. */
+  ideas: IdeasMode
   /** Sessions whose messages go to the team, whichever way they're looked at. */
   sessions: string[]
   /** What people wrote down for each other, oldest first: the last 40. */
@@ -1168,6 +1281,11 @@ export interface OfficeState {
   favourites?: string[]
   /** The styles whose plaque was claimed. It hangs on the wall as the item 'plaque'. */
   plaques?: string[]
+  /** Raises, hiring and letting go by themselves, and who left lately. */
+  staff: Staff
+  /** The janitor (see Helper), and how lively the office is; without it: lively. Both since 0.5.0. */
+  helpers?: Helper[]
+  life?: Liveliness
 }
 
 export const MANAGER = 'manager'
@@ -1257,6 +1375,12 @@ export function firstCar(d: ReturnType<typeof dice>): CarSpec {
   return { kind, color: d.int(9), extra: d.pick(['none', 'none', 'none', 'stripes', 'rack', 'flowers'] as const), model: CARS.find((m) => m.kind === kind)!.id, mods: NO_MODS }
 }
 
+/** Some applicants come in one of the smallest cars instead. Its own dice, so that a seed's face, name and wishes stay. */
+function applicantsCar(car: CarSpec, seed: number): CarSpec {
+  const d = dice(seed ^ 0x2545f491)
+  return d.chance(0.25) ? { ...car, kind: 'hatch', model: d.pick(['crumb', 'biscuit'] as const) } : car
+}
+
 /** `known`: the legends who can't apply (OfficeState.legends, and any who are applying already). */
 export function rollCandidate(seed: number, role: RoleId, taken: string[] = [], known: string[] = []): Candidate {
   // Dice of their own, so that everybody else stays who their seed always made them.
@@ -1264,7 +1388,7 @@ export function rollCandidate(seed: number, role: RoleId, taken: string[] = [], 
   const legends = l.chance(1 / LEGEND_ODDS) ? LEGENDS.filter((x) => x.role === role && !known.includes(x.id)) : []
   if (legends.length) {
     const { id, name, look, traits } = l.pick(legends)
-    return { name, role, look, traits, car: firstCar(dice(seed)), seed, legend: id }
+    return { name, role, look, traits, car: applicantsCar(firstCar(dice(seed)), seed), seed, legend: id }
   }
   const d = dice(seed)
   const free = NAMES.filter((n) => !taken.includes(n))
@@ -1273,8 +1397,17 @@ export function rollCandidate(seed: number, role: RoleId, taken: string[] = [], 
   if (traits.has('neat')) traits.delete('messy')
   return {
     name: d.pick(free.length ? free : NAMES), role, look: rollLook(d),
-    car: firstCar(d), traits: [...traits], seed
+    car: applicantsCar(firstCar(d), seed), traits: [...traits], seed
   }
+}
+
+/** What a janitor wears, whoever they are: teal overalls and a cap. */
+export const uniform = (l: LookSpec): LookSpec => ({ ...l, outfit: 'overalls', top: 3, pants: 2, hat: 'cap', hatColor: 3 })
+/** Somebody who'd like to look after the rooms. */
+export function rollHelper(seed: number, taken: string[]): Pick<Helper, 'name' | 'look'> {
+  const d = dice(seed)
+  const free = NAMES.filter((n) => !taken.includes(n))
+  return { name: d.pick(free.length ? free : NAMES), look: uniform(rollLook(d)) }
 }
 
 /** Colour sets that go together: dark, mid, light, accent. */
@@ -1400,19 +1533,28 @@ const FIRST_FOR: Partial<Record<Trait, Piece[]>> = {
   gamer: ['headset', 'mouse', 'controller'], music: ['headset'], plants: ['plant'], coffee: ['mug'], tea: ['mug'], collector: ['toys'], retro: ['controller', 'monitors'], sporty: ['desk', 'chair'], books: ['lamp'], neat: ['desk']
 }
 
+/** An extra in the middle of a sentence. */
+function modName(k: Exclude<CarMod, 'underglow'>, v: string): string {
+  const name = CAR_MODS[k].find((m) => m.id === v)!.name.toLowerCase()
+  if (k === 'finish') return `${name} paint`
+  return ['taxi', 'box', 'surf', 'bike', 'rack', 'tree', 'duck', 'disco'].includes(v) ? `a ${name} for the car` : ['dice', 'ski', 'lashes'].includes(v) ? `${name} for the car` : name
+}
+
 /**
  * What somebody wants to buy next: first their desk, piece by piece with what they care for most in
  * front, then a better car, something for it, and in the end the car of their dreams. People who own
  * three things stop at the desk.
  */
-export function nextWant(w: Own & { id: string; traits: Trait[] }): Want | null {
+export function nextWant(w: Own & { id: string; traits: Trait[]; newCars?: true }): Want | null {
   const first = w.traits.flatMap((t) => FIRST_FOR[t] ?? [])
   const piece = [...first, ...PIECES].find((p) => !w.bought.includes(p) && pieceCost(p, w.wish) > 0)
   if (piece) return { kind: 'piece', piece, name: pieceName(piece, w.wish), price: pieceCost(piece, w.wish) }
   if (w.traits.includes('minimal')) return null
   const d = dice([...w.id].reduce((n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0, 7))
-  const step = d.pick(CARS.filter((c) => !c.super && c.price >= 380 * K))
-  const dream = d.pick(CARS.filter((c) => c.super))
+  // Whoever was here before a car came out still dreams of the same one.
+  const cars = CARS.filter((c) => w.newCars || !c.since)
+  const step = d.pick(cars.filter((c) => !c.super && c.price >= 380 * K))
+  const dream = d.pick(cars.filter((c) => c.super))
   const mods: Partial<CarMods>[] = [{ wheels: d.pick(['sport', 'chrome', 'gold'] as const) }, { tint: d.pick(['light', 'dark'] as const) }]
   if (w.traits.some((t) => ['gamer', 'night', 'music'].includes(t))) mods.push({ underglow: d.pick(['#6cf0c0', '#ff7ab8', '#7aa2f7', '#f6c945']) })
   if (w.traits.some((t) => ['joker', 'collector', 'social'].includes(t))) mods.push({ livery: d.pick(['racing', 'checker', 'bolts', 'flames', 'galaxy'] as const) })
@@ -1421,11 +1563,15 @@ export function nextWant(w: Own & { id: string; traits: Trait[] }): Want | null 
   const car = (c: CarModel): Want => ({ kind: 'car', model: c.id, name: `a ${c.name}`, price: c.price })
   if (now.price < step.price) return car(step)
   if (!now.super) return car(dream)
-  const has = w.car.mods ?? NO_MODS
-  const mod = mods.find((m) => Object.entries(m).some(([k]) => has[k as CarMod] === NO_MODS[k as CarMod]))
+  // After those, one of each of the smaller things: from other dice, so that the ones above stay.
+  const e = dice([...w.id].reduce((n, c) => (Math.imul(n, 33) + c.charCodeAt(0)) >>> 0, 11))
+  mods.push({ mirror: e.pick(['dice', 'tree', 'duck', 'disco'] as const) }, { lights: e.pick(['white', 'yellow', 'lashes'] as const) }, { finish: e.pick(['matt', 'metallic', 'twotone'] as const), second: (w.car.color + 1 + e.int(8)) % 9 })
+  if (w.traits.some((t) => ['sporty', 'collector', 'joker'].includes(t))) mods.push({ roof: e.pick(['surf', 'bike', 'ski', 'box', 'taxi'] as const) })
+  const has = { ...NO_MODS, ...w.car.mods }
+  const mod = mods.find((m) => { const [k, v] = Object.entries(m)[0] as [CarMod, never]; return has[k] === NO_MODS[k] && modFits(now, k, v) })
   if (!mod) return null
   const [k, v] = Object.entries(mod)[0] as [CarMod, never]
-  const name = k === 'underglow' ? 'lights under the car' : CAR_MODS[k].find((m) => m.id === v)!.name.toLowerCase()
+  const name = k === 'underglow' ? 'lights under the car' : modName(k, v)
   return { kind: 'mod', mods: mod, name, price: modPrice(k, v) }
 }
 
@@ -1476,8 +1622,8 @@ export const claudesNow = (m: Own, p: Piece): ClaudesThing | undefined => CLAUDE
 /** Whether something on the desk or the car is what Claude would have picked. */
 export const claudesTaste = (m: Own, p: Piece): boolean => JSON.stringify([m.wish[p], p === 'monitors' && m.wish.bezel]) === JSON.stringify([CLAUDES_DESK[p], p === 'monitors' && CLAUDES_DESK.bezel])
 
-/** What's left of the savings after what Claude keeps back. */
-export const claudesSpare = (m: Pick<Manager, 'savings' | 'rate'>): number => Math.max(0, m.savings - reserveOf({ rate: m.rate, traits: [] }))
+/** What's left of the savings after what Claude keeps back: half a day of what's put aside, not of the whole pay. */
+export const claudesSpare = (m: Pick<Manager, 'savings' | 'rate'>): number => Math.max(0, m.savings - reserveOf({ rate: m.rate * CLAUDES_SHARE, traits: [] }))
 
 /**
  * What Claude would like next: something small (or a piece of the first desk), and the car to dream

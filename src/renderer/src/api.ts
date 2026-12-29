@@ -1,13 +1,19 @@
 import type { Plan } from '../../shared/arrange'
+import type { Budget, IdeasMode } from '../../shared/budget'
 import type { Gift } from '../../shared/gifts'
-import type { Answer, Candidate, CarMods, CarSpec, Feedback, FiledNote, Hours, Item, Job, Live, LookSpec, NetEntry, NotesAsk, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
+import type { Answer, Candidate, CarMods, CarSpec, Feedback, FiledNote, Helper, Hours, Item, Job, Live, Liveliness, LookSpec, NetEntry, NotesAsk, OfficeList, OfficeState, Piece, Placed, Portfolio, Repo, RepoText, Thought, Worker, Workspace } from '../../shared/office'
 import type { Pet, PetBack, PetHead, PetNeck } from '../../shared/pets'
 import type { HouseFront, Lot, Sign, SignPlace } from '../../shared/plot'
+import type { NetworkPatch, NetworkState } from '../../shared/network'
+import type { PortList } from '../../shared/ports'
+import type { StaffRules } from '../../shared/staff'
 import type { Problem } from '../../shared/storyboard'
 import type { VideoBoard, VideoEntry, VideoPicture, VideoProgress, VideoResult } from '../../shared/video'
+import type { BoardMode, BoardOffer, BoardState } from '../../shared/board'
 import type { ChannelId, ConsentOffer, DraftFile, DraftInput, GroupKind, GroupText, Mode, OutreachState, OutreachTask, ReportDiff, Role } from '../../shared/outreach'
+import { LITE } from '../../shared/edition'
 import type {
-  AccountView, AppInfo, BackgroundTask, ConnectorInput, EditAction, Effort, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionQueue, SessionRuntime, SessionSummary, Settings, SlashCommand, Spelling, TaskShell, ThemeFileEntry, TranscriptItem, UpdateState
+  AccountView, AppInfo, BackgroundTask, ConnectorInput, EditAction, Effort, FolderLook, InstallState, LogEntry, MainEvent, ModelOption, PermissionDecision, PluginOffer, Project, ProjectInput, ProjectList, ResetOutcome, SendRequest, SessionPrefs, SessionQueue, SessionRuntime, SessionSummary, Settings, SlashCommand, Spelling, TaskShell, ThemeFileEntry, TranscriptItem, UpdateState
 } from '../../shared/types'
 
 declare global {
@@ -25,6 +31,9 @@ async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
   if (!r.ok) throw new Error(r.error || `${channel} failed`)
   return r.value as T
 }
+
+/** What Lite has instead of the calls for the office, so that its build doesn’t hold them. Nothing there makes them. */
+const none = undefined as never
 
 export const api = {
   info: () => call<AppInfo>('app:info'),
@@ -46,7 +55,7 @@ export const api = {
   /** Opens Claude Code's own /limit-reset in a terminal, as this account. Answers once that is closed. */
   useReset: (id: string) => call<ResetOutcome>('accounts:useReset', id),
   /** The user says that the terminal is closed, or, once it is, that another reset may be used. */
-  unlockReset: (id: string) => call('accounts:unlockReset', id),
+  unlockReset: (id: string, sure?: boolean) => call<'unsure' | null>('accounts:unlockReset', id, sure),
   refreshAccounts: (id?: string) => call<void>('accounts:refresh', id),
 
   sessions: () => call<SessionSummary[]>('sessions:list'),
@@ -96,6 +105,8 @@ export const api = {
 
   /** Look at the plugins and connectors sessions in a folder get. The answer comes as `extensions` events until it's closed. */
   openExtensions: (accountId: string, cwd: string, sessionId?: string) => call<void>('extensions:open', accountId, cwd, sessionId),
+  lookAtFolder: (cwd: string, sessionId?: string | null) => call<FolderLook>('folder:look', cwd, sessionId),
+  decideFolder: (cwd: string, ok: boolean, print: string) => call<void>('folder:decide', cwd, ok, print),
   closeExtensions: () => call<void>('extensions:close'),
   toggleConnector: (name: string, on: boolean) => call<void>('extensions:toggle', name, on),
   signInConnector: (name: string) => call<void>('extensions:signIn', name),
@@ -115,13 +126,13 @@ export const api = {
    * A studio of the office view. The first argument is always the office's id (OfficeState.id), except
    * for `assign`. What changes comes back as `office` and `officeLive` events, which carry the id.
    */
-  office: {
+  office: LITE ? none : {
     state: (office: string) => call<OfficeState>('office:state', office),
     live: (office: string) => call<Record<string, Live>>('office:live', office),
     /** Takes a moment for sessions that exist already: their tokens so far go in the safe. */
     found: (office: string, name: string) => call<void>('office:found', office, name),
     reset: (office: string) => call<void>('office:reset', office),
-    change: (office: string, patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; you?: LookSpec; hours?: Hours }) => call<void>('office:change', office, patch),
+    change: (office: string, patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; budget?: Budget; ideas?: IdeasMode; life?: Liveliness; you?: LookSpec; hours?: Hours }) => call<void>('office:change', office, patch),
     /** Give a session to the team of its office, or take it away. */
     assign: (sessionId: string, on: boolean) => call<void>('office:assign', sessionId, on),
     /** While an office is on screen its people carry the money themselves. */
@@ -175,6 +186,10 @@ export const api = {
     /** Answer somebody who asked for a raise (Worker.raise). Says what they think of it, and their day rate now. */
     raise: (office: string, id: string, answer: 'accept' | 'refuse' | 'counter', offer?: number) => call<Answer & { rate: number }>('office:raise', office, id, answer, offer),
     letGo: (office: string, id: string) => call<void>('office:letGo', office, id),
+    /** The janitor: hire somebody new, let them go, ask them back, or change their name and hours. */
+    helper: (office: string, ...what: ['hire', Pick<Helper, 'name' | 'look' | 'shift'>] | ['go'] | ['back'] | ['change', Partial<Pick<Helper, 'name' | 'shift'>>]) => call<void>('office:helper', office, ...what),
+    /** Pay and staff by themselves: the rules, no to a suggestion, and what the player says about somebody. */
+    staff: (office: string, ...what: ['rules', Partial<StaffRules>] | ['no', 'hire' | 'go' | 'short'] | ['stays', string, boolean] | ['keep' | 'undo' | 'back' | 'forget', string]) => call<void>('office:staff', office, ...what),
     /** Says how it gets to them. `redo`: about a finished job that will be picked up again right away. */
     feedback: (office: string, id: string, kind: Feedback['kind'], text: string, jobId: string | null, redo = false) => call<Feedback['reached']>('office:feedback', office, id, kind, text, jobId, redo),
     forget: (office: string, id: string, feedbackId: string) => call<void>('office:forget', office, id, feedbackId),
@@ -203,12 +218,29 @@ export const api = {
     portfolio: (office: string, who: string) => call<Portfolio>('office:portfolio', office, who)
   },
 
+  /** A project's milestones and issues (shared/board). The first argument is the project's id. Changes come back as `board` events. */
+  board: LITE ? none : {
+    state: (project: string) => call<BoardState>('board:state', project),
+    /** What the user would agree to, asked of GitHub right now. Its stamp goes to `mode`. */
+    offer: (project: string) => call<BoardOffer>('board:offer', project),
+    mode: (project: string, mode: BoardMode, stamp?: string) => call<void>('board:mode', project, mode, stamp),
+    owner: (project: string, on: boolean) => call<void>('board:owner', project, on),
+    /** Send issues to GitHub that are only here. */
+    publish: (project: string, ids: string[] | 'all') => call<void>('board:publish', project, ids),
+    /** The user says that it isn't about a weakness. It doesn't send it yet. */
+    notSecurity: (project: string, id: string) => call<void>('board:notSecurity', project, id),
+    set: (project: string, id: string, state: 'open' | 'closed') => call<void>('board:set', project, id, state),
+    take: (project: string, number: number) => call<{ id: string; outside: boolean }>('board:take', project, number),
+    /** Ask GitHub again now. */
+    retry: (project: string) => call<void>('board:retry', project)
+  },
+
   /**
    * Marketing and Support: a project's channels, what came in and what goes out. The first argument is
    * the project's id, except for `stop` and `page`. Changes come back as `outreach` events. Which
    * channels there are is in shared/channels.
    */
-  outreach: {
+  outreach: LITE ? none : {
     state: (project: string) => call<OutreachState>('outreach:state', project),
     /** `fields` by the keys of ChannelInfo.fields. One that's left out stays as it was, so `{}` signs in again. `role`: for a channel with perRole. Takes as long as the sign-in does. */
     connect: (project: string, channel: ChannelId, role: Role | null, fields: Record<string, string>) => call<void>('outreach:connect', project, channel, role, fields),
@@ -218,6 +250,12 @@ export const api = {
     cancel: (project: string, connection: string) => call<void>('outreach:cancel', project, connection),
     /** Ends the sign-in and deletes the keys and everything that was read there. */
     disconnect: (project: string, connection: string) => call<void>('outreach:disconnect', project, connection),
+    /** Check a service's key (shared/services) and see which accounts it has. '' looks again with the saved one. Connects nothing yet. */
+    service: (project: string, service: string, key: string) => call<void>('outreach:service', project, service, key),
+    /** The accounts of a service this project uses, by ServiceAccount.id: all of them each time, one for each platform. */
+    useAccounts: (project: string, service: string, accounts: string[]) => call<void>('outreach:accounts', project, service, accounts),
+    /** Deletes the service's key, and disconnects every channel that goes through it. */
+    dropService: (project: string, service: string) => call<void>('outreach:dropService', project, service),
     /** When OutreachState.unreadable: put the file aside and begin with nothing. */
     startOver: (project: string) => call<void>('outreach:startOver', project),
     /** Look for new comments now. It's also done every ten minutes. */
@@ -234,7 +272,7 @@ export const api = {
      */
     setPages: (project: string, lines: string[], stamp?: string) => call<{ text: string; stamp: string } | null>('outreach:pages', project, lines, stamp),
     /** What the two begin by themselves (OutreachState.duty), and how often devlogs come. */
-    duty: (project: string, patch: { marketing?: boolean; support?: boolean; every?: number }) => call<void>('outreach:duty', project, patch),
+    duty: (project: string, patch: { marketing?: boolean; support?: boolean; every?: number; ahead?: boolean }) => call<void>('outreach:duty', project, patch),
     /** Choose the program whose window may be in pictures, in a file window; false: none any more. */
     program: (project: string, choose: boolean) => call<void>('outreach:program', project, choose),
     /** Let "auto" go on after Connection.autoPaused. */
@@ -299,7 +337,23 @@ export const api = {
    * id, except for `progress` and `cancel`. A `videos` event says that the list changed, `video` events
    * how far the one is that's being made.
    */
-  videos: {
+  /** What a studio may reach on the network. Changes come as the event 'network'. The full edition only. */
+  network: LITE ? none : {
+    state: (office: string) => call<NetworkState>('network:state', office),
+    /** Rejects with a sentence for the user when something in it can't be. */
+    set: (office: string, patch: NetworkPatch) => call<NetworkState>('network:set', office, patch),
+    /** Puts a refused or known site on the list. */
+    allow: (office: string, host: string, below: boolean) => call<NetworkState>('network:allow', office, host, below)
+  },
+  /** What listens on this computer. Ask when the view opens, on "Look again", and at most every five seconds while it's open. */
+  ports: LITE ? none : {
+    look: () => call<PortList>('ports:look'),
+    /** Ends the server a session started, after the user said yes. `pid` and `born` as in the list; resolves with the new list, rejects with a sentence. */
+    stop: (port: number, pid: number, born: number) => call<PortList>('ports:stop', port, pid, born),
+    /** Opens the system's own firewall settings. False when Switchboard doesn't know where they are. */
+    settings: () => call<boolean>('ports:settings')
+  },
+  videos: LITE ? none : {
     /** Newest first. */
     list: (project: string) => call<VideoEntry[]>('videos:list', project),
     /** It can be unfinished: fields can be missing or wrong. */
@@ -355,7 +409,8 @@ export const api = {
     get: () => call<Spelling>('spelling:get'),
     /** Words that nobody has to add: names of projects and people. */
     names: (names: string[]) => call<void>('spelling:names', names),
-    learn: (word: string) => call<void>('spelling:learn', word)
+    learn: (word: string) => call<void>('spelling:learn', word),
+    forget: (word: string) => call<void>('spelling:forget', word)
   },
   /** Do this in the text field that has the focus. */
   edit: (action: EditAction, word?: string) => call<void>('edit:do', action, word),

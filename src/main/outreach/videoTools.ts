@@ -6,7 +6,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { nativeImage } from 'electron'
-import { CHANNELS } from '../../shared/channels'
+import { channelIn, channelsIn } from '../../shared/services'
 import { LONGEST } from '../../shared/storyboard'
 import { storyboardGuide } from '../../shared/storyboardGuide'
 import type { VideoResult } from '../../shared/video'
@@ -159,16 +159,16 @@ export const VIDEO_TOOLS: Tool[] = /* @__PURE__ */ (() => [
       options: { type: 'object', description: 'The channel’s own options, by their key. A switch is "yes" or "no"', additionalProperties: { type: 'string' } }
     }, ['id', 'channel']),
     async run(o, p, a, done) {
-      const info = CHANNELS[str(a.channel)]
+      const state = await o.state(p.project)
+      const info = channelIn(state.connections, str(a.channel))
       const kind = videoKind(info)
-      if (!info || !kind || !open(await o.state(p.project), info, 'marketing').includes(kind)) {
-        const state = await o.state(p.project)
-        const where = Object.values(CHANNELS).filter((c) => { const k = videoKind(c); return k && open(state, c, 'marketing').includes(k) }).map((c) => c.id)
+      if (!info || !kind || !open(state, info, 'marketing').includes(kind)) {
+        const where = channelsIn(state.connections).filter((c) => { const k = videoKind(c); return k && open(state, c, 'marketing').includes(k) }).map((c) => c.id)
         throw new Error(where.length ? `This project can’t publish a video there. It can on: ${where.join(', ')}.` : 'No channel of this project takes videos yet. The user can connect one, such as YouTube, under “Marketing & support”. The video stays with its storyboard until then; say so in your report.')
       }
       const options = Object.fromEntries(Object.entries(a.options && typeof a.options === 'object' ? a.options : {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
-      mustSay(await o.state(p.project), info, kind, options)
-      const { input, shown } = shelfOf(o).draftFor(p.project, str(a.id), info.id, { title: str(a.title), body: str(a.text), options })
+      mustSay(state, info, kind, options)
+      const { input, shown } = await shelfOf(o).draftFor(p.project, str(a.id), info.id, { title: str(a.title), body: str(a.text), options })
       const r = await o.propose(p.project, 'marketing', p.name, input, shown)
       done.drafts.push({ id: r.id, out: r.status === 'goes out' })
       return r

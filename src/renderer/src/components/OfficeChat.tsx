@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MANAGER, YOU, type OfficeState } from '../../../shared/office'
 import type { PermissionRequest, TranscriptItem } from '../../../shared/types'
+import { fmtDate, fmtTime, fmtWhen } from '../../../shared/format'
 import { colorOf, nameIn, wordsOf } from '../office/backstage'
 import { useApp } from '../state'
 import { Markdown } from './Markdown'
@@ -21,10 +22,9 @@ const LONG = 600
 const read = new Map<string, number>()
 const STARTED = Date.now()
 
-const time = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 const day = (at: number): string => {
   const d = new Date(at)
-  return d.toDateString() === new Date().toDateString() ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  return d.toDateString() === new Date().toDateString() ? 'Today' : fmtDate(d, { weekday: 'long', month: 'long' })
 }
 
 interface Line { id: string; at: number; from: string; name: string; body: ReactNode }
@@ -198,7 +198,7 @@ function Message({ state, from, name, at, go, children }: { state: OfficeState; 
     <div className={`hw-msg ${from === YOU ? 'mine' : ''} ${go ? 'go' : ''}`}>
       {!go && from !== YOU && (known ? <Face look={from === YOU ? state.you : lookOf(from, state)} /> : <span className="hw-all" aria-hidden>?</span>)}
       <div>
-        {!go && <p className="hw-by"><b style={from === YOU || from === MANAGER ? undefined : { color: colorOf(from) }}>{name}</b> <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>{time(at)}</time></p>}
+        {!go && <p className="hw-by"><b style={from === YOU || from === MANAGER ? undefined : { color: colorOf(from) }}>{name}</b> <time dateTime={new Date(at).toISOString()} title={fmtWhen(at)}>{fmtTime(at)}</time></p>}
         <div className="hw-bubble">{children}</div>
       </div>
     </div>

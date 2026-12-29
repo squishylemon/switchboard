@@ -1,6 +1,9 @@
 // What an office keeps on disk, and how files from older versions become today's.
+import { asBudget, asHelpers, asIdeas, asLife } from './officeCheck'
 import { wholeExtras } from './officeExtras'
+import { asStaff, freshStaff } from './officeStaff'
 import type { Arranged } from '../shared/arrange'
+import { BUDGET } from '../shared/budget'
 import type { Gift } from '../shared/gifts'
 import { LEGENDS } from '../shared/legends'
 import {
@@ -17,9 +20,13 @@ export interface SavedEdit extends RepoEdit {
 /** The way back from the last plan that was applied: where everything stood before. */
 export interface Undo extends Arranged {
   before: Pick<Placed, 'id' | 'x' | 'y' | 'turn'>[]
+  /** Wallpaper and floor, if it changed them. */
+  papers?: { what: 'wall' | 'floor'; n: number; was: number; cost: number; bought: boolean }[]
 }
+/** What its wallpaper and floor cost. */
+export const papersOf = (u: Undo): number => (u.papers ?? []).reduce((n, p) => n + p.cost, 0)
 
-export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'gifts'> {
+export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'gifts' | 'paced'> {
   version: 2
   /** Pay, rent and people's needs are worked out up to here. */
   countedTo: number
@@ -52,8 +59,8 @@ export function fresh(now: number): Saved {
   return {
     version: 2, founded: 0, name: '', funds: 0, delivery: 0, level: 0, earned: 0, incomeAt: now + PAYDAY, rent: 0, rentAhead: 0, loan: 0, payday: { every: PAYDAY, next: now + PAYDAY }, hours: NINE_TO_FIVE, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
     items: [], workers: [], hired: 0, you: { ...rollLook(dice(1)), hair: 0, style: 'short', skin: 0, outfit: 'overalls', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }, mine: { wish: PLAIN, bought: [], car: pebble(1) },
-    manager: newManager(), jobs: [], news: [], days: {}, ownDesks: true, sessions: [], countedTo: now, seen: [], left: [], hour: { at: hourOf(now), by: {} },
-    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], undo: null, gifts: { years: [], list: [] }
+    manager: newManager(), jobs: [], news: [], days: {}, ownDesks: true, budget: BUDGET, ideas: 'ask', sessions: [], countedTo: now, seen: [], left: [], hour: { at: hourOf(now), by: {} },
+    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], undo: null, gifts: { years: [], list: [] }, staff: freshStaff()
   }
 }
 
@@ -152,6 +159,8 @@ export function asSaved(raw: any, now: number, sessions: string[]): Saved {
     workers: (raw.workers ?? []).map((w: Worker) => wholeWorker(w, old)),
     jobs: (raw.jobs ?? []).map((j: Job) => ({ ...j, models: j.models ?? [], images: j.images ?? [] })),
     ...together(raw), ...wholeExtras(raw),
+    budget: asBudget(raw.budget), ideas: asIdeas(raw.ideas), helpers: asHelpers(raw.helpers), life: raw.life === undefined ? undefined : asLife(raw.life),
+    staff: asStaff(raw, (w) => wholeWorker(w, false)),
     mine: whole(raw.mine, base.mine),
     manager: wholeManager(raw.manager, base.manager, old)
   }

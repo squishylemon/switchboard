@@ -220,7 +220,7 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.project-page` | A project's page. |
 | `.usage-widget` | Usage bars at the bottom of the sidebar. |
 | `.topbar` | The bar along the top: session title, status, view switch, command log button. |
-| `.view-switch` | The buttons in it for conversation, room and office. |
+| `.view-switch` | The buttons in it for conversation and office. |
 | `.transcript` | The scrolling conversation. |
 | `.msg.user .bubble` | Your messages. |
 | `.msg.assistant` | Claude's replies. |
@@ -232,7 +232,6 @@ The `<html>` element carries `data-theme` (the theme's id) and `data-scheme` (`l
 | `.reset-ask` | The box that explains a free limit reset before Claude Code opens to use it. |
 | `.reset-actions` | The buttons in it. |
 | `.reset-note` | The line about how a reset went, or where to use one on macOS and Linux. |
-| `.room` | The area around the pixel-art room. |
 | `.office` | The office. Its wood and paper look the same in every theme, also in its panels, such as the job board and the network rack. |
 | `.code-text .add`, `.code-text .del` | Added and removed lines in edits and diffs. |
 | `.composer` | The message box. |

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { partsOf } from '../shared/catalog'
 import { STYLES } from '../shared/catalog/styles'
 import { cantPlace, findSpot, ITEM, MANAGER, SELL, YOU, type Placed } from '../shared/office'
-import { hasNeck, PAT_EVERY, PAT_FUN, PATS_A_HEART, HEARTS, PET_NAME, PET_ROOM, PETS, petsOf, STUDIO_CAT, WEAR, type Pet, type PetKind, type PetSlot } from '../shared/pets'
+import { hasNeck, PAT_EVERY, PAT_FUN, PATS_A_HEART, HEARTS, PET_NAME, PET_ROOM, PETS, petsOf, STUDIO_CAT, WEAR, type Pet, type PetBond, type PetKind, type PetSlot } from '../shared/pets'
 import {
   findOutside, FREE_SIGN, FRONT_PRICES, isBaySign, isCar, LOT_LEVELS, LOT_PAINTS, MARKINGS, NO_LOT, placeOf, SET, setsOf, SIGN_LETTERINGS, SIGN_LIGHTS, SIGN_PLACES, SIGN_TEXT, signPrice, SURFACES, swapCost, VISITORS,
   type Front, type HouseFront, type Lot, type Sign, type SignPlace, type Signs
@@ -209,6 +209,19 @@ export class Extras {
   sold(items: Placed[]): void {
     const { lot } = this.o.data()
     if (lot) for (const p of items) delete lot.bays[p.id]
+  }
+
+  /** Where somebody parks, and what the pets make of them: for when they come back. */
+  of(id: string): { bays: string[]; pets: Record<string, PetBond> } {
+    const d = this.o.data()
+    return { bays: Object.keys(d.lot?.bays ?? {}).filter((k) => d.lot!.bays[k] === id), pets: Object.fromEntries((d.pets ?? []).filter((p) => p.bonds[id]).map((p) => [p.id, p.bonds[id]])) }
+  }
+
+  /** Somebody is back: what `of` said, as far as it's still there. */
+  returned(id: string, was: { bays: string[]; pets: Record<string, PetBond> }): void {
+    const d = this.o.data()
+    for (const k of was.bays) if (d.lot && !d.lot.bays[k] && d.items.some((i) => i.id === k)) d.lot.bays[k] = id
+    for (const p of d.pets ?? []) if (was.pets[p.id]) p.bonds[id] = was.pets[p.id]
   }
 
   /** Somebody left the studio. */

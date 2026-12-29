@@ -19,14 +19,7 @@ export default {
     { key: 'user', label: 'User name', help: 'The one you sign in to WordPress with', secret: false },
     { key: 'password', label: 'Application password', help: 'Not the password you sign in with. You make one for Switchboard.', secret: true }
   ],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to your WordPress site, and in the menu on the left open Users → Profile.',
-    '2. Scroll down to “Application Passwords”.',
-    '3. Type a name for it, like “Switchboard”, and click “Add Application Password”.',
-    '4. Copy the password it shows. You only see it once. Spaces in it don’t matter.',
-    '5. Paste it here, with the address of the site and your user name.',
-    'If “Application Passwords” isn’t there, the site has no https or it’s turned off. A blog on WordPress.com only has it with a paid plan and hosting features turned on.'
-  ].join('\n'),
+  setup: '',
   setupUrl: null,
   can: abilities('WordPress', {
     comments: direct([], 'Published comments. Ones that wait to be allowed aren’t read.'),
@@ -37,6 +30,7 @@ export default {
   why: 'It’s your own site, and WordPress has application passwords for programs like this one.',
   auto: { post: { perHour: 1, perDay: 1 }, reply: { perHour: 5, perDay: 20, perThread: 2 } },
   ai: { how: 'text' },
+  cost: { tag: 'free', price: 'Free on a WordPress of your own. WordPress.com needs a paid plan with hosting features.', checked: '28 December 2026' },
   max: { post: { title: 200, body: 100_000, ours: true }, reply: { body: 10_000, ours: true } },
   format: 'html',
   options: [{ key: 'tags', label: 'Tags', help: 'Separated by commas. Only ones the site has already', kinds: ['post'], type: 'text', optional: true }],

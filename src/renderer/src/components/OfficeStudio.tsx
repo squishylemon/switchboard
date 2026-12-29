@@ -2,14 +2,17 @@
 // opening the studio in the first place.
 import { useEffect, useMemo, useState } from 'react'
 import {
-  canCompact, dayOf, dice, HIRE_FEE, isWorkTime, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, LITTLE, payFor, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, TRAITS, YOU,
-  type Candidate, type Day, type Hours, type Job, type LookSpec, type News, type OfficeState, type RoleId
+  canCompact, dayOf, dice, helperOf, HIRE_FEE, isWorkTime, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, LITTLE, LOAN_DAYS, payFor, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, TRAITS, YOU,
+  type Candidate, type Day, type Hours, type Job, type Liveliness, type LookSpec, type News, type OfficeState, type RoleId
 } from '../../../shared/office'
+import { DESIGNERS, LEVEL, LEVELS, MOST, type Budget, type IdeasMode, type Level } from '../../../shared/budget'
 import { projectFinder } from '../../../shared/projects'
+import type { SeasonChoice } from '../../../shared/season'
+import { goWaits } from '../../../shared/staff'
+import { fmtDate, fmtMinutes, fmtTokens, fmtWeekday, parseTime } from '../../../shared/format'
 import { api } from '../api'
 import { payrollOf } from '../office/backstage'
 import type { Page } from '../office/board'
-import { seasonsOn, setSeasons } from '../office/festive'
 import { outsideOn, setOutside } from '../office/outdoors'
 import type { IconName } from '../office/skin'
 import { paint } from '../room/art'
@@ -20,6 +23,7 @@ import { hasGifts, waitingFor, YourGiftsTab } from './OfficeGifts'
 import { CarShop, Cup, GearShop, Tabs } from './OfficeShops'
 import '../office/screens.css'
 import { useOffice } from './officePanels'
+import { StaffLog, StaffTab } from './OfficeStaff'
 import { Btn, Face, Figure, Ico, Meter, Pic, Pick, Stepper, Sure, useNow } from './OfficeUi'
 
 /* ---------- The books ---------- */
@@ -62,7 +66,7 @@ function Safe({ state }: { state: OfficeState }) {
       </div>
       <Meter label="Filled" value={(funds / full) * 100} color={['#5fa04e', '#98a5b8', '#e0a83c', '#4fb4d8'][level]}>{Math.floor((funds / full) * 100)}%</Meter>
       <ol className="o-levels" aria-label="What the safe is filled with">
-        {SAFE_LEVELS.map((l, i) => <li key={l.name} className={i < level ? 'past' : i === level ? 'now' : ''} aria-current={i === level ? 'step' : undefined}><b>{LEVEL_NAME[i]}</b><span>up to {l.full >= 1e9 ? `${l.full / 1e9}B` : `${l.full / 1e6}M`}</span></li>)}
+        {SAFE_LEVELS.map((l, i) => <li key={l.name} className={i < level ? 'past' : i === level ? 'now' : ''} aria-current={i === level ? 'step' : undefined}><b>{LEVEL_NAME[i]}</b><span>up to {amountText(l.full, true)}</span></li>)}
       </ol>
       {next ? (
         <>
@@ -95,7 +99,7 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
         <dl className="o-facts">
           <div><dt>Wages</dt><dd>{wages < 1 ? 'nothing' : amountText(wages)}</dd></div>
           <div title="Claude’s own pay, for running the studio"><dt>Claude</dt><dd>{amountText(state.manager.owed)}</dd></div>
-          <div><dt>Rent and power</dt><dd>{amountText(state.rent)}</dd></div>
+          <div><dt>{helperOf(state) ? 'Rent, power and janitor' : 'Rent and power'}</dt><dd>{amountText(state.rent)}</dd></div>
           {state.loan > 0 && <div><dt>The bank</dt><dd>{amountText(state.loan)}</dd></div>}
         </dl>
         <div className="o-row">
@@ -105,12 +109,13 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
         <PayEvery state={state} />
       </section>
       <Days days={state.days} />
+      <StaffLog state={state} />
       <details className="o-details">
         <summary className="o-text">How the money works</summary>
         <p>The studio earns the tokens its conversations use, Claude and the team together. They’re delivered on every payday: a van brings them, and somebody has to carry them into the safe.</p>
         <p>A salary is for 24 hours, and so is the rent. Each payday pays for the time since the last one: {everyText(state.payday.every).toLowerCase()}, a salary of 100k comes to {amountText(payFor(100_000, state.payday.every))}. It’s the same day and night, with work or without. Pay and rent run while Switchboard does, also when it’s minimized or in the background. While it’s closed or the computer sleeps, nothing is added.</p>
         <p>Rent and Claude’s own pay are bills.</p>
-        <p>What the safe can’t cover, the bank lends. Being in debt never stops anybody from working.</p>
+        <p>What the safe can’t cover, the bank lends, up to {LOAN_DAYS} days of pay and rent. The debt is paid back before the studio buys anything. Being in debt never stops anybody from working.</p>
       </details>
     </div>
   )
@@ -139,7 +144,7 @@ function Payroll({ state, now }: { state: OfficeState; now: number }) {
 }
 
 const OUT: (keyof Day)[] = ['wages', 'overhead', 'upkeep', 'shop']
-const LINES: [keyof Day, string][] = [['income', 'Tokens used'], ['clients', 'Finished jobs and applause'], ['wages', 'Wages'], ['overhead', 'Claude and other chats'], ['upkeep', 'Rent and power'], ['shop', 'Shop and moving']]
+const LINES: [keyof Day, string][] = [['income', 'Tokens used'], ['clients', 'Finished jobs and applause'], ['wages', 'Wages'], ['overhead', 'Claude and other chats'], ['upkeep', 'Rent, power, janitor'], ['shop', 'Shop and moving']]
 
 /** The last two weeks: in above the line, out below it. */
 function Days({ days }: { days: Record<string, Day> }) {
@@ -151,7 +156,7 @@ function Days({ days }: { days: Record<string, Day> }) {
   const top = Math.max(1, ...keys.map((k) => Math.max(income(of(k)), spent(of(k)))))
   const shown = day ?? keys[keys.length - 1]
   const d = of(shown)
-  const label = (k: string) => (k === keys[13] ? 'Today' : new Date(k + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }))
+  const label = (k: string) => (k === keys[13] ? 'Today' : fmtDate(k + 'T12:00', { weekday: 'long' }))
   return (
     <section>
       <h3 className="o-text">Day by day</h3>
@@ -246,7 +251,7 @@ function Drawer({ jobs, state, onJob }: { jobs: Job[]; state: OfficeState; onJob
 
 export function dateOf(at: number): string {
   const back = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
-  return back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+  return back <= 0 ? 'Today' : back === 1 ? 'Yesterday' : fmtDate(at, { weekday: 'long', month: 'long' })
 }
 
 /** Employee of the hour: who has it, and who had it most. */
@@ -293,31 +298,42 @@ function Awards({ state }: { state: OfficeState }) {
 /* ---------- Settings ---------- */
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0]
-const dayName = (d: number, style: 'short' | 'long'): string => new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday: style })
-const toTime = (min: number): string => `${String(Math.floor((min % 1440) / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+const dayName = (d: number, style: 'short' | 'long'): string => fmtWeekday(new Date(2024, 0, 7 + d), style)
 const PRESETS: [string, Hours][] = [['Nine to five', NINE_TO_FIVE], ['Evenings', { days: [0, 1, 2, 3, 4, 5, 6], from: 18 * 60, to: 23 * 60 }], ['Night shift', { days: [1, 2, 3, 4, 5], from: 22 * 60, to: 6 * 60 }], ['Always open', { days: [0, 1, 2, 3, 4, 5, 6], from: 0, to: 1440 }]]
+
+/** A time of day to type, written the way it's chosen in Settings: the browser's own field always follows its language. */
+function TimeField({ label, value, bad, onTime }: { label: string; value: number; bad: boolean; onTime: (min: number | null) => void }) {
+  const shown = fmtMinutes(value)
+  const [text, setText] = useState(shown)
+  useEffect(() => setText(shown), [shown])
+  const save = () => { if (text === shown) return; const min = parseTime(text); if (min === value % 1440) setText(shown); onTime(min) }
+  return (
+    <label>{label} <input className="o-field" value={text} aria-invalid={bad} spellCheck={false} autoComplete="off" onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => {
+      if (e.key === 'Enter') return save()
+      const by = e.key === 'ArrowUp' ? 15 : e.key === 'ArrowDown' ? -15 : 0
+      if (!by) return
+      e.preventDefault()
+      onTime(((parseTime(text) ?? value) + by + 1440) % 1440)
+    }} /></label>
+  )
+}
 
 /** When the studio is open, and how often it pays. */
 function Open({ state }: { state: OfficeState }) {
   const now = useNow(20_000)
   const h = state.hours
-  const [times, setTimes] = useState({ from: toTime(h.from), to: toTime(h.to) })
   const [wrong, setWrong] = useState('')
-  useEffect(() => { setTimes({ from: toTime(h.from), to: toTime(h.to) }); setWrong('') }, [h.from, h.to])
+  const [bad, setBad] = useState<'from' | 'to' | null>(null)
+  useEffect(() => { setWrong(''); setBad(null) }, [h.from, h.to])
   const save = (patch: Partial<Hours>) => api.office.change(state.id, { hours: { ...h, ...patch } }).catch(oops)
-  const minutes = (t: string): number | null => (/^\d\d:\d\d$/.test(t) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : null)
-  const time = (key: 'from' | 'to', value: string) => {
-    const next = { ...times, [key]: value }
-    setTimes(next)
-    const from = minutes(next.from)
-    const to = minutes(next.to)
-    // Half a time isn't one yet.
-    if (from === null || to === null) return
+  const time = (key: 'from' | 'to', min: number | null) => {
+    const from = key === 'from' ? min : h.from
     // Midnight ends a day. From midnight to midnight is all of it.
-    const end = to || 1440
-    if (from === end) return setWrong('It has to close at another time than it opens.')
-    setWrong('')
-    if (from !== h.from || end !== h.to) void save({ from, to: end })
+    const to = key === 'to' && min !== null ? min || 1440 : h.to
+    const problem = min === null ? `Write a time, such as ${fmtMinutes(9 * 60 + 30)}.` : from === to ? 'It has to close at another time than it opens.' : ''
+    setWrong(problem)
+    setBad(problem ? key : null)
+    if (!problem && from !== null && (from !== h.from || to !== h.to)) void save({ from, to })
   }
   const overnight = h.to < h.from
   const same = (p: Hours) => p.from === h.from && p.to === h.to && [...p.days].sort().join() === [...h.days].sort().join()
@@ -336,8 +352,8 @@ function Open({ state }: { state: OfficeState }) {
           })}
         </div>
         <div className="o-times">
-          <label>Opens at <input type="time" className="o-field" value={times.from} aria-invalid={times.from === times.to} onChange={(e) => time('from', e.target.value)} /></label>
-          <label>Closes at <input type="time" className="o-field" value={times.to} aria-invalid={times.from === times.to} onChange={(e) => time('to', e.target.value)} /></label>
+          <TimeField label="Opens at" value={h.from} bad={bad === 'from'} onTime={(min) => time('from', min)} />
+          <TimeField label="Closes at" value={h.to} bad={bad === 'to'} onTime={(min) => time('to', min)} />
         </div>
         {wrong && <p className="o-bad" role="alert">{wrong}</p>}
         <p className="o-dim">{overnight ? 'The shift ends the next morning. ' : ''}The hours decide when people come in and go home. They don’t change anybody’s pay: a salary is for 24 hours, on every day.</p>
@@ -388,20 +404,90 @@ function Studios({ state }: { state: OfficeState }) {
   )
 }
 
-type StudioTab = 'studio' | 'hours' | 'you' | 'desk' | 'car' | 'presents'
+const IDEAS_HINT: Record<IdeasMode, string> = {
+  ask: 'When a request leaves something open, a designer looks at it first and suggests changes with reasons. The work starts after you’ve chosen.',
+  auto: 'When a request leaves something open, a designer looks at it first, and what they recommend goes in. You’re still asked about large changes, costs, accounts and anything beyond the request.',
+  off: 'Your requests go to the team just as you write them.'
+}
+/** So many jobs at a level before it's worth saying what one takes. */
+const ENOUGH_JOBS = 10
+
+/** How much the team may use, and whether designers have a say first. */
+function Work({ state }: { state: OfficeState }) {
+  const { choice, most } = state.budget
+  const auto = choice === 'auto'
+  const save = (patch: Partial<Budget>) => api.office.change(state.id, { budget: { ...state.budget, ...patch } }).catch(oops)
+  const level = auto ? state.paced?.level : choice
+  const jobs = state.jobs.filter((j) => j.status === 'done' && !j.outreach && j.level === level)
+  const quiet = !!level && !LEVEL[level].designers
+  const designers = state.workers.some((w) => DESIGNERS.includes(w.role))
+  return (
+    <section>
+      <h3 className="o-text">How the team works</h3>
+      <label className="o-label">
+        Token use
+        <Pick value={choice} aria-describedby="use-hint" onChange={(e) => save({ choice: e.target.value as Budget['choice'] })}>
+          <option value="auto">Automatic</option>
+          {LEVELS.map((l) => <option key={l} value={l}>{LEVEL[l].name}</option>)}
+        </Pick>
+      </label>
+      {auto && (
+        <label className="o-label">
+          At most
+          <Pick value={most} onChange={(e) => save({ most: e.target.value as Level })}>
+            {MOST.map((l) => <option key={l} value={l}>{LEVEL[l].name}</option>)}
+          </Pick>
+        </label>
+      )}
+      <div id="use-hint">
+        {auto && <p className="o-dim">Goes by how much of your limit is used and how much of its time is gone. The aim: an update of a project within one to two five-hour limits.</p>}
+        {auto && <p role="status"><b>{state.paced ? `Automatic: ${LEVEL[state.paced.level].name}.` : 'It chooses with your next message.'}</b> {state.paced?.why}</p>}
+        {level && <p className="o-dim">{LEVEL[level].says}{jobs.length >= ENOUGH_JOBS ? ` Your jobs used about ${fmtTokens(jobs.reduce((n, j) => n + j.tokens, 0) / jobs.length)} tokens each here.` : ''}</p>}
+      </div>
+      <label className="o-label">
+        Ideas from designers
+        <Pick value={state.ideas} aria-describedby="ideas-hint" onChange={(e) => api.office.change(state.id, { ideas: e.target.value as IdeasMode }).catch(oops)}>
+          <option value="ask">Ask me</option>
+          <option value="auto">Automatic</option>
+          <option value="off">Off</option>
+        </Pick>
+      </label>
+      <p className="o-dim" id="ideas-hint">
+        {IDEAS_HINT[state.ideas]}
+        {state.ideas === 'off' ? '' : quiet ? ` Not at “${LEVEL[level!].name}”: that level leaves them out.` : !designers ? ' For that, hire a designer, an artist or a writer.' : ''}
+      </p>
+    </section>
+  )
+}
+
+const LIFE_HINT: Record<Liveliness, string> = {
+  lively: 'People spill things and clean up, watch videos on a break, and celebrate birthdays. All of it stops for a job.',
+  calm: 'No spills, and fewer people at a screen on their break.',
+  off: 'No spills, videos, birthdays or parcels.'
+}
+const SEASON_HINT: Record<SeasonChoice, string> = {
+  auto: 'The office is decorated for Christmas, Halloween and Easter. It costs nothing, and the decorations make way for furniture.',
+  christmas: 'The tree and the lights all year. Presents still go by the calendar: from 1 December to 6 January.',
+  halloween: 'Children come to the door for sweets all year. There’s no tree at Christmas, but there are presents: you find them here, under Presents.',
+  easter: 'Eggs and branches all year. There’s no tree at Christmas, but there are presents: you find them here, under Presents.',
+  none: 'No decorations, no presents and no children at the door. What you’ve been given stays yours.'
+}
+
+type StudioTab = 'studio' | 'staff' | 'hours' | 'you' | 'desk' | 'car' | 'presents'
 export function StudioPanel({ state }: { state: OfficeState }) {
   const [tab, setTab] = useState<StudioTab>('studio')
   const [name, setName] = useState(state.name)
   const [you, setYou] = useState(state.you)
-  const [seasons, setOn] = useState(seasonsOn)
+  const season = useApp((s) => s.settings?.officeSeason ?? 'auto')
+  const snow = useApp((s) => s.settings?.officeSnow !== false)
   const [outside, setOut] = useState(outsideOn)
   const toOpen = waitingFor(YOU, state)
   const look = (l: LookSpec) => { setYou(l); api.office.change(state.id, { you: l }).catch(oops) }
   return (
     <>
-      <Tabs label="Your studio" value={tab} all={[['studio', 'Studio'], ['hours', 'Hours'], ['you', 'You'], ['desk', 'Desk'], ['car', 'Car'], ...(tab === 'presents' || hasGifts(YOU, state) ? [['presents', toOpen ? `Presents (${toOpen})` : 'Presents'] as [StudioTab, string]] : [])]} onPick={setTab} />
+      <Tabs label="Your studio" value={tab} all={[['studio', 'Studio'], ['staff', goWaits(state) ? 'By itself (!)' : 'By itself'], ['hours', 'Hours'], ['you', 'You'], ['desk', 'Desk'], ['car', 'Car'], ...(tab === 'presents' || hasGifts(YOU, state) ? [['presents', toOpen ? `Presents (${toOpen})` : 'Presents'] as [StudioTab, string]] : [])]} onPick={setTab} />
       <div className="o-scroll" role="tabpanel" key={tab}>
-        {tab === 'hours' ? <Open state={state} /> : tab === 'presents' ? <YourGiftsTab state={state} /> : tab === 'desk' ? <GearShop state={state} /> : tab === 'car' ? <CarShop state={state} /> : tab === 'you' ? (
+        {tab === 'hours' ? <Open state={state} /> : tab === 'staff' ? <StaffTab state={state} /> : tab === 'presents' ? <YourGiftsTab state={state} /> : tab === 'desk' ? <GearShop state={state} /> : tab === 'car' ? <CarShop state={state} /> : tab === 'you' ? (
           <section>
             <h3 className="o-text">How you look</h3>
             <div className="o-row">
@@ -422,15 +508,36 @@ export function StudioPanel({ state }: { state: OfficeState }) {
                 <input type="checkbox" checked={state.ownDesks} onChange={(e) => api.office.change(state.id, { ownDesks: e.target.checked }).catch(oops)} />
                 Workers design their own desk with Claude. Each design costs a few thousand tokens of your plan; without it they roll dice.
               </label>
+              <label className="o-label">
+                Life in the office
+                <Pick value={state.life ?? 'lively'} aria-describedby="life-hint" onChange={(e) => api.office.change(state.id, { life: e.target.value as Liveliness }).catch(oops)}>
+                  <option value="lively">Lively</option>
+                  <option value="calm">Calm</option>
+                  <option value="off">Off</option>
+                </Pick>
+              </label>
+              <p className="o-dim" id="life-hint">{LIFE_HINT[state.life ?? 'lively']}</p>
+              <label className="o-label">
+                Season, in all your studios
+                <Pick value={season} aria-describedby="season-hint" onChange={(e) => api.setSettings({ officeSeason: e.target.value as SeasonChoice }).catch(oops)}>
+                  <option value="auto">By the calendar</option>
+                  <option value="christmas">Always Christmas</option>
+                  <option value="halloween">Always Halloween</option>
+                  <option value="easter">Always Easter</option>
+                  <option value="none">No seasons</option>
+                </Pick>
+              </label>
+              <p className="o-dim" id="season-hint">{SEASON_HINT[season]}</p>
               <label className="o-check">
-                <input type="checkbox" checked={seasons} onChange={(e) => { setSeasons(e.target.checked); setOn(e.target.checked) }} />
-                Decorate for Christmas, Halloween and Easter. It costs nothing, and the decorations make way for furniture.
+                <input type="checkbox" checked={snow} onChange={(e) => api.setSettings({ officeSnow: e.target.checked }).catch(oops)} />
+                Snow at Christmas
               </label>
               <label className="o-check">
                 <input type="checkbox" checked={outside} onChange={(e) => { setOutside(e.target.checked); setOut(e.target.checked) }} />
                 Life outside: people walk by, and firms come to mow the lawn, trim the trees and clear the snow. It costs nothing. Without it, the work still gets done, but you don’t see anybody.
               </label>
             </section>
+            <Work state={state} />
             <Studios state={state} />
             <section>
               <h3 className="o-text">Getting about</h3>

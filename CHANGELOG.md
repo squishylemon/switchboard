@@ -2,6 +2,200 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.5.0 (29 December 2026)
+
+The stable version before this one was 0.4.1. If you come from there, 0.4.2, 0.4.3 and 0.4.4 are new for you as well. They brought a list of background tasks, messages that wait for a usage limit, a spelling checker and **Bypass permissions**. The [full changelog](https://github.com/squishylemon/switchboard/blob/main/CHANGELOG.md) has all of it.
+
+### Agents keep working through limits and restarts
+
+- On Windows, when an account reaches its limit while agents or commands run in the background, Claude now changes accounts without a restart, and they work on. This only happens after the limit is really reached, and only between accounts you’ve added and turned on.
+- If you’d rather have it as before, turn off **Keep agents working when that happens** in Settings. Switchboard also goes back to the old way by itself when the change doesn’t work, and on macOS and Linux it always does.
+- If you close Switchboard or it updates while Claude or its agents are working, they go on after the next start, within a day. A command that was cut off isn’t just run again: Claude is told to check first what it did. You can switch this off with **Continue by itself after a limit** in Settings.
+
+### You decide about programs a folder brings along
+
+- Some folders have hooks, connectors or other programs in their Claude Code settings. Before your first message there, Switchboard now shows what would run, and you choose: **Trust this folder**, **Start without them** or **Cancel**.
+- It asks once for each folder, and again if those programs change. Other folders ask nothing, and folders you already worked in with Switchboard stay as they are.
+- Without them, Claude also doesn’t get the folder’s CLAUDE.md, skills and settings.
+- In **Bypass permissions** nothing is asked. The session says what the folder brings, with a button to turn it off.
+- Change your choice under **Settings → Plugins & connectors**. Until you decide, connectors from a folder are listed there as not started.
+
+### Switchboard stays in the background
+
+- After an update, Switchboard opens again without taking the focus from the program you’re in. The same goes when you do something else while it looks for an update, and when an agent starts it.
+- A development server that an agent starts no longer opens its page in your browser, if it follows the usual `BROWSER` setting. Vite does, for example. A program that an agent opens on purpose can still come to the front.
+
+### Units, time and money
+
+- **Settings → General → Units, time and money** has one place for 12- or 24-hour times, the order of dates, and metric or imperial measures. Each starts out the way your computer does it, and a change shows at once.
+- What tokens would cost on the API is always in US dollars and now says US$.
+
+### Open source
+
+- Switchboard is fully open source under the MIT license, and forks are welcome. The README and **Settings → General → About** now say so, and how to credit the original project.
+
+### Small fixes
+
+- When you use a free limit reset, a usage reading that arrives late no longer makes Switchboard say that a reset was used when it wasn’t, or the other way round.
+- While the Claude Code window for a free limit reset is still open, you can’t start a second reset any more, not even after a restart of Switchboard. If you say the window is closed, Switchboard checks first and tells you what’s still running. If it can’t tell, it explains the risk before you unlock.
+- A session that waits for a limit goes on as soon as a reading shows that the account is free again, even if only a little was given back.
+- **Settings → General → Spelling** lists the words you added to the dictionary, and you can remove each one. A removed word counts as misspelled right away. In text you’ve already written, the line comes back once you change that text.
+- After **Stop**, a background task says “Stopping…” until it has ended. If it can’t be stopped, you see why and can press **Stop** again.
+- While a permission or a question waits for you, the command log says so. It used to say “Nothing running”.
+- A permission card only says “Outside the session’s folder” when the file or folder really is outside.
+
+### If your posts go out by themselves (not in Lite)
+
+- Agree to automatic mode once more after the update, under **Marketing & support → Approval**. It now covers more: work that starts by itself, and a new last line under each post. Until then, drafts wait for you.
+
+### X, LinkedIn, Instagram and more in Marketing & support (not in Lite)
+
+- One key can now connect several platforms at once. **Buffer** and **Zernio** are services that post to them for you. Under **Marketing & support → Channels**, connect **Buffer** or **Zernio**, then choose which accounts the project uses. That covers X, LinkedIn, Facebook, Instagram, Threads, TikTok, Pinterest and Bluesky.
+- X, Facebook, Instagram, Threads and Bluesky can be automatic that way. LinkedIn, TikTok and Pinterest want a person behind every post, so each one waits for your approval.
+- Your posts, pictures and videos go through the service you choose. Approval, limits and **Stop everything** work as on any other channel.
+- X is new in the list. Without a service, you post there by hand.
+- Every channel says whether it’s free or only works with something paid, and what we found about the price. You can show only the free ones.
+- What goes out by itself now ends with “Automated with Switchboard”. On Mastodon and DEV it also says that an AI wrote the text, because their rules ask for it. If a picture or video was made with AI, platforms with a label of their own still get it.
+- This was only tried with stand-ins, not with real accounts at Buffer or Zernio. Start with a post you approve yourself.
+
+### Setting up a platform, step by step (not in Lite)
+
+- Every platform and service under **Marketing & support → Channels** now has instructions with pictures: which page to open, what to click there, and where to paste the result. Platforms you post to yourself have them too.
+- The pictures are simplified drawings, with the place to click framed and numbered. They fit light and dark themes and narrow windows, and screen readers get them in words.
+- At the end, it says how you know that it worked, and what helps with the most common problems.
+- Where a platform’s help doesn’t give a name, the step says so.
+
+### Devlogs about what’s coming (not in Lite)
+
+- When the Marketer works by themselves, they now also write a series of devlogs about the next version. It comes from the part of your project’s changelog that isn’t released, a few things at a time, and nothing is told twice.
+- Each post has to say that it isn’t out yet, and can’t name a date. Switchboard checks both before it saves the draft, and leaves out what sounds like security or has private paths or keys in it. It goes by words, so read a draft before you approve it.
+- They count as devlogs, so there’s still at most one a day, and they wait for your approval or go out by themselves as you’ve set it.
+- You can switch only these off under **Marketing & support → By themselves**. Without a changelog, or without a version tag or an “Unreleased” heading in it, there are none.
+
+### Safer pictures, videos and long texts in posts (not in Lite)
+
+- GIFs go out without comments and data that programs left in them. They play and loop as before.
+- MP4 and MOV videos go out without GPS tracks and other hidden tracks, also on YouTube and Vimeo. Subtitles inside the video file go, too: add them as a file of their own. If something like that can’t be taken out, the video isn’t sent and you see why. Other kinds, such as WebM and AVI, aren’t checked.
+- Switchboard no longer stops for seconds while it checks a long text.
+- Bluesky works through Buffer or Zernio. The direct way stays off, because it was never tried with a real account, and Bluesky’s row under **Channels** says so.
+
+### Small fixes in Marketing & support (not in Lite)
+
+- The **Outbox** says why an approved draft waits: a break the platform asked for, the limit for automatic posts, or a platform that can’t be reached, and when it goes on.
+- If connecting a channel fails or you cancel it, everything but the keys is still filled in, and the reason is next to the button.
+
+### A board for each project, also on GitHub (not in Lite)
+
+- A project’s page now has a **board** with milestones, their progress, and issues with the face and name of whoever works on them. It’s off until you click **Turn on…**.
+- Claude keeps it: your testers file what they find, Claude gives each issue to somebody with the right skill, and closes it with a note once it’s fixed. The commit or pull request is linked if there is one.
+- **Only here** keeps everything on this computer. **Also on GitHub** has Claude keep the same milestones, issues and labels in the project’s repository, without asking each time. In a public repository, everybody can read them; Switchboard says so before you agree.
+- The access token needs **Issues: Read and write**. If a right is missing, the board says which one and how to add it.
+- GitHub only assigns real accounts, so your employees are on an issue with a label and a line in the text. If you like, the repository’s owner is assigned as well.
+- Security problems stay on this computer, and so do issues with paths, e-mail addresses, keys, or names of your accounts and conversations. That check can miss something.
+- At most 10 new issues and 60 changes go out in an hour, and nothing is deleted. During a break, without internet, or with a missing right, everything waits and goes out later.
+- Other people’s issues are left alone unless you or Claude pick one by its number. Claude doesn’t get to read what strangers wrote there.
+- This was only tried with a stand-in, not on GitHub itself.
+
+### How much the team may use, and ideas from designers (not in Lite)
+
+- Under **Studio → Token use** you choose how much the team may use, in six levels from **Bare minimum** to **No limit**. A level sets how many people work at once, how much is tested, who checks it, and at the lowest two how much effort they put in. **Balanced** works as before and stays the default.
+- **Automatic** goes by how much of your 5-hour and weekly limits is used and how much of their time is gone. The aim is an update of a project within one to two five-hour limits. It shows what it chose and why, and never goes above the level you allow.
+- At every level, each job goes to the person skilled for it, and nothing you asked for is left out to save tokens.
+- When a request leaves something open, one of your designers looks at it before the work starts, and suggests up to three changes with reasons. You tick what should go in, or choose **As I said it**. The work waits for your answer.
+- Under **Studio → Ideas from designers**, you can also let recommended ideas go in without a question, or switch them off. You’re still asked about large changes, costs, accounts and anything beyond your request. The two lowest levels leave these ideas out.
+
+### The network rack: who can come in, and where the team may go (not in Lite)
+
+- The network rack in the office now has a firewall, a router and a UPS, whatever its size. Their lights show who can come in and where the team may go. Click one, or go to it with Tab.
+- The UPS at the bottom, a battery for power cuts, is only there for the looks: it shows nothing about your computer’s power.
+- The firewall shows which programs on this computer wait for connections, who can reach them, and what Claude started. Switchboard only looks: it never changes your computer’s firewall and never sends the list anywhere.
+- Find a port by program or number, sort the list, or show only what others can reach. If Switchboard can’t tell whether others can reach one, it says so.
+- **Stop** ends a server that Claude started, after asking you. Other programs can’t be stopped there.
+- The router sets where the team may go on the internet. It has three positions for each studio: **Everything** (as before), **Only allowed sites** and **No internet**. You can set a stricter one for a single employee.
+- The router keeps the list of allowed sites and shows what was refused, with **Allow** beside it. Printers, routers and other computers in your home network have a switch of their own, which is off under **Only allowed sites**.
+- Switchboard refuses web tools, connectors and commands it recognises, and says what was refused. A command can still find a way around this. It’s a rule for Claude, not a lock.
+- With **Bypass permissions**, nobody is asked: Claude gets a no with the reason, and goes on without it.
+- If a session is running when you turn away from **Everything**, only part of the rule counts until your next message, and the router names these sessions. If a rule can’t be applied, Claude doesn’t start and Switchboard says why.
+
+### Raises, hiring and letting go by themselves (not in Lite)
+
+- **Studio → By itself** has three switches. In a studio you already have, all three are off until you choose. In a new one, fair raises are accepted by themselves, hiring is only suggested, and nobody is let go.
+- Fixed rules decide, not Claude. Each decision is in the books with its reason. While hiring is on, Claude is told in one line how to say that a skill is missing.
+- **Raises:** accepted up to 10% above what’s fair, once in 7 days, and only if the safe still covers 14 days of pay and rent. Anything higher comes to you. **Pay it, and always do this** on a request switches it on.
+- **Hiring:** when a skill was missing for 3 jobs in 14 days, or everybody who has it is often busy. At most one person a day and two a week, up to a number you set. You can undo such a hire for 7 days and get back what it cost.
+- **Letting go:** only after 20 working days without a job, or when the studio is deep in debt, and with notice of 24 opening hours. **Keep** or a new job ends the notice. The last one with a skill never goes by itself, nor does anybody you marked **Stays**.
+- **Former colleagues:** whoever leaves can be asked back for 60 days, under Hire, with their record, friendships, desk design and car. That’s also true when you let them go yourself.
+
+### The studio’s money and opening hours (not in Lite)
+
+- You can choose a currency for the studio’s play money, under **Settings → General → Units, time and money**. It’s only a sign: the amounts stay the same.
+- Opening hours can be typed in either way, such as 17:00 or 5 pm.
+
+### The team in the office (not in Lite)
+
+- The team on the left of the office now fits on the screen with up to 18 employees in most windows. From seven employees on, it’s in groups: who’s waiting for you, who’s working and on what, and who’s free.
+- The arrow at the top of the list folds it down to the faces. In a small window you see the faces first, and the arrow opens the names and jobs.
+- Nobody changes place while the mouse is over the list. In a team of up to six, everybody keeps their place.
+- With the keyboard, Tab goes to the list, and the arrow keys go from one person to the next.
+
+### Life in the office (not in Lite)
+
+- Now and then somebody spills a drink, leaves a cup on a table or drops some crumbs. It stays there until somebody cleans it: tidy people do it at once, messy ones whistle and walk off, and after 20 minutes whoever is free takes care of it.
+- You can hire a janitor for the studio, under **Hire**: they mop, wipe up spills, empty the bins and water the plants, by day with the team or in the evening. They cost $40k of play money a day, need no desk, never get a job and use no tokens. You can let them go and ask them back.
+- People spend some of their breaks at a screen, on phones, computers and the TV: short videos on Blip, streams on Lantern, longer ones on Longplay, and a voice channel in Cabin where they talk to each other. All of them are made up.
+- There are birthdays with a cake and paper hats, a high five after a big job, and a parcel by the door when something was bought.
+- When it rains, you see umbrellas and wet footprints. Plants on desks grow with the weeks, and at night the lights go out where nobody is.
+- Somebody tired now lies down on a daybed for a nap, under its blanket. You can too.
+- A job always comes first: whoever gets one drops everything and goes to their desk.
+- Choose how much of this you want under **Studio → Life in the office**: **Lively**, **Calm** (no spills, fewer screens) or **Off**.
+
+### What’s on the monitors (not in Lite)
+
+- Between two steps, and on a second monitor, you now see the program somebody makes things with. The 2D artist paints a picture layer by layer, and the 3D artist turns a block into a finished model.
+- UI and game designers, sound designers, testers, security engineers and writers have programs of their own, too. If a 2D artist has just looked at a picture, it’s on the canvas.
+- The Marketer also has the comments under a video open, and Support a chat with questions. As before, no real messages are shown there.
+
+### Auto decorate makes rooms (not in Lite)
+
+- **Auto decorate** now makes places out of your office: to read, eat, play, meet or sit by the fire, each with its own rug, light and plants. The biggest office looks furnished, too.
+- You can choose the kind of room, such as a library, an arcade, a greenhouse or a diner.
+- It can also do the **garden** and the **wallpaper and floor**. In the garden it only adds things.
+- Tick “Leave everything I have where it is” to only add new things.
+- The budget goes to many things that fit together instead of a few dear ones, and is never exceeded.
+- Each layout gets a score for looks. If nothing better is found, it says so.
+- The office no longer freezes while it looks for a layout, even with 200 things.
+
+### Ten new cars and a bigger workshop (not in Lite)
+
+- The car dealer has ten new cars, from the Crumb for 160k to a Lunar Buggy for 10M. The Sunday Roadster drives with an open top and closes it when it rains or snows. New employees can wish for them, too.
+- The workshop has 27 new extras: matt, metallic, two-tone and chameleon paint, wood panels, your studio’s name on the doors, wheels with rings of light, a surfboard on the roof, eyelashes and more. You only see what fits your car.
+- Write your own number plate, with up to 7 letters and digits. After the first one, changing it is free.
+- Your team buys some of the new extras as well. Everybody’s car stays as it was, and people you hired before still dream of the same one.
+
+### Seasons and mugs in the office (not in Lite)
+
+- Choose the season in the office, under **Studio**: by the calendar, always Christmas, Halloween or Easter, or none. You can also switch off the snow. It goes for all studios on this computer.
+- Presents go by the calendar, whatever season you choose: they’re for sale from 1 December to 6 January, and your team gives you theirs then. Without a tree, you find them under **Studio → Presents**. With **No seasons** there are none.
+- Nothing you’ve been given goes away when you change the season. If you switch Christmas off during the holidays, presents under the tree wait until you switch it on again or the holidays are over.
+- If you had switched the decorations off, there are no seasons, as before. Your team doesn’t give you presents then, either.
+- When people drink at their desk, the mug now leaves the desk, is in their hand and goes back, also in the normal view of the office.
+
+### The room is gone (not in Lite)
+
+- The pixel-art room behind the gamepad button isn’t there any more. The office shows the same work, with more people. Your sessions and settings stay as they are.
+
+### Small fixes in the office (not in Lite)
+
+- Whoever sits on a sofa, armchair, bench or rocking chair that’s turned away no longer disappears behind it: their head shows above the back.
+- **Show the whole office** no longer cuts off the last parked car while the team’s list is open. In very small windows, the largest office still doesn’t fit.
+- The office opens with the whole building in view. In some window sizes it opened one zoom step too close.
+- **Auto decorate** keeps desks away from the front door when there’s room, so its frame no longer covers a name plate. Wide things beside a side wall, such as a teddy bear or an armchair, no longer stick out over it, also where you put them yourself.
+- The studio can have pets since 0.4.4. When the weather is nice, cats and dogs now rest in the garden’s pet house now and then.
+- An office dog greets somebody every morning when the team comes in, and runs after whoever was quicker.
+- The bank now lends a studio at most 8 days of pay and rent. A debt you already have stays as it is, and doesn’t grow while it’s above that.
+- A studio in debt pays that back before it buys anything new. If something costs too much, its button is off, and next to it is how much is owed and how much is free to spend. Pay, rent, undoing and letting go always work.
+- Claude buys things for the desk sooner, also when Switchboard only runs a few hours a day.
+
 ## 0.4.4
 
 ### 1,842 new things for the office (not in Lite)
@@ -112,6 +306,7 @@ What changed in each version. Switchboard shows this after an update, and the no
 
 ### Marketing and support (not in Lite)
 
+- With **Bypass permissions**, what strangers wrote to the Support specialist stays closed to Claude. Claude is told so, and you aren’t asked. Work on a stranger’s report still asks about everything.
 - In automatic mode, a text with invisible characters now waits for you. Before, only the captions of videos were checked for them.
 - A post about a new version now goes to all your connected platforms at once, and a devlog to all of them that suit devlogs. You see it on one card and send it with one button.
   - Every platform gets the same text, or a shorter version where the limit is short. You can leave a platform out, or change the text for only one.
@@ -124,11 +319,10 @@ What changed in each version. Switchboard shows this after an update, and the no
 ### Fixes
 
 - On Windows, Claude Code and the commands it started could keep running after you closed Switchboard. Now they’re ended, and Claude can finish writing its transcript first. Closing can take 3 to 4 seconds while Claude is working. A program that a PowerShell command starts separately can still stay open.
-- **Bypass permissions** could still ask, for example after the Support specialist had worked in a session. Now it never asks for permission:
-  - Commands on Claude’s memory or Switchboard’s own folder go ahead. Only what strangers wrote to Support stays closed. Claude is told so, and you aren’t asked.
+- **Bypass permissions** could still ask in some sessions. Now it never asks for permission:
+  - Commands on Claude’s memory or Switchboard’s own folder go ahead.
   - A session keeps its permission mode when you restart Switchboard, and waiting messages follow when you turn bypass on or off.
   - If Claude Code’s settings forbid bypass, the session says so and nothing is allowed before that’s known.
-  - Work on a stranger’s report still asks about everything.
   - The command log now says why you were asked.
 
 ## 0.4.2

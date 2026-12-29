@@ -2,7 +2,7 @@
 import { floorOf, ITEM, MANAGER, sizeOf, WORLD, type Placed } from '../../../shared/office'
 import { pick } from './chance'
 import { YOU as MINE } from './lines'
-import { rackOf, useOf, type Net } from './rack'
+import { knownOf, lately, rackOf, useOf, type Net } from './rack'
 import type { Actor, OfficeSim, Script } from './sim'
 import { spot, T, type Point } from './world'
 
@@ -99,7 +99,8 @@ export function pluggedIn(s: OfficeSim): Cable[] {
 /** How the rack looks right now. */
 export const netOf = (s: OfficeSim): Net => ({
   router: s.state.network.router, switch: s.state.network.switch, step: rackOf(s.state),
-  ports: pluggedIn(s).map((c) => useOf(s.liveOf(c.who), s.online(c.who)))
+  ports: pluggedIn(s).map((c) => useOf(s.liveOf(c.who), s.online(c.who))),
+  known: lately(knownOf(s.state.id))
 })
 
 /* ---------- Drawing ---------- */

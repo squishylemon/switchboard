@@ -1,9 +1,12 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Account, AccountUsage, DayStats, PermissionMode, Project, Settings } from '../shared/types'
+import { AS_COMPUTER, cleanFormats } from '../shared/format'
 import { dataDir, defaultSharedDir } from './paths'
+import { cleanSettings } from './settings'
 import { homedir } from 'node:os'
 import type { Waiting } from './continuing'
+import type { FolderRecord } from './folderPrograms'
 import type { OwnWork } from './ownWork'
 import type { StoredQueue } from './queue'
 import type { Resetting } from './accounts'
@@ -25,6 +28,8 @@ interface Persisted {
   modes: Record<string, PermissionMode>
   /** Sessions Switchboard started by itself, until the user writes in them (see ownWork.ts). */
   ownWork: Record<string, OwnWork>
+  /** Whether what a folder brings along may run (see trust.ts). Missing until the first look after 0.4.4. */
+  folders?: Record<string, FolderRecord>
   usage: Record<string, AccountUsage>
   /** Accounts with a free reset under way: accountId → what is known of it. Nobody can start a second one meanwhile. */
   resetting: Record<string, Resetting>
@@ -35,6 +40,8 @@ interface Persisted {
   /** accountId → YYYY-MM-DD → stats */
   stats: Record<string, Record<string, DayStats>>
   rr: number
+  /** Words in the spelling dictionary: added by the user, or a name that Switchboard put there. */
+  spellWords: Record<string, 'user' | 'name'>
   /** The version of Switchboard that ran last. Missing in what 0.2.1 and older saved. */
   lastVersion?: string
   /** The update that was started last, to notice when it didn't install. */
@@ -43,13 +50,14 @@ interface Persisted {
   ui: { background: string; titleBar: { color: string; symbolColor: string } }
 }
 
-const defaults = (): Persisted => ({
+export const defaults = (): Persisted => ({
   version: 1,
   settings: {
     claudePath: '',
     sharedDir: defaultSharedDir(),
     strategy: 'session-least-used',
     autoFailover: true,
+    keepAgents: true,
     autoContinue: true,
     defaultModel: 'default',
     defaultEffort: 'default',
@@ -70,8 +78,11 @@ const defaults = (): Persisted => ({
     autoUpdate: true,
     autoUpdateClaude: true,
     officeMode: 'separate',
+    officeSeason: 'auto',
+    officeSnow: true,
     spellCheck: true,
-    spellLanguage: ''
+    spellLanguage: '',
+    formats: AS_COMPUTER
   },
   accounts: [],
   sessionAccounts: {},
@@ -87,6 +98,7 @@ const defaults = (): Persisted => ({
   queues: {},
   stats: {},
   rr: 0,
+  spellWords: {},
   ui: { background: '#181818', titleBar: { color: '#181818', symbolColor: '#e8e8e8' } }
 })
 
@@ -115,8 +127,10 @@ class Store {
           settings: {
             ...d.settings,
             ...(loaded.settings || {}),
+            ...cleanSettings(loaded.settings, d.settings),
             autoAllow: { ...d.settings.autoAllow, ...(loaded.settings?.autoAllow || {}) },
-            voice: { ...d.settings.voice, ...(loaded.settings?.voice || {}) }
+            voice: { ...d.settings.voice, ...(loaded.settings?.voice || {}) },
+            formats: cleanFormats(loaded.settings?.formats)
           },
           ui: { ...d.ui, ...(loaded.ui || {}) }
         } as Persisted

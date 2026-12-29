@@ -73,8 +73,8 @@ if (what === 'add') {
   const parts = [
     detail === 'nightly' && `> Nightly build of main at ${commit}. It may be unstable. The Nightly update channel installs these; Stable waits for full releases.`,
     lite
-      ? `**Switchboard Lite** is Switchboard without the games: no room and no office. ${other} has everything.`
-      : `**Switchboard** has everything. If you’d rather not have the room and the office, there’s ${other}.`,
+      ? `**Switchboard Lite** is Switchboard without the game: no office. ${other} has everything.`
+      : `**Switchboard** has everything. If you’d rather not have the office, there’s ${other}.`,
     '## Downloads',
     [
       row('System', 'File'),

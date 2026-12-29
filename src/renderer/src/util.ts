@@ -1,5 +1,8 @@
 import type { AccountUsage, AccountView, DayStats, TokenUsage, TranscriptItem } from '../../shared/types'
 
+import { fmtDate, fmtNumber } from '../../shared/format'
+
+export { fmtTokens, fmtTokensFine, fmtUsd } from '../../shared/format'
 export { basename, fmtReset, toolSummary } from '../../shared/tools'
 
 export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
@@ -34,7 +37,7 @@ export function usageByMessage(items: TranscriptItem[]): Map<string, TokenUsage>
 
 /** A token breakdown for a tooltip. */
 export function usageTitle(u: TokenUsage, heading: string): string {
-  const f = (n: number) => n.toLocaleString()
+  const f = (n: number) => fmtNumber(n)
   return [
     heading,
     `Input: ${f(u.input)}`,
@@ -57,29 +60,13 @@ export function fmtPct(n: number | null | undefined): string {
   return n == null ? '–' : `${Math.round(n)}%`
 }
 
-export function fmtTokens(n: number): string {
-  if (n >= 1e9) return (n / 1e9).toFixed(1) + 'B'
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k'
-  return String(n)
-}
-
-/** Like fmtTokens with a digit more for millions, so a running total visibly moves. */
-export function fmtTokensFine(n: number): string {
-  return n >= 1e6 && n < 1e9 ? (n / 1e6).toFixed(2) + 'M' : fmtTokens(n)
-}
-
-export function fmtUsd(n: number): string {
-  return n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`
-}
-
 export function fmtRel(ts: number): string {
   const d = Date.now() - ts
   if (d < 60_000) return 'now'
   if (d < 3_600_000) return `${Math.floor(d / 60_000)}m`
   if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`
   if (d < 7 * 86_400_000) return `${Math.floor(d / 86_400_000)}d`
-  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return fmtDate(ts)
 }
 
 /** Looks up a name that comes from a text. A plain `list[name]` also finds what every object has, such as `constructor`. */
@@ -120,10 +107,6 @@ export function addStats(a: DayStats, b: DayStats): DayStats {
 }
 
 export const totalTokens = (s: DayStats) => s.inputTokens + s.outputTokens + s.cacheReadTokens + s.cacheWriteTokens
-
-/** Every token recorded, on all accounts. */
-export const statsTotal = (accounts: AccountView[]): number =>
-  accounts.reduce((sum, a) => sum + Object.values(a.stats).reduce((n, day) => n + totalTokens(day), 0), 0)
 
 export function usageScore(u: AccountUsage | null | undefined): number | null {
   if (!u || !u.available) return null

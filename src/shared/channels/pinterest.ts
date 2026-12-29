@@ -9,7 +9,7 @@
 //   https://policy.pinterest.com/en/commercial-and-branded-content-guidelines (read in a search)
 // Not confirmed: that Pins made with AI must be marked. Also the address of the page for a new Pin: signed out,
 // pinterest.com sends everybody to its start page, whatever the address. So `submitUrl` is the start page.
-import { abilities, hand, type ChannelInfo } from '../outreach'
+import { abilities, direct, hand, type ChannelInfo } from '../outreach'
 
 export default {
   id: 'pinterest',
@@ -40,5 +40,19 @@ export default {
     'If somebody pays you for it, say so with Pinterest’s paid partnership tool.',
     'Look at it once more, then publish it.'
   ],
-  submitUrl: 'https://www.pinterest.com/'
+  submitUrl: 'https://www.pinterest.com/',
+  cost: { tag: 'free', price: 'Free through a service for a few accounts, more accounts cost money there.', checked: '28 December 2026' },
+  through: {
+    can: { post: direct([], 'One picture with a title and a description, on the board you chose.') },
+    level: 'approval',
+    why: 'Pinterest wants a person to choose every Pin. Switchboard can make one there, but only one you approved yourself.',
+    ai: { how: 'text' },
+    max: { post: { title: 100, body: 500 } },
+    needsPicture: false,
+    options: [
+      { key: 'ai', label: 'The picture was made or changed with AI', help: 'Then Pinterest’s own label is turned on', kinds: ['post'], type: 'switch' },
+      { key: 'link', label: 'Link', help: 'Where the Pin leads to', kinds: ['post'], type: 'text', optional: true }
+    ],
+    files: [{ kind: 'post', role: 'image', min: 1, max: 1, bytes: 20_000_000, types: ['jpg', 'jpeg', 'png', 'webp'] }]
+  }
 } satisfies ChannelInfo as ChannelInfo

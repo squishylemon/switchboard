@@ -338,6 +338,23 @@ function* nap(s: OfficeSim, c: Critter, secs = rand(16, 45)): Script<boolean> {
   return true
 }
 
+/** In the pet house in the garden, looking out of its door. */
+function* den(s: OfficeSim, c: Critter, p: Placed): Script<boolean> {
+  if (!(yield* go(s, c, besideIt(s, c, p))) || !unused(s, c, p)) return false
+  yield* stay(s, c, 1, 'sit')
+  if (called(c) || c.after || !unused(s, c, p)) return true
+  sitOn(c, p, p.x * T + 16, p.y * T + 13, (p.y + 1) * T + 0.4)
+  c.likes = 'is at home in the pet house'
+  const bad = () => !skyOf(s).out
+  yield* stay(s, c, rand(8, 16), 'sit', bad)
+  if (called(c) || c.after || bad()) return true
+  c.asleep = true
+  c.likes = pick(DREAMS[c.pet.kind])
+  yield* stay(s, c, rand(20, 45), 'sleep', bad)
+  wake(c)
+  return true
+}
+
 /** On a warm rack, at its best up there. */
 function* warm(s: OfficeSim, c: Critter, p: Placed): Script<boolean> {
   if (!(yield* go(s, c, besideIt(s, c, p)))) return false
@@ -376,7 +393,7 @@ function* sill(s: OfficeSim, c: Critter, p: Placed): Script<boolean> {
   const fy = floorOf(s.state.tier).y * T
   sitOn(c, p, p.x * T + q.dx + (q.img.width >> 1), fy + q.dy + q.img.height - 3, fy + 1)
   const k = skyOf(s)
-  c.likes = k.rain ? 'is watching the rain' : k.night ? 'is counting the stars' : s.season === 'christmas' ? 'is watching the snow' : pick(['is watching the birds', 'is watching the garden'])
+  c.likes = k.rain ? 'is watching the rain' : k.night ? 'is counting the stars' : s.season === 'christmas' && s.snow ? 'is watching the snow' : pick(['is watching the birds', 'is watching the garden'])
   yield* stay(s, c, rand(12, 30), 'sit')
   return true
 }
@@ -467,23 +484,39 @@ function* follow(s: OfficeSim, c: Critter, id: string, until: number): Script<bo
   return went
 }
 
-/** At the door for somebody who comes in. */
+/** The day a dog last greeted somebody. */
+const greeted = new WeakMap<Critter, string>()
+const today = (): string => new Date().toDateString()
+
+/** At the door for somebody who comes in, or after them when they were quicker. */
 function* meet(s: OfficeSim, c: Critter): Script {
   const a = s.actors.get(c.greet!)
   const f = floorOf(s.state.tier)
-  const busy = () => c.going || a?.where !== 'here'
-  const to = [27, 32, 26, 33].map((x) => ({ x, y: f.y + f.h - 1 })).find((t) => can(s, t.x, t.y))
-  if (a && to && (yield* go(s, c, to, 92, busy))) {
+  const busy = () => c.going || a?.where !== 'here' || a.gone
+  const near = () => !!a && Math.hypot(a.x - c.x, a.y - c.y) <= 46
+  const past = () => !!a && a.y < DOOR.y - 8
+  const late = s.t + 40
+  if (a && !past()) {
     c.likes = `is waiting for ${nameOf(s, a.id)}`
+    const to = [27, 32, 26, 33].map((x) => ({ x, y: f.y + f.h - 1 })).find((t) => can(s, t.x, t.y))
+    if (to) yield* go(s, c, to, 92, () => busy() || past())
     face(c, DOOR.x)
-    const late = s.t + 16
-    while (s.t < late && !busy() && Math.hypot(a.x - c.x, a.y - c.y) > 46) { c.pose = 'sit'; yield }
-    if (!busy() && s.t < late) {
-      c.likes = `is happy to see ${nameOf(s, a.id)}`
-      s.puff(c, 'heart', 2, 14)
-      const end = s.t + 2.6
-      while (s.t < end && !c.going) { face(c, a.x); c.pose = 'own'; yield }
-    }
+    while (s.t < late && !busy() && !near() && !past()) { c.pose = 'sit'; yield }
+  }
+  while (a && s.t < late && !busy() && !near()) {
+    c.likes = `is running after ${nameOf(s, a.id)}`
+    const at = tileOf(a.stand ?? a)
+    const to = [[1, 0], [-1, 0], [0, 1], [1, 1], [-1, 1], [0, -1], [2, 0], [-2, 0], [0, 2]].map(([x, y]) => ({ x: at.x + x, y: at.y + y })).find((t) => can(s, t.x, t.y))
+    const again = s.t + 0.8
+    if (!to || (!(yield* go(s, c, to, 92, () => busy() || near() || s.t > again)) && s.t <= again && !near())) break
+    yield
+  }
+  if (a && !busy() && near()) {
+    greeted.set(c, today())
+    c.likes = `is happy to see ${nameOf(s, a.id)}`
+    s.puff(c, 'heart', 2, 14)
+    const end = s.t + 2.6
+    while (s.t < end && !c.going) { face(c, a.x); c.pose = 'own'; yield }
   }
   c.greet = null
 }
@@ -615,6 +648,10 @@ function acts(s: OfficeSim, c: Critter): Act[] {
     })
     if (kind !== 'duck') add(kind === 'tortoise' ? 1.5 : 0.7, 'pond', () => sitAt(s, c, shore(s, c), 'is watching the pond', rand(8, 18), { look: POND.x, until: bad }))
   }
+  if (k.out && (kind === 'cat' || kind === 'dog')) {
+    const homes = s.state.items.filter((p) => familyOf(p) === 'pethouse' && unused(s, c, p) && besideIt(s, c, p))
+    if (homes.length) add(1.6, 'den', () => den(s, c, pick(homes)))
+  }
   const pals = seatedPals(s, c, 3)
   if (pals.length) add(k.night ? 6 : 3, 'desk', () => atDesk(s, c, pick(pals)))
   if (kind === 'cat') {
@@ -711,15 +748,16 @@ export function syncPets(s: OfficeSim, quiet = false): void {
 const met = new WeakMap<Actor, number>()
 let looked = 0
 export function stepPets(s: OfficeSim, dt: number): void {
-  // A dog hears who comes in
+  // A dog hears who comes in. Until it has greeted somebody that day, that wakes it, too.
   if (Math.abs(s.t - looked) > 0.5) {
     looked = s.t
     for (const a of s.actors.values()) {
-      if ((a.kind !== 'worker' && a.kind !== 'you') || a.where !== 'here' || a.y < DOOR.y + 8 || a.up !== 'Coming in' || s.t < (met.get(a) ?? 0)) continue
-      const c = s.pets.find((x) => x.pet.kind === 'dog' && !x.asleep && !x.greet && !x.going && !x.free && x.love < s.t)
+      if ((a.kind !== 'worker' && a.kind !== 'you') || a.where !== 'here' || a.up !== 'Coming in' || s.t < (met.get(a) ?? 0)) continue
+      const c = s.pets.find((x) => x.pet.kind === 'dog' && (!x.asleep || (!skyOf(s).night && greeted.get(x) !== today())) && !x.greet && !x.going && !x.free && x.love < s.t)
       if (!c) break
       met.set(a, s.t + 120)
       c.greet = a.id
+      c.asleep = false
     }
   }
   for (const c of [...s.pets]) {
@@ -819,6 +857,7 @@ export function addPets(g: G, s: OfficeSim, list: { z: number; draw: () => void 
     list.push({ z, draw: () => {
       const p = c.seat && s.item(c.seat.id)
       if (p && familyOf(p) === 'hutch') { inHutch(g, c, p, at); return }
+      if (p && familyOf(p) === 'pethouse') { inHouse(g, c, p, at); return }
       drawPet(g, c.x, c.y, c.look, pose, c.dir, at)
       // Under the hedge
       const ground = s.yard?.shown ?? s.ground
@@ -840,6 +879,20 @@ function inHutch(g: G, c: Critter, p: Placed, t: number): void {
   drawPet(g, x + 7, y + 11, c.look, c.pose, c.dir, t)
   g.fillStyle = 'rgba(214,220,226,0.6)'
   for (let i = 1; i < 14; i += 3) g.fillRect(x + i, y, 1, 12)
+  g.restore()
+}
+
+/** In the doorway of the pet house, on its cushion (crafted/garden.ts). */
+function inHouse(g: G, c: Critter, p: Placed, t: number): void {
+  const q = sprite(p)
+  if (!q) return
+  const [x, y] = [p.x * T + q.dx + 11, p.y * T + q.dy + 19]
+  g.save()
+  g.beginPath()
+  g.rect(x, y, 11, 13)
+  g.clip()
+  // The head is at one end: that's what fits in the door.
+  drawPet(g, x + (c.dir === 'left' ? 10 : 0), y + 12, c.look, c.pose, c.dir, t)
   g.restore()
 }
 

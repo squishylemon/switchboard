@@ -1,9 +1,10 @@
 // Changing a video: its scenes on the left, how the chosen one looks in the middle, and what's in it on the right.
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import { ArrowDown, ArrowLeft, ArrowUp, Clapperboard, Copy, FolderOpen, GripVertical, Image as ImageIcon, LoaderCircle, Play, Plus, Settings2, Trash2, TriangleAlert, X } from 'lucide-react'
-import { CHANNELS } from '../../../shared/channels'
+import { channelsIn } from '../../../shared/services'
 import { canEdit, type ChannelInfo, type Draft, type OutreachState } from '../../../shared/outreach'
 import { LONGEST, MAX, picturesOf, secondsOf, type Scene, type SceneKind, type Storyboard } from '../../../shared/storyboard'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { isReady, isSetUp, nameOf, Problem, useRun } from './outreachParts'
@@ -322,7 +323,7 @@ function Watch({ project, id, video, stale, close }: { project: string; id: stri
       <div className="vid-row">
         <button className="btn small" onClick={close}><X size={13} /> Back to the scenes</button>
         <button className="btn small" onClick={() => void api.openPath(folderOf(video.video)).then((e) => e && useApp.getState().showToast(e))}><FolderOpen size={13} /> Show the files</button>
-        <span className="hint">{clock(video.seconds)}, {(video.bytes / 1e6).toFixed(1)} MB</span>
+        <span className="hint">{clock(video.seconds)}, {fmtNumber(video.bytes / 1e6, 1)} MB</span>
       </div>
     </div>
   )
@@ -399,7 +400,7 @@ const inDraft = (d: Draft): string => {
 }
 
 function PickChannel({ state, busy, cancel, pick }: { state: OutreachState; busy: boolean; cancel(): void; pick(channel: string): void }) {
-  const all = Object.values(CHANNELS).filter((i) => takesVideo(i) && isReady(state, i.id))
+  const all = channelsIn(state.connections).filter((i) => takesVideo(i) && isReady(state, i.id))
   const ready = all.filter((i) => i.signIn === 'none' || state.connections.some((c) => c.channel === i.id && isSetUp(c)))
   const [id, setId] = useState((ready[0] ?? all[0])?.id)
   const options = (l: ChannelInfo[]) => l.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)

@@ -17,14 +17,7 @@ export default {
   group: 'video',
   signIn: 'token',
   fields: [{ key: 'token', label: 'Access token', help: 'From your own app on developer.vimeo.com', secret: true }],
-  setup: /* @__PURE__ */ [
-    '1. Sign in to developer.vimeo.com/apps with the account the videos go to, and click “Create an app”.',
-    '2. Only with a free account: open the app, find “Upload Access” under “Permissions” and ask for it. Vimeo looks at that by hand, which can take five working days. Paid plans have it already.',
-    '3. In the app, go to “Generate Access Token” and choose “Authenticated (you)”.',
-    '4. Tick “Private”, “Upload” and “Edit”, and “Interact” to answer comments. Leave the others off.',
-    '5. Click “Generate”, copy the token and paste it here. Vimeo shows it only once.',
-    'Your video goes to Vimeo exactly as the file is, also with hidden data in it, such as the place a phone wrote into it.'
-  ].join('\n'),
+  setup: 'Your video goes to Vimeo exactly as the file is, also with hidden data in it, such as the place a phone wrote into it.',
   setupUrl: 'https://developer.vimeo.com/apps',
   can: abilities('Vimeo', {
     comments: direct([], 'Comments on your newest 100 videos. Where there are many, older ones can be missed.'),
@@ -34,6 +27,7 @@ export default {
   level: 'approval',
   why: 'Vimeo counts comments and uploads by bots as spam, so you approve every single one. Vimeo also wants a label on videos that look real but were altered or made with AI: a real person saying or doing something they didn’t, changed footage of a real event or place, or a lifelike scene that never happened. A cloned voice counts, too. The label is a checkbox on Vimeo itself, so such a video goes up for “Only you” first. “Everybody with the link” needs a paid plan.',
   ai: { how: 'text' },
+  cost: { tag: 'free', price: 'Free, but on a free account you have to ask Vimeo for upload access first.', checked: '28 December 2026' },
   max: { reply: { body: 2_000, ours: true }, video: { title: 128, body: 5_000 } },
   format: 'plain',
   options: [

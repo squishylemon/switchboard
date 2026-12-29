@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Hourglass } from 'lucide-react'
 import type { Continuing } from '../../../shared/types'
+import { fmtDate, fmtTime, fmtWeekday } from '../../../shared/format'
 import { api } from '../api'
 import { useApp } from '../state'
 import { fmtReset, own } from '../util'
@@ -12,13 +13,12 @@ export const upper = (s: string) => s[0].toUpperCase() + s.slice(1)
 
 /** "at 14:20", "tomorrow at 01:10", "on Sunday at 19:56", and with the date when that's a week away or more. */
 export function atTime(at: number, now: number): string {
-  const d = new Date(at)
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const time = fmtTime(at)
   const midnight = (t: number) => new Date(t).setHours(0, 0, 0, 0)
   const days = Math.round((midnight(at) - midnight(now)) / 86_400_000)
   if (days <= 0) return `at ${time}`
   if (days === 1) return `tomorrow at ${time}`
-  return `on ${d.toLocaleDateString('en-GB', days < 7 ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' })} at ${time}`
+  return `on ${days < 7 ? fmtWeekday(at) : fmtDate(at, { weekday: 'long', month: 'long' })} at ${time}`
 }
 
 /** How long that is, in the two largest units. Only the last minute counts seconds. */
@@ -34,7 +34,7 @@ export function timeLeft(ms: number): string {
 export const busyText = (c: Continuing, now: number): string => `Servers are busy, trying again ${c.at > now ? atTime(c.at, now) : 'in a moment'}`
 
 /** For a tooltip: what it waits for, and until when. */
-export const waitsFor = (c: Continuing): string => c.limit === 'busy' ? `${busyText(c, Date.now())}.` : `Waiting for the ${nameOf(c.limit)} to reset. Claude continues ${c.at > Date.now() ? atTime(c.at, Date.now()) : 'in a moment'}.`
+export const waitsFor = (c: Continuing): string => c.limit === 'busy' ? `${busyText(c, Date.now())}.` : c.limit === 'closed' ? 'Switchboard was closed in the middle of this. Claude continues in a moment.' : `Waiting for the ${nameOf(c.limit)} to reset. Claude continues ${c.at > Date.now() ? atTime(c.at, Date.now()) : 'in a moment'}.`
 
 /** The same in a few words, for a small space. */
 export const waitsUntil = (c: Continuing): string => (c.at > Date.now() ? `${c.limit === 'busy' ? 'Servers busy, next try' : 'Limit until'} ${fmtReset(c.at)}` : 'Continues in a moment')
@@ -73,7 +73,7 @@ export function ContinueCard({ sessionId }: { sessionId: string }) {
       <Hourglass size={16} aria-hidden />
       <div className="continuing-text">
         <p className="continuing-head" role="status">
-          {c.limit === 'busy' ? 'Anthropic’s servers are busy' : <>{upper(nameOf(c.limit))} {c.tries ? 'still ' : ''}reached{account ? ` on ${account}` : ''}</>}
+          {c.limit === 'busy' ? 'Anthropic’s servers are busy' : c.limit === 'closed' ? 'Switchboard was closed in the middle of this' : <>{upper(nameOf(c.limit))} {c.tries ? 'still ' : ''}reached{account ? ` on ${account}` : ''}</>}
         </p>
         <p>
           {left > 0 ? (

@@ -1,5 +1,8 @@
 /** The time of year the office decorates for, by the PC's own calendar. */
 export type Season = 'christmas' | 'halloween' | 'easter'
+/** By the calendar, always the same one, or none at all. */
+export type SeasonChoice = 'auto' | Season | 'none'
+export const SEASON_CHOICES: SeasonChoice[] = ['auto', 'christmas', 'halloween', 'easter', 'none']
 
 /** Easter Sunday of a year in the Gregorian calendar (the Meeus/Jones/Butcher method). `month` counts from 1. */
 export function easterOf(year: number): { month: number; day: number } {
@@ -19,7 +22,8 @@ export function easterOf(year: number): { month: number; day: number } {
 const dayNumber = (y: number, month: number, day: number): number => Date.UTC(y, month - 1, day) / 86_400_000
 
 /** What the office is decorated for on a day, by local date; both ends count. */
-export function seasonOf(d: Date): Season | null {
+export function seasonOf(d: Date, choice: SeasonChoice = 'auto'): Season | null {
+  if (choice !== 'auto') return choice === 'none' ? null : choice
   const [y, month, day] = [d.getFullYear(), d.getMonth() + 1, d.getDate()]
   // 1 December to 6 January
   if (month === 12 || (month === 1 && day <= 6)) return 'christmas'

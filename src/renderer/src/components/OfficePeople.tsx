@@ -2,11 +2,13 @@
 // it, and hiring.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  applicantAnswer, askOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, payFor, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
+  applicantAnswer, askOf, birthdayOf, BUILDINGS, CAR, CLAUDES_SHARE, CLAUDES_THINGS, claudesSpare, claudesWants, fairRate, hireCost, levelOf, MANAGER, modelOf, moodOf, nextWant, NO_MODS, payFor, RATE_MAX, RATE_MIN, reserveOf, rollCandidate, ROLE, ROLES, TRAITS, workspaceOf,
   type Award, type Candidate, type Feedback, type HairStyle, type Hat, type Job, type Live, type LookSpec, type OfficeState, type Outfit, type Own, type RoleId, type Thought, type Trait, type Want, type Worker
 } from '../../../shared/office'
 import { LEGENDS, type Legend } from '../../../shared/legends'
+import { RULE } from '../../../shared/staff'
 import { EFFORT_LABEL, type Effort } from '../../../shared/types'
+import { fmtAmount, fmtDate, fmtNumber, fmtTime, fmtWeekday } from '../../../shared/format'
 import { api } from '../api'
 import { drawPiece } from '../office/desk'
 import { fill, HIRING, RAISE, type Manner } from '../office/lines'
@@ -17,10 +19,12 @@ import { useApp } from '../state'
 import { fmtDuration } from '../turns'
 import { fmtRel } from '../util'
 import { Markdown } from './Markdown'
+import { HireHelper } from './OfficeHelper'
 import { GiftsTab, hasGifts, waitingFor } from './OfficeGifts'
 import { useOffice } from './officePanels'
+import { FormerList, HireHint, StaffNote, StaysPin } from './OfficeStaff'
 import { CarStage, Cup, extrasOf, PieceGallery, Tabs } from './OfficeShops'
-import { Btn, CarPic, DeskCam, Face, Figure, Ico, levelColor, lookOf, Meter, Pic, Pick, Stepper, Sure, titleOf, useNow } from './OfficeUi'
+import { Btn, CarPic, DeskCam, Face, Figure, Ico, levelColor, lookOf, Meter, Pic, Pick, Stepper, Sure, titleOf, tooDear, useNow } from './OfficeUi'
 
 export type PersonTab = 'now' | 'thoughts' | 'jobs' | 'pay' | 'about' | 'presents'
 
@@ -28,12 +32,12 @@ export type PersonTab = 'now' | 'thoughts' | 'jobs' | 'pay' | 'about' | 'present
 const here = (): string => useApp.getState().officeId ?? ''
 
 export const oops = (e: unknown): void => useApp.getState().showToast((e as Error).message)
-/** "5m ago", or a date without "ago". Some languages put the day first ("17 Dec"), so only fmtRel's own units count. */
+/** "5m ago", or a date without "ago". The day can come first ("17 Dec"), so only fmtRel's own units count. */
 export const ago = (t: number): string => {
   const when = fmtRel(t)
   return when === 'now' ? 'just now' : /^\d+[mhd]$/.test(when) ? `${when} ago` : when
 }
-const clock = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+const clock = (t: number): string => fmtTime(t, true)
 const say = (v: number, list: [number, string][]): string => (list.find(([max]) => v < max) ?? list[list.length - 1])[1]
 export const nameOf = (id: string, s: OfficeState): string => (id === MANAGER ? 'Claude' : s.workers.find((w) => w.id === id)?.name ?? 'Somebody')
 
@@ -73,10 +77,12 @@ export function PersonPanel(p: PersonProps) {
           {legend && <div className="o-legend-title">{legend.title}</div>}
           {w && <div className="o-dim">{w.traits.map((t) => TRAITS[t]).join(', ')}</div>}
           <button className="o-link" onClick={() => open({ kind: 'portfolio', id })}>{boss ? 'What Claude has made' : 'Open the portfolio'}</button>
+          {w && <StaysPin w={w} state={state} />}
         </div>
       </div>
       <Tabs label={nameOf(id, state)} value={tab} all={tabs} onPick={onTab} />
       <div className="o-scroll" role="tabpanel">
+        {w && <StaffNote w={w} state={state} />}
         {tab === 'now' ? <Now {...p} w={w} /> : tab === 'thoughts' ? <Thoughts id={id} name={nameOf(id, state)} at={p.live.thoughtAt} papers={papers} /> : tab === 'jobs' ? <PersonJobs {...p} /> : tab === 'presents' ? <GiftsTab key={id} state={state} id={id} name={nameOf(id, state)} /> : tab === 'pay' && boss ? <ClaudesPay state={state} /> : tab === 'about' && boss ? <ClaudesThings state={state} /> : tab === 'pay' && w ? <Pay w={w} state={state} /> : w ? <About w={w} state={state} working={p.live.working} /> : null}
       </div>
     </>
@@ -99,7 +105,7 @@ function Now({ id, state, live, doing, sim, width, onJob, w }: PersonProps & { w
         {live.working ? (
           <p>
             {job ? <button className="o-link" onClick={() => onJob(job.id)}>{job.title}</button> : live.job || (id === MANAGER ? 'Your message' : '')}
-            <span className="o-dim"> for {fmtDuration(now - live.since)}{live.tokens ? `, ${amountText(live.tokens)} tokens` : ''}</span>
+            <span className="o-dim"> for {fmtDuration(now - live.since)}{live.tokens ? `, ${fmtAmount(live.tokens)} tokens` : ''}</span>
           </p>
         ) : last ? (
           <p>
@@ -210,6 +216,7 @@ function RaiseTalk({ w, state }: { w: Worker; state: OfficeState }) {
         </>
       )}
       <Btn look="bad" disabled={busy} onClick={() => answer('refuse')}>Say no</Btn>
+      {state.staff.raises === 'off' && <Btn disabled={busy} title="Pay this, and decide fair raises by themselves from now on. You can change it under Studio, By itself." onClick={() => void answer('accept').then(() => api.office.staff(office, 'rules', { raises: 'auto' })).catch(oops)}>Pay it, and always do this</Btn>}
     </section>
   )
 }
@@ -302,8 +309,8 @@ function ClaudesThings({ state }: { state: OfficeState }) {
   )
 }
 
-export const awardText = (a: Award): string => [`${a.changes.toLocaleString()} ${a.changes === 1 ? 'line' : 'lines'}`, a.applause ? `${a.applause} × applause` : '', `${amountText(a.tokens)} tokens`].filter(Boolean).join(', ')
-export const awardTime = (at: number): string => new Date(at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+export const awardText = (a: Award): string => [`${fmtNumber(a.changes)} ${a.changes === 1 ? 'line' : 'lines'}`, a.applause ? `${a.applause} × applause` : '', `${fmtAmount(a.tokens)} tokens`].filter(Boolean).join(', ')
+export const awardTime = (at: number): string => `${fmtDate(at, { weekday: 'short' })}, ${fmtTime(at)}`
 
 function Pay({ w, state }: { w: Worker; state: OfficeState }) {
   const fair = fairRate(w)
@@ -501,7 +508,7 @@ function PersonJobs({ id, state, onJob }: PersonProps) {
     return (
       <>
         <p>{busy.length ? `Looking after ${busy.length} ${busy.length === 1 ? 'conversation' : 'conversations'} right now.` : 'Nothing on the desk right now.'}</p>
-        <p className="o-dim">{amountText(state.manager.tokens)} tokens and {state.manager.jobs} {state.manager.jobs === 1 ? 'message' : 'messages'} so far. The jobs Claude handed out are on the job board.</p>
+        <p className="o-dim">{fmtAmount(state.manager.tokens)} tokens and {state.manager.jobs} {state.manager.jobs === 1 ? 'message' : 'messages'} so far. The jobs Claude handed out are on the job board.</p>
         <JobList jobs={state.jobs} state={state} onJob={onJob} />
       </>
     )
@@ -524,7 +531,7 @@ export function JobList({ jobs, state, onJob, most = 80 }: { jobs: Job[]; state:
             <Face look={lookOf(j.worker, state)} />
             <span className="o-job">
               <b>{j.title}</b>
-              <span className="o-dim">{j.who}, {j.status === 'running' ? `for ${fmtDuration(Date.now() - j.startedAt)}` : ago(j.endedAt ?? j.startedAt)}, {amountText(j.tokens)} tokens</span>
+              <span className="o-dim">{j.who}, {j.status === 'running' ? `for ${fmtDuration(Date.now() - j.startedAt)}` : ago(j.endedAt ?? j.startedAt)}, {fmtAmount(j.tokens)} tokens</span>
             </span>
             <span className={`o-stamp ${j.status}`}>{j.verdict === 'applause' ? 'Applauded' : STATUS[j.status]}</span>
           </button>
@@ -554,9 +561,9 @@ export function JobPanel({ id, state, live, sim, onPerson }: { id: string; state
         {w ? <button className="o-link" onClick={() => onPerson(j.worker)}>{j.who}</button> : j.who}, <span className={`o-stamp ${j.status}`}>{STATUS[j.status]}</span>
       </p>
       <dl className="o-facts">
-        <dt>Started</dt><dd>{new Date(j.startedAt).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}{j.rounds > 1 ? `, picked up ${j.rounds} times` : ''}</dd>
+        <dt>Started</dt><dd>{fmtWeekday(j.startedAt, 'short')} {fmtTime(j.startedAt)}{j.rounds > 1 ? `, picked up ${j.rounds} times` : ''}</dd>
         <dt>{j.endedAt ? 'Took' : 'At it for'}</dt><dd>{fmtDuration((j.endedAt ?? Date.now()) - j.startedAt)}</dd>
-        <dt>Wages</dt><dd>{amountText(j.tokens)} tokens</dd>
+        <dt>Wages</dt><dd>{fmtAmount(j.tokens)} tokens</dd>
         <dt>Steps</dt><dd>{j.tools}{j.errors ? `, ${j.errors} went wrong` : ''}</dd>
       </dl>
       {known && <Btn icon="chat" onClick={() => { useApp.getState().setView('chat'); void useApp.getState().openSession(j.sessionId) }}>Open the conversation</Btn>}
@@ -625,12 +632,13 @@ function About({ w, state, working }: { w: Worker; state: OfficeState; working: 
   const change = (patch: Parameters<typeof api.office.worker>[2]) => api.office.worker(state.id, w.id, patch).catch(oops)
   const facts: [string, string][] = [
     ['Jobs', `${w.jobs} done${w.failed ? `, ${w.failed} failed` : ''}`],
-    ['Files', `${w.files} changed, +${w.added.toLocaleString()} −${w.removed.toLocaleString()} lines`],
-    ['Steps', `${w.tools.toLocaleString()}${w.errors ? `, ${w.errors} went wrong` : ''}`],
-    ['Thoughts', w.thoughts.toLocaleString()],
+    ['Files', `${w.files} changed, +${fmtNumber(w.added)} −${fmtNumber(w.removed)} lines`],
+    ['Steps', `${fmtNumber(w.tools)}${w.errors ? `, ${w.errors} went wrong` : ''}`],
+    ['Thoughts', fmtNumber(w.thoughts)],
     ['At work', w.workMs ? fmtDuration(w.workMs) : 'not yet'],
-    ['Used', `${amountText(w.tokens)} tokens`],
-    ['Hired', new Date(w.hiredAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })]
+    ['Used', `${fmtAmount(w.tokens)} tokens`],
+    ['Hired', fmtDate(w.hiredAt, { month: 'long', year: true })],
+    ['Birthday', fmtDate(new Date(`2028-${birthdayOf(w.id)}T12:00`).getTime(), { month: 'long' })]
   ]
   const legend = legendOf(w)
   const extras = extrasOf(w.car)
@@ -686,7 +694,7 @@ function About({ w, state, working }: { w: Worker; state: OfficeState; working: 
         </div>
         {looks && <LookEditor look={w.look} onChange={(look) => change({ look })} />}
       </section>
-      <Sure ask={`Let ${w.name} go? Their papers and what you taught them go too.`} yes={`Let ${w.name} go`} onYes={() => api.office.letGo(state.id, w.id).catch(oops)} disabled={working}>
+      <Sure ask={`Let ${w.name} go? You can ask them back for ${RULE.formerDays} days, under Hire.`} yes={`Let ${w.name} go`} onYes={() => api.office.letGo(state.id, w.id).catch(oops)} disabled={working}>
         {(ask) => <Btn look="bad" disabled={working} title={working ? `${w.name} is in the middle of a job` : undefined} onClick={ask}>Let {w.name} go…</Btn>}
       </Sure>
       {state.workers.length === 1 && <p className="o-dim">{w.name} is the only one here. Without a team, Claude does the work alone.</p>}
@@ -764,6 +772,8 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
   const desk = state.items.some((i) => i.item === 'desk' && !i.worker)
   const cost = hireCost(state)
   const price = cost.fee + cost.desk
+  // Whoever comes first can go on debt.
+  const dear = tooDear(state, price, !state.workers.length)
   const ask = askOf(c)
   const talk = talks[c.seed] ?? { wants: ask, offer: ask, said: lineOf(withNumber(HIRING.ask[mannerOf(c)]), c.seed, ask), note: '', gone: false }
   const put = (patch: Partial<Talk>) => setTalks({ ...talks, [c.seed]: { ...talk, ...patch } })
@@ -788,11 +798,14 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
       <div className="o-scroll">
         <p>The {b.name.toLowerCase()} is full: it has room for {b.staff} people.{state.tier < BUILDINGS.length - 1 ? ' Move to a bigger building to hire more.' : ' There’s no bigger one, so somebody would have to go first.'}</p>
         {state.tier < BUILDINGS.length - 1 && <Btn icon="home" onClick={onShop}>Look at bigger buildings</Btn>}
+        <FormerList state={state} />
+        {state.founded > 0 && <HireHelper state={state} />}
       </div>
     )
   }
   return (
     <div className="o-scroll">
+      <HireHint state={state} onRole={(r) => { setRole(r); setWhich(0); setName(null) }} />
       {!state.hired && <p className="o-gift"><Ico name="hire" /> <span><b>Your first hire is free</b>, and so is their desk. You only pay the salary.</span></p>}
       <section>
         <h3 className="o-text">Main skill</h3>
@@ -846,11 +859,13 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
       <div className="o-foot">
         {talk.gone ? <Btn icon="dice" onClick={() => others(0)}>See others</Btn> : (
           <>
-            <Btn look="go" icon="hire" disabled={busy || state.funds < price} onClick={offer}>{talk.offer < talk.wants ? `Offer ${amountText(talk.offer)} a day` : `Hire for ${amountText(talk.offer)} a day`}</Btn>
-            {state.funds < price ? <span className="o-bad">Hiring costs {amountText(price)}, and there’s only {amountText(state.funds)} in the safe.</span> : <span className="o-dim">{!price ? (state.hired ? 'No other costs.' : 'The hire itself is free.') : `Plus ${amountText(price)} once${cost.desk ? ', with a new desk' : desk ? '. A desk is free' : ''}.`}</span>}
+            <Btn look="go" icon="hire" disabled={busy || !!dear} onClick={offer}>{talk.offer < talk.wants ? `Offer ${amountText(talk.offer)} a day` : `Hire for ${amountText(talk.offer)} a day`}</Btn>
+            {dear ? <span className="o-bad">Hiring costs {amountText(price)}. {dear}</span> : <span className="o-dim">{!price ? (state.hired ? 'No other costs.' : 'The hire itself is free.') : `Plus ${amountText(price)} once${cost.desk ? ', with a new desk' : desk ? '. A desk is free' : ''}.`}</span>}
           </>
         )}
       </div>
+      <FormerList state={state} />
+      <HireHelper state={state} />
     </div>
   )
 }

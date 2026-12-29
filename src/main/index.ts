@@ -1,36 +1,51 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron'
-import { basename, dirname, join } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, session, shell, type IpcMainInvokeEvent } from 'electron'
+import { basename, dirname, isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { APP_ID, APP_NAME, LITE } from '../shared/edition'
 import { OUTSIDE, toolSummary } from '../shared/tools'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { connectorLabel, toolLabel } from '../shared/connectors'
 import type { Candidate, NotesAsk } from '../shared/office'
-import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type EditAction, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type TaskShell, type Settings } from '../shared/types'
+import { DEFAULT_MODELS, NEWEST_MODELS, type ConnectorInput, type EditAction, type Effort, type ModelOption, type PermissionDecision, type ProjectInput, type SendRequest, type SessionPrefs, type TaskShell } from '../shared/types'
 import { AccountManager } from './accounts'
 import { endAllProcesses } from './cli'
 import { emit } from './events'
 import { Extensions } from './extensions'
+import { standIn } from './lab'
 import { allLogs, log } from './log'
+import { dropLogins } from './logins'
 import { isOutside } from './outside'
+import { inFolder, samePage, toOpen } from './page'
 import { claudeVersion, dataDir, findClaude } from './paths'
 import semver from 'semver'
 import { Installer, updateClaude } from './installer'
 import { clearMcpConfigFiles } from './mcp'
 import { lineCounts, pruneMediaCache, registerMediaScheme, serveMedia } from './media'
+import { showQuietly, startedByAgent, toFront } from './front'
 import { endOwnWork, ownText, setOwnWork } from './ownWork'
 import { assignProject, listProjects, removeProject, saveProject } from './projects'
 import { NoOffice } from './noOffice'
 import type { Office } from './office'
 import { Offices } from './offices'
+import { Network } from './network'
+import { Ports } from './ports'
+import type { NetworkPatch } from '../shared/network'
+import { cleanFormats, fmtDate, setFormats } from '../shared/format'
+import { SEASON_CHOICES } from '../shared/season'
 import { OUTREACH_TASKS, type OutreachTask } from '../shared/outreach'
+import { Boards } from './board'
+import { BoardTools } from './board/tools'
 import { Outreach } from './outreach'
 import { OutreachAgents } from './outreach/agents'
 import { SessionRunner } from './runner'
 import { listSessions, loadAgentTranscript, loadTranscript } from './sessions'
 import { openSplash } from './splash'
-import { applySpelling, edit, learnNames, learnWord, spelling, startSpelling, watchFields } from './spelling'
-import { store } from './store'
+import { applySpelling, edit, forgetWord, learnNames, learnWord, spelling, startSpelling, watchFields } from './spelling'
+import { readRegion, region } from './region'
+import { knownSettings } from './settings'
+import { defaults, store } from './store'
 import { shells } from './tasks'
+import { folderDecide, folderLook } from './trust'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
 import { startDictation, stopDictationHelper } from './dictation'
 import { Updater } from './updater'
@@ -43,7 +58,7 @@ import windowIcon from './assets/icon.png?asset'
 
 // Two at a time would overwrite each other's data. That goes for the two editions as well, because
 // they keep it in the same folder.
-const alone = app.requestSingleInstanceLock({ app: APP_NAME })
+const alone = app.requestSingleInstanceLock({ app: APP_NAME, byAgent: startedByAgent })
 if (!alone) {
   console.log(`Switchboard is already open with the data in ${dataDir()}. Set SWITCHBOARD_DATA_DIR to open another one with data of its own.`)
   app.exit()
@@ -65,7 +80,7 @@ const outdated = () => {
   const v = semver.coerce(claudeVer)
   return !!v && semver.lt(v, NEWEST_MODELS.since)
 }
-const appInfo = () => ({ claudePath, claudeVersion: claudeVer, claudeOutdated: outdated(), dataDir: dataDir(), platform: process.platform })
+const appInfo = () => ({ claudePath, claudeVersion: claudeVer, claudeOutdated: outdated(), dataDir: dataDir(), platform: process.platform, region: region() })
 
 function detectClaude(): void {
   claudePath = findClaude(store.data.settings.claudePath)
@@ -153,8 +168,23 @@ const outreach: Outreach | null = LITE ? null : new Outreach({
   }
 })
 const videos = LITE ? null : (outreach!.videos = new VideoShelf(new Videos(), outreach!))
-const offices: Offices | null = LITE ? null : new Offices(accounts, () => claudePath, new OutreachAgents(outreach!))
+const boards: Boards | null = LITE ? null : new Boards({
+  outreach: outreach!,
+  shut: (project) => (offices && network?.state(offices.ofProject(project)).level === 'none' ? 'The studio’s network rule is “No internet”, so nothing goes to GitHub until you change it.' : null)
+})
+const offices: Offices | null = LITE ? null : new Offices(accounts, () => claudePath, new OutreachAgents(outreach!), new BoardTools(boards!))
 runner.office = offices ?? new NoOffice()
+// These ask for LITE as well: without it, the build can’t tell that Lite never gets here, and keeps the code.
+const network = !LITE && offices && alone ? (offices.network = new Network(dataDir(), {
+  studioOf: (id) => offices.studioOf(id), whoIs: (id, input) => offices.whoIs(id, input), known: (office) => offices.at(office).net.hosts(),
+  running: () => runner.clis().map((c) => c.session), changed: (state) => { emit({ type: 'network', state }); boards!.wake() }, warn: (summary) => log({ kind: 'warn', summary })
+})) : null
+const ports = !LITE && offices ? new Ports() : null
+if (!LITE && offices) {
+  // Seen once while its shell still runs, a server is known to be Claude's from then on (see Ports.look).
+  let soon: NodeJS.Timeout | null = null
+  offices.onBackground = () => { soon ??= setTimeout(() => { soon = null; void ports!.look(runner.clis()).catch(() => { /* it's asked again when somebody looks */ }) }, 1500) }
+}
 runner.onOutside = (rt) => outreach?.session(rt)
 runner.onOwn = (id) => outreach?.own(id)
 const extensions = new Extensions(accounts, runner, () => claudePath)
@@ -177,7 +207,7 @@ function updateKeepAwake(working: boolean): void {
   } else if (!want && awakeBlocker !== null) {
     powerSaveBlocker.stop(awakeBlocker)
     awakeBlocker = null
-    log({ kind: 'info', summary: 'Nothing running; the computer can sleep again' })
+    log({ kind: 'info', summary: runner.runtimes().some((r) => r.pending.length) ? 'Waiting for your answer; the computer can sleep until then' : 'Nothing running; the computer can sleep again' })
   }
 }
 runner.onWorkingChange = updateKeepAwake
@@ -200,9 +230,7 @@ runner.onPermissionRequest = (pr, cwd) => {
   const done = () => activeNotes.delete(note)
   note.on('click', () => {
     done()
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+    toFront(win)
     emit({ type: 'focusSession', sessionId: pr.sessionId })
   })
   note.on('close', done)
@@ -215,19 +243,31 @@ let mainWindow: BrowserWindow | null = null
 /** False while an update installs before the window opens. */
 let opened = false
 
-app.on('second-instance', (_e, _argv, _cwd, other) => {
+app.on('second-instance', (_e, _argv, _cwd, data) => {
+  const other = data as { app?: string; byAgent?: boolean } | null
+  if (other?.byAgent) return
   if (closing) return void (openAgain = true)
   if (opened && !mainWindow) return createWindow(true)
   const win = opened ? mainWindow : BrowserWindow.getAllWindows().find((w) => w.isVisible())
   if (!win) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
-  const name = (other as { app?: string } | null)?.app
+  toFront(win)
+  const name = other?.app
   if (name && name !== APP_NAME) emit({ type: 'notice', text: `${name} uses the same accounts and sessions, so only one of the two can be open. Close ${APP_NAME} first.` })
 })
 
 let asking = false
+/** What the user chose last in the system's own window for files. */
+let picked: string | null = null
+/** Every session starts this program, so the page alone can't say which one it is: the user chose it in the system's window, or is asked. */
+async function mayRun(path: string): Promise<void> {
+  if (path === picked) return
+  if (!isAbsolute(path) || !existsSync(path) || !statSync(path).isFile()) throw new Error('There’s no such file. Give the whole path to claude, or use “Browse”.')
+  if (asking) throw new Error('Answer the other question first.')
+  asking = true
+  const { response } = await dialog.showMessageBox(mainWindow!, { type: 'question', title: APP_NAME, message: 'Start this program as Claude Code from now on?', detail: path, buttons: ['Use this program', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true }).finally(() => (asking = false))
+  if (response !== 0) throw new Error('The path to claude stays as it was.')
+}
+
 /** Open a page in the browser. `ask`: the link was in a text, so its words can say something else than its address. */
 async function openPage(win: BrowserWindow, url: string, ask: boolean): Promise<void> {
   const u = URL.parse(url)
@@ -242,6 +282,8 @@ async function openPage(win: BrowserWindow, url: string, ask: boolean): Promise<
   }
   await shell.openExternal(u.href)
 }
+
+const PAGE = standIn('ELECTRON_RENDERER_URL') ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href
 
 function createWindow(show: boolean): void {
   // No system title bar: the app draws its own top bar and the theme colours the window buttons.
@@ -289,13 +331,17 @@ function createWindow(show: boolean): void {
     videos?.stop()
   })
   mainWindow = win
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  void win.loadURL(PAGE)
 }
 
-function handle(channel: string, fn: (...args: any[]) => any): void {
-  ipcMain.handle(channel, async (_e, ...args) => {
+/** Only the page of the main window itself may ask, not a page in it or one it was led to. */
+const fromPage = ({ sender, senderFrame }: IpcMainInvokeEvent) => !!mainWindow && sender === mainWindow.webContents && senderFrame === sender.mainFrame && samePage(senderFrame.url, PAGE)
+
+/** `splash`: the small window that shows an update may ask this, too. */
+function handle(channel: string, fn: (...args: any[]) => any, splash = false): void {
+  ipcMain.handle(channel, async (e, ...args) => {
     try {
+      if (!fromPage(e) && !(splash && e.senderFrame === e.sender.mainFrame)) throw new Error('Only Switchboard’s own window can do that.')
       return { ok: true, value: await fn(...args) }
     } catch (err) {
       return { ok: false, error: (err as Error).message }
@@ -305,7 +351,7 @@ function handle(channel: string, fn: (...args: any[]) => any): void {
 
 /** An older version put a studio aside and a new one was founded since: only the user knows which one they want. */
 async function chooseStudios(offices: Offices): Promise<void> {
-  const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+  const day = (t: number) => fmtDate(t, { month: 'long', year: true })
   // On Windows, & underlines the next letter of a button.
   const label = (s: string) => (process.platform === 'win32' ? s.replaceAll('&', '&&') : s)
   const people = (n: number) => (n === 1 ? '1 person' : `${n} people`)
@@ -371,6 +417,8 @@ function registerOffice(offices: Offices): void {
   on('worker', (o, id: string, patch: Parameters<Office['changeWorker']>[1]) => o.changeWorker(id, patch))
   on('raise', (o, id: string, answer: 'accept' | 'refuse' | 'counter', offer?: number) => o.answerRaise(id, answer, offer))
   on('letGo', (o, id: string) => o.letGo(id))
+  on('helper', (o, what: unknown, raw?: unknown) => o.helper(what, raw))
+  on('staff', (o, what: unknown, a?: unknown, b?: unknown) => o.staffing(what, a, b))
   on('feedback', (o, id: string, kind: 'applause' | 'criticism', text: string, jobId: string | null, redo?: boolean) => o.feedback(id, kind, text, jobId, redo))
   on('forget', (o, id: string, feedbackId: string) => o.forget(id, feedbackId))
   on('thoughts', (o, id: string) => o.thoughtsOf(id))
@@ -410,6 +458,20 @@ function registerVideos(videos: VideoShelf): void {
   handle('videos:cancel', (id?: string) => videos.videos.cancel(id))
 }
 
+/** A project's milestones and issues. Claude has tools of its own (board/tools.ts); this is what the user does there. */
+function registerBoards(boards: Boards): void {
+  const on = (channel: string, fn: (b: ReturnType<Boards['at']>, ...args: any[]) => unknown) => handle(`board:${channel}`, (project: string, ...args: any[]) => fn(boards.at(project), ...args))
+  on('state', (b) => b.state())
+  on('offer', (b) => b.offer())
+  on('mode', (b, mode: Parameters<typeof b.setMode>[0], stamp?: string) => b.setMode(mode, String(stamp ?? '')))
+  on('owner', (b, own: boolean) => b.setOwner(own === true))
+  on('publish', (b, ids: unknown) => b.publish(ids === 'all' ? 'all' : Array.isArray(ids) ? ids.map(String) : []))
+  on('notSecurity', (b, id: string) => b.notSecurity(id))
+  on('set', (b, id: string, state: 'open' | 'closed') => b.setState(id, state))
+  on('take', (b, number: number) => b.take(Number(number)))
+  on('retry', (b) => b.retry())
+}
+
 /** A project's channels, comments and drafts; every call says which project. Nothing here gives a key back. */
 function registerOutreach(outreach: Outreach, offices: Offices): void {
   // The user starts Marketing or Support without writing a message: a new conversation in the project, for its team.
@@ -420,7 +482,7 @@ function registerOutreach(outreach: Outreach, offices: Offices): void {
     if (!offices.staffed(project, role)) throw new Error(`Hire a ${role === 'marketing' ? 'Marketer' : 'Support specialist'} for this project’s studio first.`)
     return runner.submit({ sessionId: null, cwd: how.cwd, model: how.model, effort: how.effort, permissionMode: how.permissionMode, accountId: how.accountId, fast: how.fast, text, attachments: [], projectId: project, office: true })
   })
-  handle('outreach:stop', (on: boolean) => outreach.stop(on === true))
+  handle('outreach:stop', (on: boolean) => outreach.stop(on === true).finally(() => boards?.wake()))
   handle('outreach:page', (channel: string) => outreach.page(channel))
   const on = (channel: string, fn: (o: ReturnType<Outreach['at']>, ...args: any[]) => unknown) => handle(`outreach:${channel}`, (project: string, ...args: any[]) => fn(outreach.at(project), ...args))
   on('state', (o) => o.state())
@@ -428,6 +490,9 @@ function registerOutreach(outreach: Outreach, offices: Offices): void {
   on('code', (o, id: string, code: string) => o.code(id, code))
   on('cancel', (o, id: string) => o.cancel(id))
   on('disconnect', (o, id: string) => o.disconnect(id))
+  on('service', (o, id: string, key: string) => o.connectService(id, key))
+  on('accounts', (o, id: string, accounts: string[]) => o.useAccounts(id, accounts))
+  on('dropService', (o, id: string) => o.disconnectService(id))
   on('startOver', (o) => o.startOver())
   on('read', (o, id: string) => o.read(id))
   on('handled', (o, item: string, done: boolean) => o.handled(item, done === true))
@@ -480,9 +545,15 @@ function registerIpc(): void {
   handle('cli:install', () => installer.run())
   handle('cli:update', () => runClaudeUpdate())
   handle('settings:get', () => store.data.settings)
-  handle('settings:set', (patch: Partial<Settings>) => {
+  handle('settings:set', async (raw: unknown) => {
+    const patch = knownSettings(raw, defaults().settings)
+    if (patch.claudePath && patch.claudePath !== store.data.settings.claudePath) await mayRun(patch.claudePath)
     const before = store.data.settings
+    if (patch.autoAllow) patch.autoAllow = { ...before.autoAllow, ...patch.autoAllow }
+    if (patch.voice) patch.voice = { ...before.voice, ...patch.voice }
     if (patch.officeMode !== 'separate' && patch.officeMode !== 'shared') delete patch.officeMode
+    if (!SEASON_CHOICES.includes(patch.officeSeason!)) delete patch.officeSeason
+    if (patch.formats) setFormats((patch.formats = cleanFormats(patch.formats)), region())
     store.data.settings = { ...before, ...patch }
     store.save()
     if (patch.claudePath !== undefined && patch.claudePath !== before.claudePath) detectClaude()
@@ -495,6 +566,7 @@ function registerIpc(): void {
     if (patch.autoUpdate !== undefined && patch.autoUpdate !== before.autoUpdate) updater.schedule()
     if (patch.autoUpdateClaude !== undefined && patch.autoUpdateClaude !== before.autoUpdateClaude) scheduleClaudeUpdates()
     if (patch.officeMode && patch.officeMode !== before.officeMode) offices?.modeChanged()
+    if (patch.officeSeason && patch.officeSeason !== before.officeSeason) offices?.seasonChanged()
     if ((patch.spellCheck ?? before.spellCheck) !== before.spellCheck || (patch.spellLanguage ?? before.spellLanguage) !== before.spellLanguage) applySpelling()
     if (patch.sharedDir !== undefined && patch.sharedDir !== before.sharedDir) {
       for (const a of accounts.accounts) accounts.prepare(a)
@@ -506,10 +578,10 @@ function registerIpc(): void {
   handle('spelling:get', () => spelling())
   handle('spelling:names', (names: string[]) => learnNames(Array.isArray(names) ? names : []))
   handle('models:list', () => models)
-  handle('update:state', () => updater.get())
+  handle('update:state', () => updater.get(), true)
   handle('update:check', () => updater.check())
   handle('update:install', () => updater.install())
-  handle('update:skip', () => updater.skip())
+  handle('update:skip', () => updater.skip(), true)
   handle('update:from', () => {
     const v = updatedFrom
     updatedFrom = null
@@ -531,7 +603,7 @@ function registerIpc(): void {
   handle('accounts:update', (id: string, patch: { label?: string; enabled?: boolean }) => accounts.update(id, patch))
   handle('accounts:move', (id: string, delta: number) => accounts.move(id, delta))
   handle('accounts:useReset', (id: string) => accounts.useReset(id))
-  handle('accounts:unlockReset', (id: string) => accounts.unlockReset(id))
+  handle('accounts:unlockReset', (id: string, sure?: boolean) => accounts.unlockReset(id, sure === true))
   handle('accounts:refresh', (id?: string) => (id ? accounts.refresh(id) : accounts.refreshAll()))
 
   handle('sessions:list', () => runner.sessions())
@@ -562,12 +634,15 @@ function registerIpc(): void {
   handle('projects:save', (id: string | null, input: ProjectInput) => saveProject(id, input))
   handle('projects:remove', async (id: string) => {
     removeProject(id)
+    await boards?.removed(id)
     await outreach?.removed(id)
     await videos?.removed(id)
   })
   handle('projects:assign', (sessionId: string, projectId: string) => assignProject(sessionId, projectId))
 
   handle('extensions:open', (accountId: string, cwd: string, sessionId?: string) => extensions.open(accountId, cwd, sessionId))
+  handle('folder:look', (cwd: string, sessionId?: string | null) => folderLook(String(cwd), sessionId ?? null))
+  handle('folder:decide', (cwd: string, ok: boolean, print: string) => folderDecide(String(cwd), ok, print))
   handle('extensions:close', () => extensions.close())
   handle('extensions:toggle', (name: string, on: boolean) => extensions.toggle(name, on))
   handle('extensions:signIn', (name: string) => extensions.signIn(name))
@@ -580,9 +655,10 @@ function registerIpc(): void {
   handle('extensions:addMarketplace', (source: string) => extensions.addMarketplace(source))
   handle('extensions:commands', (accountId: string | null, cwd: string) => extensions.commands(accountId, cwd))
 
-  if (offices) registerOffice(offices)
-  if (outreach && offices) registerOutreach(outreach, offices)
-  if (videos) registerVideos(videos)
+  if (!LITE && offices) registerOffice(offices)
+  if (!LITE && outreach && offices) registerOutreach(outreach, offices)
+  if (!LITE && boards) registerBoards(boards)
+  if (!LITE && videos) registerVideos(videos)
 
   handle('files:lineCounts', (paths: string[]) => lineCounts(paths))
   handle('log:list', () => allLogs())
@@ -590,19 +666,23 @@ function registerIpc(): void {
   handle('tasks:output', (id: string) => runner.tasks.output(id))
   handle('tasks:stop', (id: string) => runner.tasks.stop(id))
   handle('tasks:shells', (sessionId: string) => runner.tasks.shells(sessionId))
-  // These run what the user typed, so only the page of the main window itself may ask. The folder isn't its to say.
-  const byUser = (channel: string, fn: (...args: any[]) => unknown) => ipcMain.handle(channel, async (e, ...args) => {
-    try {
-      if (!mainWindow || e.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Only the main window can start a command.')
-      return { ok: true, value: await fn(...args) }
-    } catch (err) {
-      return { ok: false, error: (err as Error).message }
-    }
-  })
-  byUser('tasks:run', (sessionId: string, shell: TaskShell, command: string) => runner.tasks.run(sessionId, shell, command))
-  byUser('tasks:change', (id: string, command: string) => runner.tasks.change(id, command))
-  byUser('spelling:learn', (word: string) => learnWord(word))
-  byUser('edit:do', (action: EditAction, word?: string) => edit(mainWindow!.webContents, action, word))
+  if (!LITE && network && ports) {
+    handle('network:state', (office: string) => network.state(offices!.at(office).id))
+    handle('network:set', (office: string, patch: NetworkPatch) => network.set(offices!.at(office).id, patch))
+    handle('network:allow', (office: string, host: string, below: boolean) => network.set(offices!.at(office).id, { sites: [...network.state(office).sites, { host, below: below === true }] }))
+    handle('ports:look', () => ports.look(runner.clis()))
+    handle('ports:stop', (port: number, pid: number, born: number) => ports.stop(port, pid, born, runner.clis()))
+    handle('ports:settings', async () => {
+      const at = process.platform === 'win32' ? 'windowsdefender://network' : process.platform === 'darwin' ? 'x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall' : null
+      if (at) await shell.openExternal(at)
+      return !!at
+    })
+  }
+  handle('tasks:run', (sessionId: string, shell: TaskShell, command: string) => runner.tasks.run(sessionId, shell, command))
+  handle('tasks:change', (id: string, command: string) => runner.tasks.change(id, command))
+  handle('spelling:learn', (word: string) => learnWord(word))
+  handle('spelling:forget', (word: string) => forgetWord(word))
+  handle('edit:do', (action: EditAction, word?: string) => edit(mainWindow!.webContents, action, word))
   handle('dialog:folder', async (defaultPath?: string) => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const r = await dialog.showOpenDialog(win, {
@@ -614,12 +694,15 @@ function registerIpc(): void {
   handle('dialog:file', async () => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'] })
-    return r.canceled ? null : r.filePaths[0]
+    picked = r.canceled ? null : r.filePaths[0]
+    return picked
   })
   handle('shell:openPath', async (p: string) => {
+    const to = toOpen(p)
+    if ('error' in to) return to.error
     // What's in there comes from a stranger's report.
     const why = isOutside('', p) ? (outreach ? await outreach.shut(p) : 'This is a copy of a project for a stranger’s report. Only the full Switchboard can check whether it’s safe to open.') : null
-    return why ?? shell.openPath(p)
+    return why ?? shell.openPath(to.path)
   })
 
   // Window chrome follows the theme: the window buttons' colours and the background shown while loading.
@@ -655,10 +738,21 @@ function registerIpc(): void {
 let updatedFrom: string | null = null
 const ranBefore = store.data.lastVersion ?? (store.isNew ? app.getVersion() : '')
 if (!semver.valid(ranBefore) || semver.gt(app.getVersion(), ranBefore)) updatedFrom = ranBefore
+/** The installer started it, after a while in which the user may have gone on with something else. */
+const justUpdated = process.argv.includes('--updated') || (updatedFrom !== null && store.data.updateTried?.version === app.getVersion())
 
 app.whenReady().then(async () => {
   if (!alone) return
+  setFormats(store.data.settings.formats, region())
+  void readRegion().then((r) => { setFormats(store.data.settings.formats, r); emit({ type: 'info', info: appInfo() }) })
   registerIpc()
+  // Electron says yes to everything a page asks for: camera, microphone, where the computer is. The page only copies.
+  const copies = (what: string) => what === 'clipboard-sanitized-write' || what === 'fullscreen'
+  session.defaultSession.setPermissionRequestHandler((_w, what, done) => done(copies(what)))
+  session.defaultSession.setPermissionCheckHandler((_w, what) => copies(what))
+  // A page from a file may read every other file. Ours only needs the ones it was built with; pictures come as sb-media.
+  const built = pathToFileURL(join(__dirname, '../renderer/')).href
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (d, done) => done({ cancel: !inFolder(d.url, built) }))
   serveMedia()
   startSpelling()
   // A newer version installs before the window opens. The window loads in the meantime, so looking for
@@ -670,10 +764,16 @@ app.whenReady().then(async () => {
   createWindow(false)
   if (await updating) return
   opened = true
-  mainWindow?.show()
-  if (offices) void chooseStudios(offices)
+  const quiet = startedByAgent || justUpdated || updater.leftAlone
+  if (mainWindow) quiet ? showQuietly(mainWindow) : mainWindow.show()
+  // A question would come to the front as well, so it waits until they're here.
+  if (!LITE && offices) {
+    if (quiet && mainWindow && !mainWindow.isFocused()) mainWindow.once('focus', () => void chooseStudios(offices))
+    else void chooseStudios(offices)
+  }
   store.data.lastVersion = app.getVersion()
   store.save()
+  dropLogins(24 * 60 * 60_000)
   void accounts.finishRemoving()
   for (const a of accounts.accounts) {
     try {
@@ -689,6 +789,7 @@ app.whenReady().then(async () => {
   updateKeepAwake(runner.anyWorking())
   setTimeout(() => runner.startContinuing(), 10_000)
   void outreach?.start()
+  void boards?.start()
   videos?.start()
   watchThemes()
   updater.schedule()
@@ -703,9 +804,11 @@ app.on('before-quit', () => {
   stopDictationHelper()
   extensions.stop()
   offices?.stop()
+  boards?.end()
   outreach?.end()
   videos?.stop(true)
   runner.shutdown()
+  network?.stop()
   store.flush()
 })
 
@@ -720,6 +823,7 @@ app.on('will-quit', (e) => {
   void Promise.race([endAllProcesses(shells(dataDir()).bash), new Promise((r) => setTimeout(r, 10_000))])
     .catch((err) => log({ kind: 'error', summary: `Closing: ${(err as Error).message}` }))
     .then(() => {
+      dropLogins()
       store.flush()
       if (openAgain) app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined)
     })

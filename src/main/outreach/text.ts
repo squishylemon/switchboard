@@ -1,7 +1,7 @@
 // Text that comes in from outside or goes out of here: made readable on the way in, checked on the way out.
 import type { Untrusted } from '../../shared/outreach'
-import { JOINS } from '../../shared/unseen'
-import { hideSecrets } from '../officeNet'
+import { JOINS } from '../../shared/unseen.ts'
+import { hideSecrets } from '../officeNet.ts'
 
 /**
  * Without the characters nobody can see: control characters, ones that turn the reading direction

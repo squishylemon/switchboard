@@ -1,7 +1,8 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, Pause, Play, Trash2, X } from 'lucide-react'
 import type { LogEntry } from '../../../shared/types'
-import { useApp } from '../state'
+import { fmtTime } from '../../../shared/format'
+import { useApp, useFormats } from '../state'
 import { accountColor } from '../util'
 
 const KIND_LABEL: Record<LogEntry['kind'], string> = {
@@ -28,10 +29,11 @@ function pretty(raw?: string): string {
 const PAGE = 250
 
 const Row = memo(function Row({ e, open, account, onToggle }: { e: LogEntry; open: boolean; account: string; onToggle: (id: number) => void }) {
+  useFormats()
   return (
     <div className={`log-row k-${e.kind} ${open ? 'open' : ''}`}>
       <button className="log-line" onClick={() => onToggle(e.id)} disabled={!e.raw}>
-        <span className="log-time">{new Date(e.ts).toLocaleTimeString(undefined, { hour12: false })}</span>
+        <span className="log-time">{fmtTime(e.ts, true)}</span>
         <span className="log-kind">{KIND_LABEL[e.kind]}</span>
         {e.accountId && (
           <span className="log-acct" title={account}>

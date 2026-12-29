@@ -4,12 +4,15 @@ import type {
 } from '../../shared/types'
 import { DEFAULT_MODELS, NEWEST_MODELS } from '../../shared/types'
 import { APP_NAME, LITE } from '../../shared/edition'
+import { formatsKey, setFormats } from '../../shared/format'
 import { officeOf, type Live, type OfficeList, type OfficeState, type RoleId } from '../../shared/office'
+import type { BoardState } from '../../shared/board'
 import { OUTREACH_TASKS, type OutreachState, type OutreachTask } from '../../shared/outreach'
 import { projectFinder } from '../../shared/projects'
 import { api } from './api'
 import type { PendingAttachment } from './attachments'
 import { newChanges } from './changelog'
+import { folderAsked } from './components/FolderAsk'
 import { maxUsage } from './util'
 import type { ThemeData } from './theme'
 import { speak, stopSpeaking } from './voice'
@@ -33,7 +36,7 @@ export const NEW_SESSION = '__new'
 export const newInProject = (projectId: string) => `${NEW_SESSION}:${projectId}`
 
 /** How sessions are shown: the conversation, one session as a room, or everything as the studio's office. Lite only has the first. */
-export type View = 'chat' | 'room' | 'office'
+export type View = 'chat' | 'office'
 
 export type SettingsTab = 'accounts' | 'usage' | 'permissions' | 'extensions' | 'channels' | 'themes' | 'general'
 
@@ -94,6 +97,8 @@ interface State {
   projectDialog: { id: string | null; for?: string; folder?: string } | null
   /** Marketing and Support, by project. Empty in Lite. */
   outreach: Record<string, OutreachState>
+  /** By project, once somebody looked at it. */
+  boards: Record<string, BoardState>
   /** The Marketing & support window: whose, which page, and what's picked in the outbox. */
   outreachPage: { project: string; tab: OutreachTab; draft?: string; /** The storyboard being changed, or 'new'. */ video?: string } | null
   /** The office opens the page to hire somebody with this main skill. */
@@ -186,6 +191,7 @@ export const useApp = create<State>((set, get) => ({
   draftProject: undefined,
   projectDialog: null,
   outreach: {},
+  boards: {},
   outreachPage: null,
   hiring: null,
   draftCwd: '',
@@ -334,6 +340,8 @@ export const useApp = create<State>((set, get) => ({
     const page = id ? null : s.projectPage
     const prefs = s.prefsFor(id ?? (page ? newInProject(page) : NEW_SESSION))
     const cwd = id ? s.sessions.find((x) => x.id === id)?.cwd || s.draftCwd : page ? projectFolder(s, page) : s.draftCwd
+    // Into a turn that's running, nothing new starts.
+    if (!target?.interject) await folderAsked(cwd, id, prefs.permissionMode)
     stopSpeaking()
     try {
       const sessionId = await api.send({
@@ -361,10 +369,13 @@ export const useApp = create<State>((set, get) => ({
     }
   },
 
+  // __LITE__ and not LITE, here and further down: through LITE, the lists of shared/office.ts stay in Lite’s build.
   async startOutreach(project, task) {
+    if (__LITE__) return
     const s = get()
     const prefs = s.prefsFor(newInProject(project))
     const cwd = projectFolder(s, project)
+    await folderAsked(cwd, null, prefs.permissionMode)
     try {
       const { model, effort, permissionMode, accountId } = prefs
       const sessionId = await api.outreach.start(project, task, { cwd, model, effort, permissionMode, accountId, fast: prefs.fast && supportsFast(s.models, model) })
@@ -387,6 +398,7 @@ export const useApp = create<State>((set, get) => ({
     set({ settingsOpen: false, outreachPage: { project, draft, tab: tab ?? (!waits.drafts && waits.reports ? 'reports' : o && !o.connections.length && !o.drafts.length ? 'channels' : 'outbox') } })
   },
   hireFor(project, role) {
+    if (__LITE__) return
     const s = get()
     // A project's page covers the office. A new session in the project shows it, and the right studio.
     const stay = !s.projectPage && (!s.offices || s.officeId === officeOf(s.offices, null, project))
@@ -433,7 +445,7 @@ function followOffice(s: State): void {
     .then(([office, officeLive]) => { if (useApp.getState().officeId === id) useApp.setState({ office, officeLive }) })
     .catch((e) => s.showToast((e as Error).message))
 }
-if (!LITE) {
+if (!__LITE__) {
   useApp.subscribe((s, was) => {
     const same = (['offices', 'activeId', 'projectPage', 'draftProject', 'draftCwd', 'projects', 'sessionProjects', 'sessions'] as const).every((k) => s[k] === was[k])
     if (!same) followOffice(s)
@@ -595,6 +607,9 @@ function handleEvent(ev: MainEvent): void {
     case 'outreach':
       set((s) => ({ outreach: { ...s.outreach, [ev.state.project]: ev.state } }))
       break
+    case 'board':
+      set((s) => ({ boards: { ...s.boards, [ev.state.project]: ev.state } }))
+      break
     case 'notice':
       useApp.getState().showToast(ev.text, 'info')
       break
@@ -635,3 +650,10 @@ function readReplyAloud(sessionId: string): void {
   }
   if (parts.length) speak(parts.join('\n\n'), s.settings.voice)
 }
+
+// Before anything is drawn with them: this listener is the first one.
+useApp.subscribe((s, before) => {
+  if (s.settings && s.info && (s.settings !== before.settings || s.info !== before.info)) setFormats(s.settings.formats, s.info.region)
+})
+/** Draws a component again when times, dates or amounts are to be written differently. App has it, so only those in `memo` need it. */
+export const useFormats = (): string => useApp(formatsKey)

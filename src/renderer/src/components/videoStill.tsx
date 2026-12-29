@@ -2,6 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { Pause, Play } from 'lucide-react'
 import { FPS, MAX, picturesOf, SIZE, type PictureRef, type Scene, type Storyboard } from '../../../shared/storyboard'
+import { fmtNumber } from '../../../shared/format'
 import { api } from '../api'
 import { Glance } from '../video/colours'
 import { drawThumbnail, Film } from '../video/draw'
@@ -232,7 +233,7 @@ export function BigStill({ project, s, shown, label }: { project: string; s: Sto
       {scene ? (
         <div className="vid-time">
           <button type="button" className="icon-btn" onClick={() => { if (!playing && at === null) { now.current = 0; setAt(0) } setPlaying(!playing) }} aria-label={playing ? 'Pause' : 'Play this scene'} title={playing ? 'Pause' : 'Play this scene, without sound'}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
-          <input type="range" min={0} max={seconds} step={0.1} value={t} aria-label="Moment in this scene" aria-valuetext={`${t.toFixed(1)} of ${seconds} seconds`} onChange={(e) => { setPlaying(false); setAt(Number(e.target.value)) }} />
+          <input type="range" min={0} max={seconds} step={0.1} value={t} aria-label="Moment in this scene" aria-valuetext={`${fmtNumber(t, 1)} of ${seconds} seconds`} onChange={(e) => { setPlaying(false); setAt(Number(e.target.value)) }} />
           <span className="hint">{clock(t)} / {clock(seconds)}</span>
         </div>
       ) : <p className="hint">What people see before they click. It’s always 1280 × 720.</p>}

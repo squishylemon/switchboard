@@ -24,12 +24,7 @@ export default {
     { key: 'blog', label: 'Address of the blog', help: 'Like yourname.hashnode.dev', secret: false },
     { key: 'token', label: 'Personal access token', help: 'It can change and delete everything on your blog, so give it to nobody else', secret: true }
   ],
-  setup: /* @__PURE__ */ [
-    '1. Your blog needs the paid Pro plan: Hashnode has no free access for programs any more. You can see the price in the dashboard of your blog, under Billing.',
-    '2. Sign in to Hashnode, open the settings of your account and go to “Developer”.',
-    '3. Make a new token there and copy it.',
-    '4. Paste it here, with the address of your blog.'
-  ].join('\n'),
+  setup: '',
   setupUrl: 'https://hashnode.com/settings/developer',
   can: abilities('Hashnode', {
     comments: direct([], 'Comments on the posts of your blog, and answers to them.'),
@@ -39,6 +34,7 @@ export default {
   level: 'approval',
   why: 'Hashnode allows texts by an AI only if a person has reviewed them and takes responsibility. Automated or bulk posting counts as spam there.',
   ai: { how: 'text' },
+  cost: { tag: 'paid', price: 'Hashnode’s API needs its Pro plan.', checked: '28 December 2026' },
   max: { post: { title: 200, body: 90_000, ours: true }, reply: { body: 10_000, ours: true } },
   counts: 'bytes',
   format: 'markdown',

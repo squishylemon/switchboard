@@ -7,7 +7,7 @@ import { useApp } from '../state'
 import { Problem, ROLE_NAME, useRun, when } from './outreachParts'
 
 const DOES: Record<Role, string> = {
-  marketing: 'Writes a devlog once there’s new work, and a post right away when a new version is tagged. Several changes go into one post. Without development, nothing is written.',
+  marketing: 'Writes a devlog once there’s new work or something new to tell about the next version, and a post right away when a new version is tagged. Several changes go into one post. Without anything new, nothing is written.',
   support: 'Answers new comments and issues, at most every 15 minutes and several at once.'
 }
 const EVERY: Record<number, string> = { 1: 'At most one a day', 2: 'At most every 2 days', 3: 'At most every 3 days', 7: 'At most one a week' }
@@ -45,6 +45,12 @@ function OnItsOwn({ role, state }: { role: Role; state: OutreachState }) {
             {DEVLOG_EVERY.map((d) => <option key={d} value={d}>{EVERY[d]}</option>)}
           </select>
         </div>
+      )}
+      {role === 'marketing' && on && (
+        <label className="check out-check">
+          <input type="checkbox" checked={state.duty.ahead} disabled={busy} aria-describedby={`${id}-a`} onChange={(e) => { const ahead = e.target.checked; void run(() => api.outreach.duty(state.project, { ahead })) }} />
+          <span>Also about what’s coming in the next version <span className="hint" id={`${id}-a`}>A series from the part of your changelog that isn’t released, a few things at a time. Each says that it isn’t out yet and names no date. What’s about security stays out until it’s released. They count as devlogs, so they don’t come more often.</span></span>
+        </label>
       )}
       <dl className="out-can">
         <div><dt>Last</dt><dd>{last ? <>{when(last.at)}: {last.title}. {last.result} <button className="link-btn" onClick={() => open(last.session)}>Open the conversation</button></> : 'Nothing yet.'}</dd></div>

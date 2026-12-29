@@ -2,7 +2,7 @@
 // `state.gifts.year` alone says whether it's Christmas. Nothing here says what somebody will love: that shows once it's given.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MAX_EACH, PRESENT, PRESENTS, type Gift } from '../../../shared/gifts'
-import { MANAGER, YOU, type OfficeState } from '../../../shared/office'
+import { freeFunds, MANAGER, YOU, type OfficeState } from '../../../shared/office'
 import { api } from '../api'
 import { giftPic, heartPic, wrapOf, wrapPic } from '../office/giftPics'
 import { amountText } from '../room/safe'
@@ -120,7 +120,7 @@ function Shop({ state, id, name, had, onBought }: { state: OfficeState; id: stri
   const [busy, setBusy] = useState(false)
   const p = pick ? PRESENT[pick] : null
   const has = (present: string) => had.some((g) => g.present === present)
-  const funds = state.funds
+  const funds = freeFunds(state)
   const cant = !p ? 'Pick one above first.' : has(p.id) ? `${upper(p.name)} for ${name} is bought already.` : null
   const blocked = busy || !!cant || p!.price > funds
   const buy = async () => {
@@ -135,7 +135,7 @@ function Shop({ state, id, name, had, onBought }: { state: OfficeState; id: stri
   return (
     <>
       <section>
-        <div className="o-row spread"><h3 className="o-text">A present for {name}</h3><Safe funds={funds} /></div>
+        <div className="o-row spread"><h3 className="o-text">A present for {name}</h3><Safe funds={state.funds} /></div>
         <p className="o-dim">
           {id === MANAGER ? 'Claude asks for nothing. But there’s often a book next to the tea.' : `What ${name} is like may help you choose.`}
           {had.length ? '' : ` Up to ${MAX_EACH} each Christmas.`}
@@ -149,7 +149,7 @@ function Shop({ state, id, name, had, onBought }: { state: OfficeState; id: stri
           ))}
         </div>
       </section>
-      <Till cost={cant || !p ? 0 : p.price} funds={Math.max(0, funds)} note={cant && p ? <span className="o-text-plain">{cant}</span> : p ? p.note : cant}>
+      <Till cost={cant || !p ? 0 : p.price} state={state} note={cant && p ? <span className="o-text-plain">{cant}</span> : p ? p.note : cant}>
         {/* Not `disabled`: whoever buys with the keyboard stays where they are. */}
         <Btn look="go" icon="coin" aria-disabled={blocked} aria-label={p && !cant ? `Buy ${p.name} for ${name}, ${amountText(p.price)}` : undefined} onClick={() => void buy()}>{p && !cant ? `Buy for ${amountText(p.price)}` : 'Buy'}</Btn>
       </Till>

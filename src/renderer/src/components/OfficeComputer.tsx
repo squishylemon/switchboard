@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { MANAGER, YOU, type OfficeState } from '../../../shared/office'
 import type { PermissionRequest } from '../../../shared/types'
+import { fmtTime } from '../../../shared/format'
 import { nameIn } from '../office/backstage'
 import { drawPiece } from '../office/desk'
 import type { OfficeSim } from '../office/sim'
@@ -59,7 +60,7 @@ export function Computer({ state, sim, on, waiting, onProgram, onDesktop, childr
               {!!counts[p] && <b className="pc-count" aria-hidden>{counts[p]}</b>}
             </button>
           ))}
-          <time>{new Date(now).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
+          <time>{fmtTime(now)}</time>
         </nav>
       </div>
       <div className="pc-stand" aria-hidden />
@@ -110,7 +111,7 @@ function Wallpaper({ sim }: { sim: OfficeSim }) {
   return <canvas ref={ref} aria-hidden />
 }
 
-const time = (at: number): string => new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+const time = (at: number): string => fmtTime(at)
 
 /** Permissions and plans, one at a time. The rest of them wait beside it. */
 export function RequestsPanel({ panel, state, waiting, onProgram }: Pick<ExtraProps<'requests'>, 'panel' | 'state' | 'waiting' | 'onProgram'>) {

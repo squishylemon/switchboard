@@ -1,18 +1,20 @@
 // Building blocks for the office's panels: pictures in whole pixels, wooden buttons, meters, the desk cam.
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
-import { MANAGER, PLAIN, roleName, ROLE, type CarSpec, type Item, type LookSpec, type OfficeState } from '../../../shared/office'
+import { freeFunds, LITTLE, MANAGER, PLAIN, roleName, ROLE, type CarSpec, type Item, type LookSpec, type OfficeState } from '../../../shared/office'
 import { fitColours } from '../code/highlight'
 import { backstageOf } from '../office/backstage'
-import { drawCar } from '../office/cars'
+import { doorName, drawCar } from '../office/cars'
 import { CAM_H, CAM_W, drawCam, drawDesk, type Cam } from '../office/desk'
 import { Desktop } from '../office/desktop'
 import { FLOOR_ART, sprite, WALL_ART } from '../office/furniture'
 import { MORE_WALL_TONES } from '../office/furniture-more'
 import { NEON } from '../office/overlay'
 import { Limited } from '../office/limited'
+import { amountText } from '../room/safe'
 import { drawPerson, portrait } from '../office/people'
 import { MANAGER_LOOK, type OfficeSim } from '../office/sim'
 import { icon, type IconName } from '../office/skin'
+import { spareView } from '../office/spare'
 import { paint } from '../room/art'
 import { drawText, textWidth } from '../room/font'
 import { drawSafe, SAFE_H, SAFE_W } from '../room/safe'
@@ -45,7 +47,7 @@ function picture(key: string, make: () => HTMLCanvasElement): HTMLCanvasElement 
   return c
 }
 
-export const lookOf = (id: string, s: { workers: OfficeState['workers']; you: LookSpec }): LookSpec => (id === MANAGER ? MANAGER_LOOK : s.workers.find((w) => w.id === id)?.look ?? s.you)
+export const lookOf = (id: string, s: { workers: OfficeState['workers']; you: LookSpec; helpers?: OfficeState['helpers'] }): LookSpec => (id === MANAGER ? MANAGER_LOOK : (s.workers.find((w) => w.id === id) ?? s.helpers?.find((h) => h.id === id))?.look ?? s.you)
 
 export function Face({ look, scale = 1, asleep }: { look: LookSpec; scale?: number; asleep?: boolean }) {
   const img = picture(`face ${asleep} ${JSON.stringify(look)}`, () => portrait(look, asleep ? 'blink' : 'plain'))
@@ -59,14 +61,14 @@ export function Figure({ look, box }: { look: LookSpec; box: [number, number] })
 }
 
 export function CarPic({ car, box }: { car: CarSpec; box: [number, number] }) {
-  const img = picture(`car ${JSON.stringify(car)}`, () => paint(60, 40, (_, g) => drawCar(g, 30, 37, 'left', car)))
+  const img = picture(`car ${JSON.stringify(car)} ${doorName(car)}`, () => paint(60, 40, (_, g) => drawCar(g, 30, 37, 'left', car)))
   return <Pic img={img} box={box} />
 }
 
 /** Something from the shop, freshly painted. */
 export function paintItem({ id }: Item, tint: number, turn: number): HTMLCanvasElement {
   if (id === 'desk') return paint(52, 46, (_, g) => drawDesk(g, 2, 20, { ws: PLAIN, tint, turn, papers: 0, state: 'off', screens: [], writing: false }, 0, 0))
-  if (id === 'safe') return paint(SAFE_W, SAFE_H, (_, g) => drawSafe(g, 0, 0, 0, 0))
+  if (id === 'safe') return paint(SAFE_W, SAFE_H, (_, g) => drawSafe(g, 0, 0, 0, 0, 1))
   if (id === 'neon') return paint(64, 16, (px, g) => { px(0, 0, 64, 16, '#2b2430'); drawText(g, 'NAME', 32 - (textWidth('NAME') >> 1), 5, NEON[tint % NEON.length]) })
   return sprite({ item: id, turn, tint })?.img ?? paint(16, 16, (px) => px(0, 0, 16, 16, '#b9a98c'))
 }
@@ -185,7 +187,7 @@ function camOf(sim: OfficeSim, id: string): Cam {
   const a = sim.actors.get(id)
   const seated = sim.seated(id)
   return {
-    ws: sim.workspace(id), look: lookOf(id, sim.state), tint: sim.deskOf(id)?.tint ?? 0, papers: sim.papersOf(id), live, seated, playing: seated && !live.working && !!a?.arms.startsWith('mouse'),
+    ws: sim.workspace(id), look: lookOf(id, sim.state), tint: sim.deskOf(id)?.tint ?? 0, papers: sim.papersOf(id), live, seated, playing: seated && !live.working && !!a?.arms.startsWith('mouse'), spare: a && seated && a.spare?.on === 'pc' ? spareView(sim, a) : null,
     state: a?.where !== 'here' ? 'off' : live.working && seated ? 'on' : 'rest', wall: wallOf(sim.state.wall), desktop: desktopOf(sim, id), still: sim.still,
     office: id === MANAGER ? backstageOf(sim.state, Date.now()) : undefined
   }
@@ -214,6 +216,14 @@ export function DeskCam({ sim, id, width, label }: { sim: OfficeSim; id: string;
   return <canvas ref={ref} width={CAM_W} height={CAM_H} className="o-pic o-cam" style={{ width: CAM_W * k, height: CAM_H * k }} role="img" aria-label={label} />
 }
 
+/** Why the studio can't pay that, or null. The debt comes first, so with one, less is free than there is in the safe. `needed`: that also goes on debt, as the first employee does. */
+export function tooDear(s: Pick<OfficeState, 'funds' | 'loan'>, cost: number, needed = false): string | null {
+  const free = needed ? Math.max(0, s.funds) : freeFunds(s)
+  if (cost <= free) return null
+  if (needed || s.loan < LITTLE) return `${amountText(cost - free, true)} more than there is in the safe.`
+  return `The studio owes the bank ${amountText(s.loan)}, and that comes first. ${free >= 1 ? `Only ${amountText(free)} is` : 'Nothing is'} free to spend.`
+}
+
 /** The time, again every `ms`. */
 export function useNow(ms = 1000): number {
   const [now, setNow] = useState(Date.now)
@@ -224,12 +234,13 @@ export function useNow(ms = 1000): number {
   return now
 }
 
-export const titleOf = (id: string, s: { workers: OfficeState['workers'] }): string => {
+export const titleOf = (id: string, s: { workers: OfficeState['workers']; helpers?: OfficeState['helpers'] }): string => {
   const w = s.workers.find((x) => x.id === id)
-  return id === MANAGER ? 'Manager' : w ? ROLE[w.role].title : ''
+  return id === MANAGER ? 'Manager' : w ? ROLE[w.role].title : s.helpers?.some((h) => h.id === id) ? 'Janitor' : ''
 }
 /** "Mia, programmer" */
-export const nameAndRole = (id: string, s: { workers: OfficeState['workers'] }): string => {
+export const nameAndRole = (id: string, s: { workers: OfficeState['workers']; helpers?: OfficeState['helpers'] }): string => {
   const w = s.workers.find((x) => x.id === id)
-  return id === MANAGER ? 'Claude, manager' : w ? `${w.name}, ${roleName(w.role)}` : ''
+  const h = s.helpers?.find((x) => x.id === id)
+  return id === MANAGER ? 'Claude, manager' : w ? `${w.name}, ${roleName(w.role)}` : h ? `${h.name}, janitor` : ''
 }

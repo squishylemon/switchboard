@@ -8,19 +8,21 @@
 // Changing the setting only changes where sessions go. No office is ever merged, moved or emptied.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { DRAFT, MAIN, OFFICE_ID, officeOf, type OfficeList, type OfficeMode } from '../shared/office'
+import { DRAFT, MAIN, MANAGER, OFFICE_ID, officeOf, type OfficeList, type OfficeMode } from '../shared/office'
 import { folderKey, projectFinder } from '../shared/projects'
 import type { Role as OutreachRole } from '../shared/outreach'
 import type { AgentRun, SessionRuntime, TranscriptItem } from '../shared/types'
 import type { AccountManager } from './accounts'
 import { emit } from './events'
 import { log } from './log'
+import type { Network } from './network'
 import { Office, type OfficePlace, type OfficeWorld } from './office'
 import { exchange, keptAs, officesAside, retire, studiosAside, type Aside } from './officeFiles'
 import { GUARDED, type Studio, type Team } from './officeTeam'
 import { SHELLS, trace } from './officeTrace'
 import { dataDir } from './paths'
 import { listSessions } from './sessions'
+import { BOARD_SERVER, isBoard, type BoardTools } from './board/tools'
 import { SERVER, whenBroken, type OutreachAgents } from './outreach/agents'
 import type { DutyWorld, Finished, Person } from './outreach/duty'
 import { isOutside } from './outside'
@@ -48,10 +50,13 @@ export class Offices implements Studio {
   /** The office on screen. */
   private watched = ''
   private world: OfficeWorld
+  network?: Network
+  /** A command of a session went on in the background. */
+  onBackground?: () => void
 
-  constructor(accounts: AccountManager, claudePath: () => string | null, private outreach: OutreachAgents) {
+  constructor(accounts: AccountManager, claudePath: () => string | null, private outreach: OutreachAgents, private board: BoardTools) {
     this.world = {
-      outreach, projectOf: (sessionId) => projectFinder(store.data.projects)(store.data.sessionProjects[sessionId], this.cwdOf(sessionId)),
+      outreach, board, projectOf: (sessionId) => projectFinder(store.data.projects)(store.data.sessionProjects[sessionId], this.cwdOf(sessionId)),
       accounts, claudePath, changed: () => this.tell(),
       sessionsOf: (id) => {
         const where = this.finder()
@@ -249,6 +254,10 @@ export class Offices implements Studio {
     this.tell()
   }
 
+  seasonChanged(): void {
+    for (const o of this.open.values()) o.seasonChanged()
+  }
+
   /** The office on screen; '' for none. */
   watch(id: string, on: boolean): void {
     this.watched = on ? id : ''
@@ -319,7 +328,23 @@ export class Offices implements Studio {
   hook(sessionId: string, id: string, input: any): Record<string, unknown> {
     const o = this.for(sessionId)
     // Without an office nobody can say who's asking.
-    const answer = o?.hook(sessionId, id, input) ?? guardStrangers(sessionId, id, input) ?? whenBroken(id, input)
+    let answer: Record<string, unknown>
+    try {
+      answer = o?.hook(sessionId, id, input) ?? guardStrangers(sessionId, id, input) ?? whenBroken(id, input)
+    } catch (e) {
+      log({ kind: 'warn', sessionId, summary: `Office: ${(e as Error).message}` })
+      answer = whenBroken(id, input)
+    }
+    // The studio's rule for the network counts in every mode, and also when the office above went wrong.
+    if (id === 'before' && (answer.hookSpecificOutput as any)?.permissionDecision !== 'deny') {
+      const why = this.network?.refuse(sessionId, input)
+      if (why) answer = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: why } }
+      // The board is kept here in any case. What this person may not do is publish.
+      else if (isBoard(String(input?.tool_name))) {
+        const quiet = this.network?.refuse(sessionId, { ...input, tool_name: `mcp__${SERVER}__post`, tool_input: {} })
+        if (quiet) this.board.quiet(input.tool_use_id, quiet)
+      }
+    }
     if ((answer.hookSpecificOutput as any)?.permissionDecision === 'deny' && input?.tool_use_id) o?.hold(sessionId, String(input.tool_use_id))
     return answer
   }
@@ -333,7 +358,18 @@ export class Offices implements Studio {
     return folder ? trace.before(String(input.tool_use_id), folder, String(input.tool_input?.command ?? '')) : null
   }
 
+  /** The studio whose people work in a session. Null when they don't. */
+  studioOf(sessionId: string): string | null {
+    return this.for(sessionId)?.has(sessionId) ? this.of(sessionId) : null
+  }
+
+  /** Who makes a call in there. */
+  whoIs(sessionId: string, input: any): string | null {
+    return input?.agent_id ? this.for(sessionId)?.whoIs(sessionId, input)?.id ?? null : MANAGER
+  }
+
   command(id: string, sessionId: string, on: boolean): void {
+    if (on) this.onBackground?.()
     trace.background(id, on, sessionId, id.startsWith('own-') ? this.cwdOf(sessionId) : '')
   }
 
@@ -344,7 +380,12 @@ export class Offices implements Studio {
   broken = whenBroken
 
   tools(sessionId: string, server: string, message: any): Promise<Record<string, unknown>> | null {
-    return server === SERVER ? this.outreach.answer(sessionId, message) : null
+    return server === SERVER ? this.outreach.answer(sessionId, message) : server === BOARD_SERVER ? this.board.answer(sessionId, message) : null
+  }
+
+  /** The office a project's new sessions go to. */
+  ofProject(projectId: string): string {
+    return officeOf({ mode: this.mode, homes: this.index.homes }, null, projectId)
   }
 
   /** Whether somebody for this works in a project's office. */

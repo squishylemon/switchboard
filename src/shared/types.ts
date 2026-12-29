@@ -1,8 +1,12 @@
 // Types shared by the Electron main process, the preload bridge and the React UI.
 
 import type { Live, OfficeList, OfficeMode, OfficeState } from './office'
+import type { NetworkState } from './network'
+import type { SeasonChoice } from './season'
+import type { BoardState } from './board'
 import type { OutreachState } from './outreach'
 import type { VideoProgress } from './video'
+import { type Formats, type Region } from './format'
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -147,6 +151,8 @@ export interface Settings {
   sharedDir: string
   strategy: Strategy
   autoFailover: boolean
+  /** Do that without ending the CLI, so that agents at work go on. Windows only. */
+  keepAgents: boolean
   /** Ask Claude to carry on by itself, once the limit that stopped a session has reset. */
   autoContinue: boolean
   defaultModel: string
@@ -180,10 +186,15 @@ export interface Settings {
   autoUpdateClaude: boolean
   /** An office for each project, and each session without one, or one for everything. */
   officeMode: OfficeMode
+  /** What the offices are decorated for, and whether there's snow at Christmas. */
+  officeSeason: SeasonChoice
+  officeSnow: boolean
   /** Underline misspelled words in text fields. */
   spellCheck: boolean
   /** The language they're checked in, such as 'en-GB'. '' for the computer's own ones. */
   spellLanguage: string
+  /** How times, dates, measures and the studio's money are written. */
+  formats: Formats
 }
 
 /** What there is to check spelling with. The lists are empty on macOS, which finds the language by itself. */
@@ -193,6 +204,8 @@ export interface Spelling {
   system: string[]
   /** Dictionaries that couldn't be downloaded. */
   missing: string[]
+  /** Words the user added. */
+  words: string[]
 }
 
 export type EditAction = 'cut' | 'copy' | 'paste' | 'selectAll' | 'replace'
@@ -304,6 +317,8 @@ export interface TranscriptItem {
   ts: number
   accountId?: string | null
   level?: 'info' | 'warn' | 'error'
+  /** A notice about what this folder brings along: with a button to decide. */
+  folder?: string
   /** For a turn that failed at the API (auth, rate limit…). */
   apiError?: string | null
   /** Assistant messages: the tokens this API message used. */
@@ -324,6 +339,8 @@ export interface PermissionRequest {
   suggestions: PermissionSuggestion[]
   reason: string | null
   blockedPath: string | null
+  /** That path is outside the session's folder. The CLI also names ones inside, such as a protected file. */
+  blockedOutside?: boolean
   /** The CLI's own wording, when it gives one. */
   title: string | null
   displayName: string | null
@@ -356,7 +373,7 @@ export type PermissionDecision =
 
 export type RuntimeStatus = 'idle' | 'starting' | 'running' | 'waiting' | 'error'
 
-export type ConnectorStatus = 'connected' | 'pending' | 'needs-auth' | 'failed' | 'disabled'
+export type ConnectorStatus = 'connected' | 'pending' | 'needs-auth' | 'failed' | 'disabled' | 'not-started'
 
 /** A connector (MCP server), as sessions in one folder see it on one account. */
 export interface Connector {
@@ -403,6 +420,26 @@ export interface PluginOffer {
 }
 
 /** Settings → Plugins & connectors: what sessions get in one folder on one account. */
+/** Something a folder brings along that Claude Code would run (see main/folderPrograms.ts). */
+export interface FolderProgram {
+  kind: 'hook' | 'connector' | 'plugin' | 'setting' | 'text' | 'unread'
+  name: string
+  /** The command or address, or what there is to say about it. */
+  run: string
+  /** The file it's from. */
+  file: string
+}
+
+export interface FolderLook {
+  /** none: it brings nothing. ask: the user hasn't decided, or it's something else now. */
+  state: 'none' | 'trusted' | 'without' | 'ask'
+  items: FolderProgram[]
+  /** Stands for exactly these programs. */
+  print: string
+  /** It was decided before, for other programs. */
+  changed: boolean
+}
+
 export interface ExtensionsState {
   accountId: string | null
   cwd: string
@@ -410,6 +447,8 @@ export interface ExtensionsState {
   error: string | null
   connectors: Connector[]
   plugins: PluginInfo[]
+  /** What the folder brings along, and whether it may run. */
+  folder: FolderLook | null
   /** What's being installed, removed or changed right now. */
   busy: string | null
 }
@@ -450,6 +489,8 @@ export interface AgentRun {
   toolUses: number
   startedAt: number
   endedAt: number | null
+  /** The agent that started it (its tool call), when it wasn't Claude itself. */
+  by?: string
 }
 
 /** What the message box sets for a session, apart from the message. */
@@ -460,7 +501,7 @@ export interface Continuing extends Omit<SessionPrefs, 'accountId'> {
   /** When the message goes out. */
   at: number
   accountId: string
-  /** The limit, in the CLI's words: five_hour, seven_day… Or 'busy': Anthropic's servers have no room. */
+  /** The limit, in the CLI's words: five_hour, seven_day… Or 'busy': Anthropic's servers have no room. Or 'closed': Switchboard was closed in the middle. */
   limit: string
   /** How often the message went out already and the limit was still there. */
   tries: number
@@ -533,6 +574,8 @@ export interface BackgroundTask {
   startedAt: number
   endedAt: number | null
   status: 'running' | 'completed' | 'failed' | 'stopped'
+  /** The user pressed Stop, and it hasn't ended yet. */
+  stopping: boolean
 }
 
 export interface LogEntry {
@@ -606,6 +649,8 @@ export interface AppInfo {
   claudeOutdated: boolean
   dataDir: string
   platform: string
+  /** How this computer writes times, dates and money. */
+  region: Region
 }
 
 export interface InstallState {
@@ -655,8 +700,12 @@ export type MainEvent =
   | { type: 'officeRepo'; office: string; path: string }
   /** Which offices there are, and which sessions stay where. */
   | { type: 'offices'; list: OfficeList }
+  /** What a studio may reach on the network, or something it was refused. The full edition only. */
+  | { type: 'network'; state: NetworkState }
   /** A project's channels, comments and drafts. The full edition only. */
   | { type: 'outreach'; state: OutreachState }
+  /** A project's milestones and issues. The full edition only. */
+  | { type: 'board'; state: BoardState }
   /** The video being made; null when it's over, however it ended. The full edition only. */
   | { type: 'video'; progress: VideoProgress | null }
   /** Something in a project's list of videos changed (api.videos.list). The full edition only. */

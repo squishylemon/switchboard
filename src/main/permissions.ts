@@ -1,4 +1,5 @@
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { AutoAllow, PermissionRequest } from '../shared/types'
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
@@ -25,6 +26,30 @@ function insideFolder(file: string, folder: string): boolean {
   return !!rel && !rel.startsWith('..') && !isAbsolute(rel)
 }
 
+/** Where a path really leads: with its links followed, as far as it exists. */
+function real(path: string): string {
+  // Only looking at another computer's folder would already sign in there, and the path can come from anybody.
+  if (/^[\\/]{2}/.test(path)) return path
+  for (let at = path, rest = ''; ; ) {
+    try {
+      return join(realpathSync.native(at), rest)
+    } catch {
+      const up = dirname(at)
+      if (up === at) return path
+      rest = join(basename(at), rest)
+      at = up
+    }
+  }
+}
+
+/** Whether a path the CLI names is outside the session's folder. The folder itself isn't. */
+export function leadsOutside(path: string, folder: string): boolean {
+  const plain = (p: string) => (process.platform === 'win32' ? p.replace(/^[\\/]{2}\?[\\/](?=[a-z]:)/i, '').replace(/^\/([a-z])(?=\/|$)/i, '$1:/') : p)
+  const from = resolve(plain(folder))
+  const rel = relative(real(from), real(resolve(from, plain(path))))
+  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
 function isProtected(file: string, folder: string): boolean {
   const abs = isAbsolute(file) ? file : resolve(folder, file)
   const rel = relative(folder, abs)
@@ -46,7 +71,8 @@ export function autoAllowCategory(pr: PermissionRequest, cwd: string, auto: Auto
   if (EDIT_TOOLS.has(name)) {
     if (!auto.edits) return null
     const file = String(pr.input.file_path ?? pr.input.notebook_path ?? '')
-    if (!file || !insideFolder(file, cwd) || isProtected(file, cwd)) return null
+    // Also for where links in the folder lead: a repository can bring them along.
+    if (!file || !insideFolder(file, cwd) || leadsOutside(file, cwd) || isProtected(file, cwd) || isProtected(real(resolve(cwd, file)), real(resolve(cwd)))) return null
     return 'Edit and create files in the session’s folder'
   }
   if (READ_TOOLS.has(name)) return auto.reads ? 'Read files outside the session’s folder' : null
