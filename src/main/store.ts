@@ -10,6 +10,7 @@ import type { FolderRecord } from './folderPrograms'
 import type { OwnWork } from './ownWork'
 import type { StoredQueue } from './queue'
 import type { Resetting } from './accounts'
+import { tokens } from './tokens'
 
 interface Persisted {
   version: 1
@@ -184,6 +185,7 @@ class Store {
   addStats(accountId: string, delta: Partial<DayStats>): void {
     const day = new Date().toISOString().slice(0, 10)
     const byDay = (this.data.stats[accountId] ||= {})
+    tokens.add(accountId, delta, byDay)
     const s = (byDay[day] ||= { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estCostUsd: 0 })
     for (const [k, v] of Object.entries(delta) as [keyof DayStats, number][]) s[k] += v || 0
     // keep ~90 days

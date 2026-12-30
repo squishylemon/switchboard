@@ -65,7 +65,8 @@ export default function ProjectDialog() {
       useApp.setState((s) => ({ projectFolders: { ...s.projectFolders, [saved.id]: saved.folders[0] } }))
       if (target === NEW_SESSION) useApp.setState({ draftProject: saved.id })
       else if (target) await api.assignProject(target, saved.id)
-      else useApp.getState().openProject(saved.id)
+      // Changed from its page or its office: stay there.
+      else if (useApp.getState().projectPage !== saved.id) useApp.getState().openProject(saved.id)
       close()
     } catch (err) {
       setError({ in: 'form', text: (err as Error).message })

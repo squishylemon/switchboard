@@ -2,7 +2,7 @@
 // opening the studio in the first place.
 import { useEffect, useMemo, useState } from 'react'
 import {
-  canCompact, dayOf, dice, helperOf, HIRE_FEE, isWorkTime, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, LITTLE, LOAN_DAYS, payFor, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, TRAITS, YOU,
+  canCompact, dayOf, dice, helperOf, HIRE_FEE, isWorkTime, ITEM, MAIN, NINE_TO_FIVE, NO_DAY, officeOf, owed, LITTLE, LOAN_DAYS, payFor, rollCandidate, rollLook, ROLE, ROLES, SAFE_LEVELS, safeFull, TRAITS, YOU,
   type Candidate, type Day, type Hours, type Job, type Liveliness, type LookSpec, type News, type OfficeState, type RoleId
 } from '../../../shared/office'
 import { DESIGNERS, LEVEL, LEVELS, MOST, type Budget, type IdeasMode, type Level } from '../../../shared/budget'
@@ -20,6 +20,7 @@ import { amountText, drawPile, drawSafe } from '../room/safe'
 import { useApp } from '../state'
 import { ago, awardText, awardTime, EVERY, everyText, JobList, LookEditor, oops } from './OfficePeople'
 import { hasGifts, waitingFor, YourGiftsTab } from './OfficeGifts'
+import { FIRST_OFFERS, LoanBooks, LoanChoice } from './OfficeLoan'
 import { CarShop, Cup, GearShop, Tabs } from './OfficeShops'
 import '../office/screens.css'
 import { useOffice } from './officePanels'
@@ -31,6 +32,17 @@ import { Btn, Face, Figure, Ico, Meter, Pic, Pick, Stepper, Sure, useNow } from 
 const until = (ms: number): string => {
   const min = Math.round(ms / 60_000)
   return ms <= 0 ? 'now' : ms < 90_000 ? 'in a minute' : min < 60 ? `in ${min} min` : min < 48 * 60 ? `in ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}` : `in ${Math.round(min / 1440)} days`
+}
+
+const PAY_WHY: Record<OfficeState['clock']['why'], string> = {
+  work: 'Pay and rent are running, because somebody is working.',
+  background: 'Pay and rent are running, because a command is running in the background. They pause 30 minutes after the last work.',
+  pause: 'Pay and rent run for up to 10 minutes after the last work.',
+  limit: 'Pay and rent are paused while everybody waits for a usage limit.',
+  later: 'Pay and rent are paused until Claude goes on.',
+  asks: 'Pay and rent are paused while Claude waits for your answer.',
+  command: 'Pay and rent are paused, because only a background command is running.',
+  idle: 'Pay and rent are paused, because nobody is working.'
 }
 
 function PayEvery({ state }: { state: OfficeState }) {
@@ -92,6 +104,7 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
       </section>
       <section>
         <h3 className="o-text">Payroll</h3>
+        <p className="o-dim">{PAY_WHY[state.clock.why]}</p>
         <Payroll state={state} now={now} />
       </section>
       <section>
@@ -108,12 +121,14 @@ export function BooksPanel({ state, onPay }: { state: OfficeState; onPay: () => 
         </div>
         <PayEvery state={state} />
       </section>
+      <LoanBooks state={state} />
       <Days days={state.days} />
       <StaffLog state={state} />
       <details className="o-details">
         <summary className="o-text">How the money works</summary>
         <p>The studio earns the tokens its conversations use, Claude and the team together. They’re delivered on every payday: a van brings them, and somebody has to carry them into the safe.</p>
-        <p>A salary is for 24 hours, and so is the rent. Each payday pays for the time since the last one: {everyText(state.payday.every).toLowerCase()}, a salary of 100k comes to {amountText(payFor(100_000, state.payday.every))}. It’s the same day and night, with work or without. Pay and rent run while Switchboard does, also when it’s minimized or in the background. While it’s closed or the computer sleeps, nothing is added.</p>
+        <p>Pay and rent only run while somebody works: Claude or an agent in one of the studio’s conversations. They run on for 10 minutes after that, or for up to 30 while a command that Claude started is still running in the background. While everybody waits for a usage limit or for your answer, while nobody has anything to do, and while Switchboard is closed or the computer sleeps, nothing is added. What the studio already owes stays, and is paid on the next payday.</p>
+        <p>A salary is for 24 hours of that time, and so is the rent. Each payday pays for what ran since the last one: {everyText(state.payday.every).toLowerCase()}, a salary of 100k comes to {amountText(payFor(100_000, state.payday.every))} at most. It’s the same day and night.</p>
         <p>Rent and Claude’s own pay are bills.</p>
         <p>What the safe can’t cover, the bank lends, up to {LOAN_DAYS} days of pay and rent. The debt is paid back before the studio buys anything. Being in debt never stops anybody from working.</p>
       </details>
@@ -143,8 +158,8 @@ function Payroll({ state, now }: { state: OfficeState; now: number }) {
   )
 }
 
-const OUT: (keyof Day)[] = ['wages', 'overhead', 'upkeep', 'shop']
-const LINES: [keyof Day, string][] = [['income', 'Tokens used'], ['clients', 'Finished jobs and applause'], ['wages', 'Wages'], ['overhead', 'Claude and other chats'], ['upkeep', 'Rent, power, janitor'], ['shop', 'Shop and moving']]
+const OUT: (keyof Day)[] = ['wages', 'overhead', 'upkeep', 'shop', 'loan']
+const LINES: [keyof Day, string][] = [['income', 'Tokens used'], ['clients', 'Finished jobs and applause'], ['wages', 'Wages'], ['overhead', 'Claude and other chats'], ['upkeep', 'Rent, power, janitor'], ['shop', 'Shop and moving'], ['loan', 'Starting loan']]
 
 /** The last two weeks: in above the line, out below it. */
 function Days({ days }: { days: Record<string, Day> }) {
@@ -152,7 +167,7 @@ function Days({ days }: { days: Record<string, Day> }) {
   const keys = useMemo(() => Array.from({ length: 14 }, (_, i) => dayOf(Date.now() - (13 - i) * 86_400_000)), [Object.keys(days).length])
   const of = (k: string) => days[k] ?? NO_DAY
   const income = (d: Day) => d.income + d.clients
-  const spent = (d: Day) => OUT.reduce((n, k) => n + Math.max(0, d[k]), 0)
+  const spent = (d: Day) => OUT.reduce((n, k) => n + Math.max(0, d[k] ?? 0), 0)
   const top = Math.max(1, ...keys.map((k) => Math.max(income(of(k)), spent(of(k)))))
   const shown = day ?? keys[keys.length - 1]
   const d = of(shown)
@@ -170,7 +185,7 @@ function Days({ days }: { days: Record<string, Day> }) {
       </div>
       <p className="o-row spread"><b>{label(shown)}</b><span><i className="o-key in" /> in <i className="o-key out" /> out</span></p>
       <dl className="o-facts">
-        {LINES.filter(([k]) => d[k]).map(([k, name]) => <div key={k}><dt>{name}</dt><dd className={k === 'income' || k === 'clients' || d[k] < 0 ? 'add' : 'del'}>{k === 'income' || k === 'clients' || d[k] < 0 ? '+' : '−'}{amountText(Math.abs(d[k]))}</dd></div>)}
+        {LINES.map(([k, name]) => [k, name, d[k] ?? 0] as const).filter(([, , n]) => n).map(([k, name, n]) => <div key={k}><dt>{name}</dt><dd className={k === 'income' || k === 'clients' || n < 0 ? 'add' : 'del'}>{k === 'income' || k === 'clients' || n < 0 ? '+' : '−'}{amountText(Math.abs(n))}</dd></div>)}
         {!LINES.some(([k]) => d[k]) && <div><dt>Nothing happened</dt><dd /></div>}
       </dl>
     </section>
@@ -356,12 +371,12 @@ function Open({ state }: { state: OfficeState }) {
           <TimeField label="Closes at" value={h.to} bad={bad === 'to'} onTime={(min) => time('to', min)} />
         </div>
         {wrong && <p className="o-bad" role="alert">{wrong}</p>}
-        <p className="o-dim">{overnight ? 'The shift ends the next morning. ' : ''}The hours decide when people come in and go home. They don’t change anybody’s pay: a salary is for 24 hours, on every day.</p>
+        <p className="o-dim">{overnight ? 'The shift ends the next morning. ' : ''}The hours decide when people come in and go home. They don’t change anybody’s pay: that runs whenever somebody works, day and night.</p>
       </section>
       <section>
         <h3 className="o-text">Payday</h3>
         <PayEvery state={state} />
-        <p className="o-dim">The next one is {paydayText(state, now)}. It pays for the time since the last one, and the tokens your conversations used arrive with it.</p>
+        <p className="o-dim">The next one is {paydayText(state, now)}. It pays for the time somebody worked since the last one, and the tokens your conversations used arrive with it.</p>
       </section>
     </>
   )
@@ -382,7 +397,7 @@ function Studios({ state }: { state: OfficeState }) {
     const session = newest.find((x) => officeOf(list, x.id, find(assigned[x.id], x.cwd)?.id) === id)
     if (session) return { text: 'Go there', title: session.title, go: () => void s.openSession(session.id) }
     const project = projects.find((p) => `p-${p.id}` === id)
-    return project ? { text: 'Open the project', go: () => s.openProject(project.id) } : null
+    return project ? { text: 'Go there', go: () => { s.openProject(project.id); s.setView('office') } } : null
   }
   return (
     <section>
@@ -561,24 +576,30 @@ export function StudioPanel({ state }: { state: OfficeState }) {
 
 /* ---------- Opening day ---------- */
 
-const FIRST: RoleId[] = ['programmer', 'artist2d', 'ui']
+const FIRST: RoleId[] = ['programmer', 'artist2d', 'ui', 'tester']
 
 export function Founding({ office }: { office: string }) {
   const [name, setName] = useState('')
   const [seeds, setSeeds] = useState(() => FIRST.map(() => Math.floor(Math.random() * 1e9)))
   const [roles, setRoles] = useState<(RoleId | '')[]>(FIRST)
   const [busy, setBusy] = useState(false)
-  const team = seeds.reduce<Candidate[]>((out, seed, i) => [...out, rollCandidate(seed, roles[i] || FIRST[i], out.map((c) => c.name), out.flatMap((c) => c.legend ?? []))], [])
+  const [loan, setLoan] = useState(0)
+  // The largest loan is for one more than the three to begin with.
+  const places = Math.max(3, loan + 1)
+  const team = seeds.slice(0, places).reduce<Candidate[]>((out, seed, i) => [...out, rollCandidate(seed, roles[i] || FIRST[i], out.map((c) => c.name), out.flatMap((c) => c.legend ?? []))], [])
   const open = async () => {
     setBusy(true)
     try {
-      await api.office.found(office, name.trim() || 'My studio')
-      const { funds } = await api.office.state(office)
+      await api.office.found(office, name.trim() || 'My studio', loan)
+      const { funds, items, start } = await api.office.state(office)
       // The first one is free. The others need money in the safe, which a new conversation doesn't have yet.
       const come = team.filter((_, i) => roles[i])
-      const able = 1 + Math.floor(funds / HIRE_FEE)
+      const desks = items.filter((i) => i.item === 'desk' && !i.worker).length
+      const price = (n: number) => Math.max(0, n - 1) * HIRE_FEE + Math.max(0, n - Math.max(1, desks)) * ITEM.desk.price
+      const able = come.filter((_, i) => price(i + 1) <= funds).length
       for (const c of come.slice(0, able)) await api.office.hire(office, c, { model: '', effort: 'default' })
       if (come.length > able) useApp.getState().showToast(`${come.slice(able).map((c) => c.name).join(' and ')} can join once there’s ${amountText(HIRE_FEE)} in the safe for each`, 'info')
+      else if (loan && !start) useApp.getState().showToast('The safe had enough from earlier conversations, so nothing was borrowed', 'info')
     } catch (e) {
       oops(e)
       setBusy(false)
@@ -588,7 +609,9 @@ export function Founding({ office }: { office: string }) {
     const all: (RoleId | '')[] = [...ROLES.map((r) => r.id), '']
     setRoles(roles.map((r, k) => (k === i ? all[(all.indexOf(r) + by + all.length) % all.length] : r)))
   }
-  const count = roles.filter(Boolean).length
+  const come = team.filter((_, i) => roles[i])
+  const count = come.length
+  const list = (all: Candidate[]) => all.map((c) => c.name).join(', ').replace(/, ([^,]*)$/, ' and $1')
   return (
     <div className="o-founding">
       <form className="o-card" onSubmit={(e) => { e.preventDefault(); void open() }}>
@@ -599,7 +622,7 @@ export function Founding({ office }: { office: string }) {
           <input className="o-field" autoFocus value={name} maxLength={24} placeholder="My studio" onChange={(e) => setName(e.target.value)} />
         </label>
         <h2 className="o-text">Your first team</h2>
-        <div className="o-people">
+        <div className={`o-people ${places > 3 ? 'four' : ''}`}>
           {team.map((c, i) => (
             <div key={i} className={roles[i] ? '' : 'off'}>
               <Btn icon="dice" className="o-tint" aria-label={`Somebody else than ${c.name}`} title="Somebody else" onClick={() => setSeeds(seeds.map((s, k) => (k === i ? Math.floor(Math.random() * 1e9) : s)))} />
@@ -611,6 +634,9 @@ export function Founding({ office }: { office: string }) {
           ))}
         </div>
         <p className="o-dim">The studio earns the tokens your conversations use, and pays everybody a salary. The first person joins for free, and each of the others for {amountText(HIRE_FEE)} from the safe. You can hire more people and change everything later.</p>
+        <h2 className="o-text">A loan to start with?</h2>
+        <LoanChoice offers={FIRST_OFFERS} value={loan} onPick={setLoan} />
+        {count > 1 && <p role="status">{count > loan + 1 ? <>If the safe starts empty, <b>{list(come.slice(0, loan + 1))}</b> can start today. {list(come.slice(loan + 1))} can join once there’s enough in it.</> : <>{count === 2 ? 'Both' : `All ${count}`} can start today.</>}</p>}
         <Btn look="go" type="submit" disabled={busy}>{busy ? 'Opening…' : count ? 'Open the studio' : 'Open without a team'}</Btn>
       </form>
     </div>

@@ -1,7 +1,7 @@
 // The rules for raises, hiring and letting go (figures in shared/staff.ts). The same case always gets the same answer,
 // and each one leaves a reason in the books. office.ts does what they decide; nothing here asks a model.
 //
-// Clocks can be wrong and computers sleep: a notice only runs while Switchboard does (Office.count), days are counted by
+// Clocks can be wrong and computers sleep: a notice only runs while pay does (Office.count), days are counted by
 // name, and moments that lie ahead of the clock are brought back to it (`settle`), so that no limit opens early.
 // With .ts, so that plain Node can run its tests.
 import { fmtDate, fmtMoney } from '../shared/format.ts'
@@ -64,6 +64,8 @@ export interface StaffWorld {
   data: () => StaffData
   /** Nobody works in any of its sessions, so the team can change. */
   quiet: () => boolean
+  /** Pay runs. While it doesn't, the rules start nothing: no notice, no hire and no day of debt. */
+  paid: (now: number) => boolean
   /** How long somebody has been on a job, 0 if they aren't. */
   busyFor: (id: string, now: number) => number
   hire: (c: Candidate, why: string) => void
@@ -151,11 +153,11 @@ export class Staffing {
     return d.funds - owed(d) - cost >= RULE.safeDays * (this.wages() + upkeepOf(d) + more)
   }
 
-  /** Counts days by name: a day is one however often Switchboard starts, and one that's skipped isn't any. */
+  /** Counts days on which pay ran, by name: a day is one however often Switchboard starts, and one that's skipped isn't any. */
   private debt(now: number): void {
     const s = this.s
     if (this.o.data().loan <= RULE.debtPay * this.wages()) s.debt = { days: 0, last: '' }
-    else if (dayOf(now) > s.debt.last) s.debt = { days: s.debt.days + 1, last: dayOf(now) }
+    else if (this.o.paid(now) && dayOf(now) > s.debt.last) s.debt = { days: s.debt.days + 1, last: dayOf(now) }
   }
 
   /** What happens with somebody's wish for more: 'ask' leaves it to the player. */
@@ -252,6 +254,7 @@ export class Staffing {
     if (wait) s.hire = s.hiring === 'auto' ? { ...s.hire, wait } : null
     else if (s.hiring === 'auto') {
       if (!this.o.quiet()) s.hire = { ...s.hire, wait: 'the team is at work, and it doesn’t change halfway' }
+      else if (!this.o.paid(now)) s.hire = { ...s.hire, wait: 'pay is paused. It happens after the next work' }
       else this.o.hire(c, s.hire.why)
     }
   }
@@ -296,7 +299,7 @@ export class Staffing {
       if (!(n.rule === 'idle' ? idle : spare).includes(had)) this.stay(had, n.rule === 'money' && !this.poor ? 'The debt is down again' : 'The reason for it is gone', true, now)
       else if (n.left <= 0 && this.o.quiet()) this.o.leave(had, n.why)
     } else if (next && s.leaving === 'suggest') s.go = { role: next.w.role, who: next.w.id, why: next.why }
-    else if (next && !s.log.some((e) => e.kind === 'leave' && e.own && now - e.at < RULE.leaveDays * DAY)) this.notice(next.w, next.why, next.rule, now)
+    else if (next && this.o.paid(now) && !s.log.some((e) => e.kind === 'leave' && e.own && now - e.at < RULE.leaveDays * DAY)) this.notice(next.w, next.why, next.rule, now)
     // The last one with a skill only goes when the player says so, and never the last programmer.
     const alone = s.go || next ? null : workers.filter((w) => w.role !== 'programmer' && this.alone(w) && !this.safe(w, now) && !asked(w) && !this.o.busyFor(w.id, now) && this.since(w.lastWorkAt) >= RULE.idleAlone).sort((a, b) => a.lastWorkAt - b.lastWorkAt)[0]
     if (alone) s.go = { role: alone.role, who: alone.id, why: `${alone.name} has had ${days(alone)}. Nobody else has this main skill, so it’s up to you` }
@@ -307,7 +310,7 @@ export class Staffing {
     w.notice = { at: now, why, left: RULE.notice, rule }
     this.write('notice', w, why, true, now)
     const last = lastDay(this.o.data(), now, RULE.notice)
-    this.o.news('leave', `${why}. ${last ? `${fmtDate(last, { weekday: 'long' })} is ${w.name}’s last day at the earliest` : `${w.name} leaves after 24 more opening hours`}`, w.id)
+    this.o.news('leave', `${why}. ${last ? `${fmtDate(last, { weekday: 'long' })} is ${w.name}’s last day at the earliest` : `${w.name} leaves after 24 more opening hours in which pay runs`}`, w.id)
   }
 
   /** The notice is over, and they stay. */

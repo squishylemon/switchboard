@@ -1,7 +1,7 @@
 // node --test src/main/ports.test.ts
 // Made-up texts for each system, and at the end this computer's own list (only read) with a server of its own.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { test } from 'node:test'
 import { portWords } from '../shared/ports.ts'
@@ -151,15 +151,17 @@ test('words', () => {
   assert.match(portWords({ ...port, firewall: { verdict: 'unknown' } }).who, /can’t be told/)
 })
 
-test('this computer, with a server of our own', { timeout: 60_000 }, async () => {
+test('this computer, with a server of our own', { timeout: 240_000 }, async () => {
   const mine = createServer().listen(0, '127.0.0.1')
   await new Promise((r) => mine.once('listening', r))
   // As a command of Claude's does it: a shell, and a server in it that also listens only to this computer.
   const child = spawn(process.execPath, ['-e', 'const c=require("child_process").spawn(process.execPath,["-e","require(\'net\').createServer().listen(0,\'127.0.0.1\',function(){console.log(this.address().port)});process.stdin.resume().on(\'end\',()=>process.exit())"],{stdio:"inherit"});c.on("exit",()=>process.exit())'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   try {
     const port = Number(await new Promise<string>((r) => child.stdout.once('data', (d) => r(String(d)))))
-    const at = Date.now()
-    const list = await new Ports().look([{ pid: child.pid!, session: 'test' }])
+    // On a busy computer Windows can take longer to answer than Switchboard waits. Then it's asked again, as in the app.
+    const ports = new Ports(), look = () => ports.look([{ pid: child.pid!, session: 'test' }])
+    let at = Date.now(), list = await look()
+    for (let i = 0; i < 4 && !list.details; i++) { await new Promise((r) => setTimeout(r, 2100)); at = Date.now(); list = await look() }
     const own = list.ports.find((p) => p.port === (mine.address() as { port: number }).port), theirs = list.ports.find((p) => p.port === port)
     console.log(`${list.ports.length} ports in ${Date.now() - at} ms, firewall ${list.firewall}`)
     assert.deepEqual([own?.pid, own?.reach, own?.session, own?.program], [process.pid, 'self', null, 'node'])
@@ -170,7 +172,12 @@ test('this computer, with a server of our own', { timeout: 60_000 }, async () =>
   }
 })
 
-test('Stop: only what a session started, and only the very same program', { timeout: 120_000 }, async () => {
+// Each reading starts a program. With all processors busy one takes 10 s and more instead of 1, so the limits here are only for one that hangs.
+const patient: Run = (file, args) => new Promise((resolve, reject) => {
+  execFile(file, args, { windowsHide: true, timeout: 100_000, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (e, out) => (e && (typeof e.code !== 'number' || e.killed) ? reject(e) : resolve(out)))
+})
+
+test('Stop: only what a session started, and only the very same program', { timeout: 240_000 }, async () => {
   // A shell with a server in it, which has a child of its own.
   const code = 'const n=require("net").createServer().listen(0,"127.0.0.1",function(){const k=require("child_process").spawn(process.execPath,["-e","setInterval(()=>{},1e3)"],{stdio:"ignore"});console.log(this.address().port+" "+k.pid)})'
   const shell = spawn(process.execPath, ['-e', `require("child_process").spawn(process.execPath,["-e",${JSON.stringify(code)}],{stdio:["ignore","inherit","ignore"]});process.stdin.resume().on("end",()=>process.exit())`], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
@@ -179,13 +186,15 @@ test('Stop: only what a session started, and only the very same program', { time
   let left: number[] = []
   try {
     const [port, kid] = String(await new Promise((r) => shell.stdout.once('data', r))).trim().split(' ').map(Number)
-    const roots = [{ pid: shell.pid!, session: 's' }], ports = new Ports()
+    const roots = [{ pid: shell.pid!, session: 's' }], ports = new Ports(process.platform, patient)
     const list = await ports.look(roots), it = list.ports.find((p) => p.port === port)!, own = list.ports.find((p) => p.pid === process.pid)!
     left = [it.pid!, kid]
     assert.deepEqual([typeof it.born, own.born], ['number', null])
-    for (const [p, pid, born] of [[port, it.pid!, it.born! - 1000], [own.port, own.pid!, 1], [port + 1, it.pid!, it.born!], [port, it.pid!, null as never]]) await assert.rejects(ports.stop(p, pid, born, roots), /Nothing was stopped/)
+    // Asked at the same time, so that they share one new reading.
+    const wrong = [[port, it.pid!, it.born! - 1000], [own.port, own.pid!, 1], [port + 1, it.pid!, it.born!], [port, it.pid!, null as never]]
+    await Promise.all(wrong.map(([p, pid, born]) => assert.rejects(ports.stop(p, pid, born, roots), /Nothing was stopped/)))
     // Somebody nobody knows a session for: a new list that never saw the shell.
-    await assert.rejects(new Ports().stop(port, it.pid!, it.born!, []), /Nothing was stopped/)
+    await assert.rejects(new Ports(process.platform, patient).stop(port, it.pid!, it.born!, []), /Nothing was stopped/)
     assert.deepEqual(left.map(lives), [true, true])
     const after = await ports.stop(port, it.pid!, it.born!, roots)
     assert.equal(after.ports.some((p) => p.port === port), false)
@@ -193,7 +202,7 @@ test('Stop: only what a session started, and only the very same program', { time
     if (process.platform === 'win32') assert.equal(lives(kid), false)
     assert.equal(lives(shell.pid!), true)
     // Claude Code itself is never one to stop, even when it listens.
-    const self = (await new Ports().look([{ pid: process.pid, session: 'cli' }])).ports.find((p) => p.pid === process.pid)!
+    const self = (await new Ports(process.platform, patient).look([{ pid: process.pid, session: 'cli' }])).ports.find((p) => p.pid === process.pid)!
     assert.deepEqual([self.session, self.born], ['cli', null])
   } finally {
     shell.stdin.end()

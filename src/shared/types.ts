@@ -7,6 +7,7 @@ import type { BoardState } from './board'
 import type { OutreachState } from './outreach'
 import type { VideoProgress } from './video'
 import { type Formats, type Region } from './format'
+import type { TokenView } from './allowance'
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'
 export type Effort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -118,6 +119,8 @@ export interface Account {
 export interface AccountView extends Account {
   usage: AccountUsage | null
   stats: Record<string, DayStats>
+  /** Tokens used, and an estimate of what its limits allow. */
+  tokens: TokenView
   liveSessions: number
   loginInProgress: boolean
   /** The free reset that's being used, or how the last one went since Switchboard started. */

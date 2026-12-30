@@ -44,6 +44,7 @@ import { applySpelling, edit, forgetWord, learnNames, learnWord, spelling, start
 import { readRegion, region } from './region'
 import { knownSettings } from './settings'
 import { defaults, store } from './store'
+import { tokens } from './tokens'
 import { shells } from './tasks'
 import { folderDecide, folderLook } from './trust'
 import { deleteTheme, exportTheme, importTheme, listThemes, saveTheme, themesDir, watchThemes } from './themes'
@@ -394,7 +395,9 @@ function registerOffice(offices: Offices): void {
   const on = (channel: string, fn: (o: Office, ...args: any[]) => unknown) => handle(`office:${channel}`, (id: string, ...args: any[]) => fn(offices.at(id), ...args))
   on('state', (o) => o.state())
   on('live', (o) => o.liveNow())
-  on('found', (o, name: string) => o.found(name))
+  on('found', (o, name: string, people?: number) => o.found(name, people))
+  on('borrow', (o, people: number) => o.borrow(people))
+  on('repay', (o) => o.repay())
   on('reset', (o) => o.reset())
   on('change', (o, patch: Parameters<Office['change']>[0]) => o.change(patch))
   on('compact', (o) => o.compact())
@@ -810,6 +813,7 @@ app.on('before-quit', () => {
   runner.shutdown()
   network?.stop()
   store.flush()
+  tokens.flush()
 })
 
 /** The windows are gone, and the CLI processes are ending. */
@@ -825,6 +829,7 @@ app.on('will-quit', (e) => {
     .then(() => {
       dropLogins()
       store.flush()
+      tokens.flush()
       if (openAgain) app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined)
     })
     .finally(() => app.exit())

@@ -22,6 +22,7 @@ import { homeOf, isOutside, LOCKED_ENV, LOCKED_HOOKS, lockDown, markOutside, out
 import { assignProject, instructionsFile } from './projects'
 import { attachProducedMedia, listSessions, normalizeContent, sessionFile, tooDeep, toTokenUsage, type ToolCallInfo } from './sessions'
 import { store } from './store'
+import { TokenMeter } from './tokenMeter'
 import { BackgroundTasks } from './tasks'
 import { opensStrangers } from './strangers'
 import { folderLook } from './trust'
@@ -76,8 +77,8 @@ interface Live {
   sawOutput: boolean
   apiError: string | null
   failovers: number
-  /** message id → usage, for the turn in progress */
-  usage: Map<string, { model: string; usage: any }>
+  /** Counts the tokens, for whichever account uses them. */
+  meter: TokenMeter
   partialTimer: NodeJS.Timeout | null
   idleTimer: NodeJS.Timeout | null
   /** The Claude Code version `proc` runs. */
@@ -88,7 +89,7 @@ interface Live {
   /** The CLI's last word was that somebody has to allow something. */
   asked: boolean
   /** The API message being streamed, with the usage message_start reported for it. */
-  streaming: { id: string; usage: any } | null
+  streaming: { id: string; model: string; usage: any } | null
   /** Final usage per message id, from message_delta (assistant messages only carry partial counts). */
   finalUsage: Map<string, any>
   /** Tool calls of the turn in progress, to find the screenshots they save. */
@@ -118,28 +119,6 @@ interface Live {
   forbidden: boolean
   /** What was said about the programs its folder brings, to say it once. */
   folderSaid?: string
-}
-
-// $ per million tokens (input, output, and cache reads where they aren't a tenth of input). An estimate of the API-equivalent cost only.
-const PRICES: [RegExp, number, number, number?][] = [
-  [/(fable|mythos)-5-2/, 8, 40, 0.2],
-  [/fable|mythos/, 10, 50],
-  [/opus-5-[56]/, 4, 20, 0.2],
-  [/opus/, 5, 25],
-  [/sonnet-5-6/, 2, 10, 0.1],
-  [/sonnet-5/, 2, 10],
-  [/sonnet/, 3, 15],
-  [/haiku-5/, 0.1, 0.5],
-  [/haiku/, 1, 5]
-]
-
-function estimateCost(model: string, u: any): number {
-  const p = PRICES.find(([re]) => re.test(model))
-  if (!p) return 0
-  const [, pin, pout, pread = pin * 0.1] = p
-  const cw1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0
-  const cw5m = (u.cache_creation_input_tokens ?? 0) - cw1h
-  return ((u.input_tokens ?? 0) * pin + cw5m * pin * 1.25 + cw1h * pin * 2 + (u.cache_read_input_tokens ?? 0) * pread + (u.output_tokens ?? 0) * pout) / 1e6
 }
 
 /**
@@ -233,6 +212,7 @@ export class SessionRunner {
       changed: (sessionId, queue) => {
         const gone = !queue && !this.live.get(sessionId)?.proc && !sessionFile(sessionId)
         emit({ type: 'queue', sessionId, queue: queue && forWindow(queue), gone })
+        this.followQueue(sessionId)
         this.lookBusy()
       },
       occupied: (id) => this.occupied(id),
@@ -270,7 +250,7 @@ export class SessionRunner {
         sawOutput: false,
         apiError: null,
         failovers: 0,
-        usage: new Map(),
+        meter: new TokenMeter((id, delta) => store.addStats(id, delta)),
         partialTimer: null,
         idleTimer: null,
         cliVersion: null,
@@ -453,7 +433,7 @@ export class SessionRunner {
       const real = msg.model !== '<synthetic>'
       // Agents' tokens count towards the account's usage too.
       if (msg.id && msg.usage && real) {
-        l.usage.set(msg.id, { model: msg.model ?? '', usage: msg.usage })
+        l.meter.message(proc.spec.accountId, msg.id, msg.model ?? '', msg.usage)
         this.follow((o) => o.usage(l.sessionId, msg.id, msg.usage, id))
       }
       const blocks = normalizeContent(msg.content, 'assistant')
@@ -590,6 +570,11 @@ export class SessionRunner {
     } catch (e) {
       return (e as Error).message
     }
+  }
+
+  private followQueue(id: string): void {
+    const q = this.queue.get(id)
+    this.follow((o) => o.queued?.(id, q?.waits && this.queue.open(id) ? q.messages[0].cwd : null))
   }
 
   queues(): Record<string, SessionQueue> {
@@ -785,7 +770,6 @@ export class SessionRunner {
     l.sawOutput = false
     l.apiError = null
     l.failovers = 0
-    l.usage.clear()
     this.emitItem(l, { id: `local-${randomUUID()}`, role: 'user', blocks: display, ts: Date.now(), accountId: acc.id })
     l.proc!.sendUser(content)
     l.runtime.status = 'running'
@@ -875,6 +859,7 @@ export class SessionRunner {
     if (net) proc.once('exit', net.over)
     if (login) proc.once('exit', login.over)
     proc.login = login?.link ?? null
+    l.meter.started(!!spec.resume)
     l.cliVersion = this.cliVersion()
     l.tasks.clear()
     this.tasks.ended(l.sessionId)
@@ -1002,14 +987,15 @@ export class SessionRunner {
         if (!proc.busy) this.markSelfStartedTurn(l, proc)
         const ev = m.event ?? {}
         if (ev.type === 'message_start' && ev.message?.id) {
-          l.streaming = { id: ev.message.id, usage: ev.message.usage ?? {} }
+          l.streaming = { id: ev.message.id, model: ev.message.model ?? '', usage: ev.message.usage ?? {} }
+          // Used even if it's stopped before it says anything.
+          l.meter.message(proc.spec.accountId, l.streaming.id, l.streaming.model, l.streaming.usage)
         } else if (ev.type === 'message_delta' && ev.usage && l.streaming) {
           // The final counts: assistant messages the CLI sends earlier carry partial output.
           const id = l.streaming.id
           const usage = { ...l.streaming.usage, ...ev.usage }
           l.finalUsage.set(id, usage)
-          const prev = l.usage.get(id)
-          if (prev) l.usage.set(id, { model: prev.model, usage })
+          l.meter.message(proc.spec.accountId, id, l.streaming.model, usage)
           const tokens = toTokenUsage(usage)
           if (tokens) emit({ type: 'usage', sessionId: l.sessionId, messageId: id, usage: tokens })
           this.follow((o) => o.usage(l.sessionId, id, usage))
@@ -1028,7 +1014,7 @@ export class SessionRunner {
         const real = msg.model !== '<synthetic>'
         const usage = msg.id && l.finalUsage.has(msg.id) ? l.finalUsage.get(msg.id) : msg.usage
         if (msg.id && usage && real) {
-          l.usage.set(msg.id, { model: msg.model ?? '', usage })
+          l.meter.message(proc.spec.accountId, msg.id, msg.model ?? '', usage)
           this.follow((o) => o.usage(l.sessionId, msg.id, usage))
         }
         if (m.error) l.apiError = m.error
@@ -1086,23 +1072,11 @@ export class SessionRunner {
 
   private onResult(l: Live, proc: ClaudeProcess, m: any): void {
     const accountId = proc.spec.accountId
-    // Usage for this turn, attributed to the account that served it.
-    let inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, estCostUsd = 0
-    for (const { model, usage } of l.usage.values()) {
-      inputTokens += usage.input_tokens ?? 0
-      outputTokens += usage.output_tokens ?? 0
-      cacheReadTokens += usage.cache_read_input_tokens ?? 0
-      cacheWriteTokens += usage.cache_creation_input_tokens ?? 0
-      estCostUsd += estimateCost(model, usage)
-    }
-    l.usage.clear()
+    l.meter.result(accountId, m.modelUsage)
     l.finalUsage.clear()
     if (!l.runtime.agents.some((a) => a.status === 'running' && a.background)) l.calls.clear()
     for (const a of l.runtime.agents) if (!a.background) this.endAgent(l, a, 'stopped')
     l.streaming = null
-    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens > 0) {
-      store.addStats(accountId, { turns: 1, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, estCostUsd })
-    }
     l.runtime.partial = ''
     // Background agents outlast the turn, and so do the questions they ask.
     l.runtime.pending = l.runtime.pending.filter((p) => p.agent && l.runtime.agents.some((a) => a.taskId === p.agent && a.status === 'running'))
@@ -1536,6 +1510,9 @@ export class SessionRunner {
 
   /** The accounts are ready, so sessions that waited while Switchboard was closed can go on. */
   startContinuing(): void {
+    // The studio says why nobody is paid.
+    for (const [id] of this.continuer.all()) this.follow((o) => o.runtime(this.live.get(id)!.runtime))
+    for (const id of Object.keys(this.queue.all())) this.followQueue(id)
     this.continuer.start()
     this.queue.start()
   }
@@ -1792,6 +1769,7 @@ export class SessionRunner {
   private onExit(l: Live, proc: ClaudeProcess, code: number | null, err: string | null): void {
     if (proc !== l.proc) return
     l.proc = null
+    if (proc.busy) l.meter.turn(proc.spec.accountId)
     const hadTasks = l.tasks.size > 0
     l.tasks.clear()
     this.tasks.ended(l.sessionId)

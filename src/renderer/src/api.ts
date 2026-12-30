@@ -130,7 +130,10 @@ export const api = {
     state: (office: string) => call<OfficeState>('office:state', office),
     live: (office: string) => call<Record<string, Live>>('office:live', office),
     /** Takes a moment for sessions that exist already: their tokens so far go in the safe. */
-    found: (office: string, name: string) => call<void>('office:found', office, name),
+    /** `people`: with a starting loan for that many (see startLoan.ts). */
+    found: (office: string, name: string, people = 0) => call<void>('office:found', office, name, people),
+    borrow: (office: string, people: number) => call<void>('office:borrow', office, people),
+    repay: (office: string) => call<void>('office:repay', office),
     reset: (office: string) => call<void>('office:reset', office),
     change: (office: string, patch: { name?: string; control?: 'auto' | 'manual'; payEvery?: number; ownDesks?: boolean; budget?: Budget; ideas?: IdeasMode; life?: Liveliness; you?: LookSpec; hours?: Hours }) => call<void>('office:change', office, patch),
     /** Give a session to the team of its office, or take it away. */

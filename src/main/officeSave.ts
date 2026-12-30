@@ -1,11 +1,13 @@
 // What an office keeps on disk, and how files from older versions become today's.
 import { asBudget, asHelpers, asIdeas, asLife } from './officeCheck'
 import { wholeExtras } from './officeExtras'
+import { asMarks, type SavedMark } from './officeMarks'
 import { asStaff, freshStaff } from './officeStaff'
 import type { Arranged } from '../shared/arrange'
 import { BUDGET } from '../shared/budget'
 import type { Gift } from '../shared/gifts'
 import { LEGENDS } from '../shared/legends'
+import { asStart } from '../shared/startLoan'
 import {
   bondKey, CARS, CHAT_KINDS, CLAUDES_DESK, claudesTaste, dice, fairRate, findSpot, firstCar, managerRate, MAX_AWARDS, meet, NINE_TO_FIVE, NO_MODS, NOTES, PAYDAY, PIECES, PLAIN, rollLook, rollWorkspace, YOU,
   type CarSpec, type Job, type Manager, type OfficeState, type Own, type Placed, type RepoEdit, type Worker
@@ -26,7 +28,7 @@ export interface Undo extends Arranged {
 /** What its wallpaper and floor cost. */
 export const papersOf = (u: Undo): number => (u.papers ?? []).reduce((n, p) => n + p.cost, 0)
 
-export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'gifts' | 'paced'> {
+export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'clock' | 'gifts' | 'paced'> {
   version: 2
   /** Pay, rent and people's needs are worked out up to here. */
   countedTo: number
@@ -38,6 +40,10 @@ export interface Saved extends Omit<OfficeState, 'id' | 'arranged' | 'gifts' | '
   hour: { at: number; by: Record<string, { changes: number; applause: number; tokens: number }> }
   /** What everybody changed, oldest first (see officeRepo.ts). */
   edits: SavedEdit[]
+  /** Who changed a file, where there's no more to say (see officeMarks.ts). */
+  marks: SavedMark[]
+  /** Transcripts from before 0.5.1 were looked through for files that commands changed. */
+  lookedBack: boolean
   undo: Undo | null
   /** Presents under the tree and the ones people got, oldest first. `years`: when the team gave the player theirs. */
   gifts: { years: number[]; list: Gift[] }
@@ -60,7 +66,7 @@ export function fresh(now: number): Saved {
     version: 2, founded: 0, name: '', funds: 0, delivery: 0, level: 0, earned: 0, incomeAt: now + PAYDAY, rent: 0, rentAhead: 0, loan: 0, payday: { every: PAYDAY, next: now + PAYDAY }, hours: NINE_TO_FIVE, control: 'auto', tier: 0, wall: 0, floor: 0, ownWalls: [0], ownFloors: [0],
     items: [], workers: [], hired: 0, you: { ...rollLook(dice(1)), hair: 0, style: 'short', skin: 0, outfit: 'overalls', top: 0, pants: 0, hat: 'none', hatColor: 0, glasses: false, beard: false }, mine: { wish: PLAIN, bought: [], car: pebble(1) },
     manager: newManager(), jobs: [], news: [], days: {}, ownDesks: true, budget: BUDGET, ideas: 'ask', sessions: [], countedTo: now, seen: [], left: [], hour: { at: hourOf(now), by: {} },
-    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], undo: null, gifts: { years: [], list: [] }, staff: freshStaff()
+    notes: [], bonds: {}, chat: [], network: { router: false, switch: false, wired: [] }, legends: [], edits: [], marks: [], lookedBack: true, undo: null, gifts: { years: [], list: [] }, staff: freshStaff()
   }
 }
 
@@ -153,13 +159,13 @@ const editsBefore = (j: Job): SavedEdit[] => (j.files ?? []).map((f) => ({ at: j
 export function asSaved(raw: any, now: number, sessions: string[]): Saved {
   const base = fresh(now)
   const old = raw.version !== 2
-  const { overhead: _o, weeks: _w, incomes: _i, sign: _s, front: _f, lot: _l, pets: _p, favourites: _v, plaques: _q, ...kept } = raw
+  const { overhead: _o, weeks: _w, incomes: _i, sign: _s, front: _f, lot: _l, pets: _p, start: _st, favourites: _v, plaques: _q, ...kept } = raw
   const d: Saved = {
     ...base, ...kept, version: 2,
     workers: (raw.workers ?? []).map((w: Worker) => wholeWorker(w, old)),
     jobs: (raw.jobs ?? []).map((j: Job) => ({ ...j, models: j.models ?? [], images: j.images ?? [] })),
-    ...together(raw), ...wholeExtras(raw),
-    budget: asBudget(raw.budget), ideas: asIdeas(raw.ideas), helpers: asHelpers(raw.helpers), life: raw.life === undefined ? undefined : asLife(raw.life),
+    ...together(raw), ...wholeExtras(raw), marks: asMarks(raw.marks), lookedBack: raw.lookedBack === true,
+    budget: asBudget(raw.budget), ideas: asIdeas(raw.ideas), helpers: asHelpers(raw.helpers), life: raw.life === undefined ? undefined : asLife(raw.life), ...(asStart(raw.start) && { start: asStart(raw.start) }),
     staff: asStaff(raw, (w) => wholeWorker(w, false)),
     mine: whole(raw.mine, base.mine),
     manager: wholeManager(raw.manager, base.manager, old)

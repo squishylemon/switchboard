@@ -5,7 +5,7 @@ import { projectFinder } from '../../../shared/projects'
 import { useApp, waitsIn } from '../state'
 import { basename, combinedUsage } from '../util'
 import { SessionRow } from './SessionRow'
-import { UsageBar } from './UsageBar'
+import { FiveHourAverage, UsageBar } from './UsageBar'
 import { UsageEventsSummary } from './UsageEvents'
 import type { SessionSummary } from '../../../shared/types'
 
@@ -138,7 +138,7 @@ export default function Sidebar() {
               {signedIn} of {accounts.length} account{accounts.length === 1 ? '' : 's'} signed in
             </span>
           </div>
-          <UsageBar compact label="5-hour, average" value={combined.fiveHour} />
+          <FiveHourAverage compact label="5-hour, average" combined={combined} />
           <UsageBar compact label="Weekly, average" value={combined.sevenDay} />
           <UsageEventsSummary accounts={accounts} />
         </button>

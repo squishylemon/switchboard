@@ -197,8 +197,9 @@ function StudioChip({ sessionKey, projectId }: { sessionKey: string; projectId?:
   const name = useApp((s) => (s.office?.founded ? s.office.name : null))
   const joined = useApp((s) => !!s.office?.sessions.includes(sessionKey))
   const inOffice = useApp((s) => s.view === 'office')
+  const shown = useApp((s) => !s.projectPage || s.projectOffice)
   // A project's page covers the office; what's sent from it still goes there.
-  if (name === null || (inOffice ? !projectId : !joined)) return null
+  if (name === null || (inOffice ? !projectId || shown : !joined)) return null
   const leave = () => {
     if (inOffice) useApp.getState().setView('chat')
     else api.office.assign(sessionKey, false).catch((e) => useApp.getState().showToast(e.message))
@@ -457,7 +458,7 @@ function AttachmentChip({ a, onRemove, onOpen }: { a: PendingAttachment; onRemov
 
 interface ComposerProps {
   sessionKey: string
-  /** On a project's page: the project new sessions go in. */
+  /** On a project's page or in its office: the project new sessions go in. */
   projectId?: string
   cwd: string
   busy: boolean

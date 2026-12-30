@@ -2,6 +2,24 @@
 
 What changed in each version. Switchboard shows this after an update, and the notes on each release come from it.
 
+## 0.5.1
+
+### Usage limits and tokens
+
+- An account whose weekly limit is used up no longer counts in the average of the 5-hour limits, because it can’t work until its week starts again. The sidebar and **Settings → Usage** say how many aren’t counted. If every account’s week is used up, they say so, and when the first one resets.
+- **Settings → Usage** now shows for each account how many tokens it used in all, in this 5-hour window and this week, and an estimate of how many its limits allow, how much is left and how long that lasts. While there isn’t enough to go by yet, it says so. The estimate depends on the model and the kind of work, and use outside Switchboard can make it too low.
+- The token counts now include everything agents write, work that was stopped, and agents that finish after Claude’s answer. Numbers from before this version stay as they were, a bit too low.
+
+### The studio’s wages and a starting loan (not in Lite)
+
+- The studio’s wages and rent now only run while somebody works, and for 10 minutes after that, or up to 30 while a command still runs in the background. While everybody waits for a usage limit or for your answer, or when Switchboard is just open, nothing is added. **The books** say whether pay runs and why. What the studio already owes stays and still gets paid.
+- A new studio can take a starting loan for 1, 2 or 3 more people, so you don’t have to begin with one. Choose it when you open the studio, or under **Hire** in one that’s already open, if it’s still in the garage, owes the bank nothing and can’t pay for them itself. You pay back 10% more than you got, a little on each payday, and only from what’s left after wages and rent. The amount never grows, and you can pay it all back early in **the books**. Each studio gets one.
+
+### The office from the start, and who changed a file (not in Lite)
+
+- A project’s office is now open from the start: switch between the project’s page and its office at the top right, also before the first session. You can hire, shop and decorate there, and your first message from the office starts a session in that same studio. If the project has no folder yet, the office tells you and asks for one before the first message.
+- **Files** in the studio now shows when a command changed a file, also when several agents work at once, a development server runs, the command commits what it changed, or the project is big. If it isn’t certain who changed it, it says **Claude’s team** with the possible names. If only something long or in the background ran, it says **While a command ran**, because that can also have been you. Uncertain changes don’t count as anybody’s work. For earlier sessions, files are marked afterwards if the conversation clearly shows that Claude or an agent wrote to them.
+
 ## 0.5.0 (29 December 2026)
 
 The stable version before this one was 0.4.1. If you come from there, 0.4.2, 0.4.3 and 0.4.4 are new for you as well. They brought a list of background tasks, messages that wait for a usage limit, a spelling checker and **Bypass permissions**. The [full changelog](https://github.com/squishylemon/switchboard/blob/main/CHANGELOG.md) has all of it.

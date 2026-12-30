@@ -109,12 +109,28 @@ const pics = () => (icons ??= { dir: art(DIR, { o: '#8a5a1e', y: '#e8b64c', Y: '
 /* ---------- Files as a tree ---------- */
 
 type By = RepoFile['by'][number]
-interface Dir { path: string; name: string; dirs: Dir[]; files: RepoFile[]; last: By | null }
+type Loose = NonNullable<RepoFile['loose']>
+/** The last change: somebody's, or one nobody can be named for. */
+type Last = By | Loose
+interface Dir { path: string; name: string; dirs: Dir[]; files: RepoFile[]; last: Last | null }
 type Row = { key: string; level: number; pos: number; size: number } & ({ dir: Dir; file?: undefined } | { file: RepoFile; dir?: undefined })
 
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
-const later = (a: By | null, b: By | null | undefined): By | null => (!b || (a && a.at >= b.at) ? a : b)
+const later = (a: Last | null, b: Last | null | undefined): Last | null => (!b || (a && a.at >= b.at) ? a : b)
+const lastOf = (f: RepoFile): Last | null => later(f.by[0] ?? null, f.loose)
+
+/** "Omar, Suki or Ayla" */
+const oneOf = (who: { name: string }[]): string => {
+  const names = [...new Set(who.map((w) => w.name))]
+  return names.length > 4 ? `${names.slice(0, 3).join(', ')} or somebody else` : names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0] ?? ''
+}
+/** What's known about a change that nobody can be named for. */
+const looseText = (l: Loose): string => {
+  const names = oneOf(l.who)
+  if (l.kind === 'team') return names ? `By ${names}: their commands ran at the same time, so it isn’t certain who it was` : 'A command of the team wrote to it. It isn’t known whose'
+  return `Changed while a command${names ? ` of ${names}` : ''} ran. That can have been the command, you or another program`
+}
 
 function plant(files: RepoFile[]): Dir {
   const root: Dir = { path: '', name: '', dirs: [], files: [], last: null }
@@ -129,10 +145,10 @@ function plant(files: RepoFile[]): Dir {
   }
   for (const f of files) dirOf(parentOf(f.path)).files.push(f)
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare
-  const settle = (d: Dir): By | null => {
+  const settle = (d: Dir): Last | null => {
     d.dirs.sort((a, b) => order(a.name, b.name))
     d.files.sort((a, b) => order(a.path, b.path))
-    for (const f of d.files) d.last = later(d.last, f.by[0])
+    for (const f of d.files) d.last = later(d.last, lastOf(f))
     for (const x of d.dirs) d.last = later(d.last, settle(x))
     return d.last
   }
@@ -243,7 +259,7 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
     <div className="rp" ref={box}>
       <header className="rp-head">
         <h2 className="o-text big" title={repo.folders.map((f) => f.path).join('\n')}>{repo.folders.length > 1 ? 'Project' : folder.name}</h2>
-        <p className="rp-note"><b>Switchboard’s own record</b> of what your team edited here. It isn’t the git history. Changes made by commands are only in it when it’s certain whose they are, and yours aren’t in it.</p>
+        <p className="rp-note"><b>Switchboard’s own record</b> of what your team edited here. It isn’t the git history. What a command changed has a name when it’s certain whose it was. Otherwise it says <b>Claude’s team</b>, and counts for nobody. Your own changes aren’t in it.</p>
         <RpTabs
           label="Project" id="rp-main" on={place.tab} onPick={(tab) => go({ tab, ...(tab === place.tab ? { file: null, commit: null } : {}) })}
           list={[['files', 'Files'], ['changes', <>Changes <small>{fmtNumber(repo.commits.length)}</small></>], ['people', <>People <small>{repo.people.length}</small></>]]}
@@ -275,6 +291,12 @@ export function OfficeRepo({ panel, state, onPerson, onJob }: ExtraProps<'repo'>
 
 /* ---------- The list of files ---------- */
 
+/** Who made the last change, as far as that's known. */
+function Whose({ last, state }: { last: Last; state: OfficeState }) {
+  if (!('kind' in last)) return <><Who id={last.who} name={last.name} state={state} scale={0.5} /><span>{last.name}</span></>
+  return <span className="rp-loose" data-short={last.kind === 'team' ? 'Team' : 'Maybe'} title={looseText(last)}>{last.kind === 'team' ? 'Claude’s team' : 'While a command ran'}</span>
+}
+
 const ROW = 34
 const FRESH = 4000
 
@@ -289,7 +311,8 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
   Object.assign(spot, { open, query, ours, active })
   useNow(30_000)
   const find = useDeferredValue(query.trim())
-  const changed = useMemo(() => folder.files.filter((f) => f.by.length), [folder])
+  const changed = useMemo(() => folder.files.filter((f) => f.by.length || f.loose), [folder])
+  const perhaps = useMemo(() => changed.filter((f) => !f.by.length && f.loose?.kind === 'maybe').length, [changed])
   const files = ours ? changed : folder.files
   const root = useMemo(() => plant(files), [files])
   const rows = useMemo((): Row[] => {
@@ -304,7 +327,7 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
     return m
   }, [repo, folder.path])
   const last = root.last
-  const newest = last && repo.commits.find((c) => c.who === last.who && c.files.some((f) => f.folder === folder.path))
+  const newest = last && !('kind' in last) && repo.commits.find((c) => c.who === last.who && c.files.some((f) => f.folder === folder.path))
 
   const box = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ from: 0, to: 40 })
@@ -421,20 +444,27 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
       </div>
       <Crumbs folder={folder.name} path={find ? '' : crumbs} onDir={toDir} />
       <div className="rp-last">
-        {last ? (
+        {last && 'kind' in last ? (
+          <>
+            <span className="rp-what" title={looseText(last)}>{last.kind === 'team' ? <><b>Claude’s team</b> changed a file</> : 'A file changed while a command ran'}</span>
+            <time>{ago(last.at)}</time>
+          </>
+        ) : last ? (
           <>
             <Who id={last.who} name={last.name} state={state} />
             <span className="rp-what"><b>{last.name}</b> {newest ? <button type="button" className="o-link" onClick={() => onCommit(newest.id)}>{newest.title}</button> : 'changed a file'}</span>
             <time>{ago(last.at)}</time>
           </>
         ) : <span className="rp-what">Nobody in your team has changed a file here yet.</span>}
-        <span className="rp-count" role="status">{find ? many(rows.length, 'match', 'matches') : `${many(folder.files.length, 'file')}, ${fmtNumber(changed.length)} changed by the team`}</span>
+        <span className="rp-count" role="status">{find ? many(rows.length, 'match', 'matches') : `${many(folder.files.length, 'file')}, ${fmtNumber(changed.length - perhaps)} changed by the team${perhaps ? `, ${fmtNumber(perhaps)} perhaps` : ''}`}</span>
       </div>
       <div className="rp-scroll" id="rp-tree" ref={box} role="tree" tabIndex={0} aria-label={`Files in ${folder.name}`} aria-activedescendant={at >= 0 ? 'rp-row-active' : undefined} onScroll={scrolled} onKeyDown={keys}>
         <div role="presentation" style={{ height: rows.length * ROW }}>
           {shown.map(([r, i]) => {
-            const by = r.dir ? r.dir.last : r.file.by[0]
-            const c = !r.dir && by && about.get(`${r.file.path}\n${by.who}`)
+            const by = r.dir ? r.dir.last : lastOf(r.file)
+            const c = !r.dir && by && !('kind' in by) && about.get(`${r.file.path}\n${by.who}`)
+            const names = !r.dir && by && 'kind' in by ? oneOf(by.who) : ''
+            const what = c ? c.title : names && (by as Loose).kind === 'maybe' ? `Perhaps ${names}` : names
             return (
               <div
                 key={r.key} id={i === at ? 'rp-row-active' : undefined} role="treeitem" aria-level={r.level} aria-posinset={r.pos} aria-setsize={r.size} aria-expanded={r.dir ? open.has(r.dir.path) : undefined} aria-selected={i === at}
@@ -446,8 +476,8 @@ function Tree({ state, repo, folder, spot, focus, onOpen, onCommit }: { state: O
                   <Pic img={r.dir ? pics().dir : pics().doc} scale={0.75} />
                   <span>{r.dir ? r.dir.name : find && parentOf(r.file.path) ? <><i>{parentOf(r.file.path)}/</i>{nameOf(r.file.path)}</> : nameOf(r.file.path)}</span>
                 </span>
-                <span className="rp-title" title={c ? c.title : undefined}>{r.file?.gone ? 'Not in the folder now' : c ? c.title : ''}</span>
-                <span className="rp-by">{by ? <><Who id={by.who} name={by.name} state={state} scale={0.5} /><span>{by.name}</span></> : r.file && <span className="rp-unknown" title="Nobody in your team changed this file, so Switchboard doesn’t know who did">Author not known</span>}</span>
+                <span className="rp-title" title={what || undefined}>{r.file?.gone ? 'Not in the folder now' : what}</span>
+                <span className="rp-by">{by ? <Whose last={by} state={state} /> : r.file && <span className="rp-unknown" title="Nobody in your team changed this file, so Switchboard doesn’t know who did">Author not known</span>}</span>
                 <span className="rp-when">{by ? ago(by.at) : ''}</span>
               </div>
             )
@@ -524,7 +554,9 @@ const sizeText = (n: number): string => (n < 1024 ? many(n, 'byte') : n < 1024 *
 function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: OfficeState; repo: Repo; folder: RepoFolder; path: string; onUp: (dir: string | null) => void; onCommit: (id: string) => void }) {
   const file = folder.files.find((f) => f.path === path) ?? folder.files.find((f) => f.path.toLowerCase() === path.toLowerCase())
   const by = file?.by[0]
-  const { data, error } = useFresh(`${folder.path}/${path}`, `${by?.at} ${file?.gone}`, () => api.office.repoFile(state.id, `${folder.path}/${path}`))
+  const loose = file?.loose && file.loose.at >= (by?.at ?? 0) ? file.loose : undefined
+  const last = loose ?? by
+  const { data, error } = useFresh(`${folder.path}/${path}`, `${last?.at} ${file?.gone}`, () => api.office.repoFile(state.id, `${folder.path}/${path}`))
   const [tab, setTab] = useState<'code' | 'edits'>('code')
   const head = useHeading()
   useNow(30_000)
@@ -538,8 +570,13 @@ function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: Office
         <Crumbs folder={folder.name} path={path} onDir={onUp} head={head} />
       </div>
       <div className="rp-last">
-        <Flash at={by?.at} />
-        {by ? (
+        <Flash at={last?.at} />
+        {loose ? (
+          <>
+            <span className="rp-what">{loose.kind === 'team' ? <><b>Changed by Claude’s team.</b> </> : null}{looseText(loose)}.{by ? ` Before that, ${by.name} changed it.` : ''}</span>
+            <time>{ago(loose.at)}</time>
+          </>
+        ) : by ? (
           <>
             <Who id={by.who} name={by.name} state={state} />
             <span className="rp-what"><b>{by.name}</b> changed it last{file!.by.length > 1 ? `, after ${file!.by.slice(1).map((b) => b.name).slice(0, 3).join(', ')}${file!.by.length > 4 ? ' and others' : ''}` : ''}</span>
@@ -563,7 +600,7 @@ function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: Office
                   </div>
                   <Diff path={path} edits={[e]} />
                 </li>
-              ))}</ul> : <p className="rp-none">Nobody in your team has changed this file.</p>
+              ))}</ul> : <p className="rp-none">{last ? 'It isn’t on record which lines changed.' : 'Nobody in your team has changed this file.'}</p>
             ) : text === null ? <p className="rp-none">{data.why}</p>
               : text === '' ? <p className="rp-none">This file is empty.</p> : (
                 <>
@@ -578,7 +615,7 @@ function FilePage({ state, repo, folder, path, onUp, onCommit }: { state: Office
                     ))}</div>}
                     <CodeBlock code={text} lang={langOfFile(path)} name={nameOf(path)} title={path} />
                   </div>
-                  <p className="rp-foot">{marks.length ? 'Marked lines come from your team’s newest edits. For the others, Switchboard doesn’t know who wrote them.' : by ? 'None of these lines could be matched to one of your team’s newest edits.' : ''}</p>
+                  <p className="rp-foot">{marks.length ? 'Marked lines come from your team’s newest edits. For the others, Switchboard doesn’t know who wrote them.' : last ? 'None of these lines could be matched to one of your team’s newest edits.' : ''}</p>
                 </>
               )}
           </div>

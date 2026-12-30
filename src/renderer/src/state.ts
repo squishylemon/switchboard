@@ -89,6 +89,8 @@ interface State {
   activeId: string | null
   /** The project whose page is open. */
   projectPage: string | null
+  /** That project's office is shown instead of its page. `view` alone can't say it: opening a project always shows the page first. */
+  projectOffice: boolean
   /** The folder picked for new sessions on a project's page. */
   projectFolders: Record<string, string>
   /** The project picked on the New session page ('' = none). Undefined: its folder decides. */
@@ -187,6 +189,7 @@ export const useApp = create<State>((set, get) => ({
   models: DEFAULT_MODELS,
   activeId: null,
   projectPage: null,
+  projectOffice: false,
   projectFolders: {},
   draftProject: undefined,
   projectDialog: null,
@@ -261,7 +264,7 @@ export const useApp = create<State>((set, get) => ({
   },
 
   openProject(id) {
-    set({ activeId: null, projectPage: id })
+    set({ activeId: null, projectPage: id, projectOffice: false })
   },
 
   async updateClaude() {
@@ -340,6 +343,12 @@ export const useApp = create<State>((set, get) => ({
     const page = id ? null : s.projectPage
     const prefs = s.prefsFor(id ?? (page ? newInProject(page) : NEW_SESSION))
     const cwd = id ? s.sessions.find((x) => x.id === id)?.cwd || s.draftCwd : page ? projectFolder(s, page) : s.draftCwd
+    // In its office the box shows no folder then: the team would work in the one some other session used last.
+    if (page && s.projectOffice && !ownFolder(s, page)) {
+      const e = new Error('Choose a folder first: the team needs one to work in.')
+      s.showToast(e.message)
+      throw e
+    }
     // Into a turn that's running, nothing new starts.
     if (!target?.interject) await folderAsked(cwd, id, prefs.permissionMode)
     stopSpeaking()
@@ -400,15 +409,15 @@ export const useApp = create<State>((set, get) => ({
   hireFor(project, role) {
     if (__LITE__) return
     const s = get()
-    // A project's page covers the office. A new session in the project shows it, and the right studio.
+    // What's open stays when it has the right studio. Else the project's page shows it.
     const stay = !s.projectPage && (!s.offices || s.officeId === officeOf(s.offices, null, project))
-    set({ ...(stay ? {} : { activeId: null, projectPage: null, draftProject: project, draftCwd: projectFolder(s, project) }), outreachPage: null, view: 'office', hiring: role })
+    set({ ...(stay ? {} : { activeId: null, projectPage: project, projectOffice: true }), outreachPage: null, view: 'office', hiring: role })
   },
   toggleLog() {
     set((s) => ({ logOpen: !s.logOpen }))
   },
   setView(view) {
-    set({ view })
+    set((s) => ({ view, projectOffice: view === 'office' && !s.activeId && !!s.projectPage }))
   },
   showToast(text, level = 'error') {
     set({ toast: { text, level } })
@@ -452,7 +461,6 @@ if (!__LITE__) {
   })
 }
 
-/** Where a project's new sessions start: the folder picked on its page, else its first one. */
 /** A new session was sent off: show it. */
 const started = (sessionId: string, cwd: string, title: string, prefs: ComposerPrefs) => (st: State): Partial<State> => ({
   activeId: sessionId,
@@ -465,8 +473,14 @@ const started = (sessionId: string, cwd: string, title: string, prefs: ComposerP
     : [{ id: sessionId, cwd, title, updatedAt: Date.now(), file: '', accountId: prefs.accountId }, ...st.sessions]
 })
 
+/** The folder picked on a project's page, else its first one. Undefined when it has none. */
+export function ownFolder(s: State, id: string): string | undefined {
+  return s.projectFolders[id] ?? s.projects.find((p) => p.id === id)?.folders[0]
+}
+
+/** Where a project's new sessions start. */
 export function projectFolder(s: State, id: string): string {
-  return s.projectFolders[id] ?? s.projects.find((p) => p.id === id)?.folders[0] ?? s.draftCwd
+  return ownFolder(s, id) ?? s.draftCwd
 }
 
 /** Index agents by tool call, reusing objects that didn't change (and the whole index if none did). */

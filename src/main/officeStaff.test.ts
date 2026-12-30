@@ -24,8 +24,9 @@ function studio(people: RoleId[], rules: Partial<StaffRules> = {}) {
     staff: { ...freshStaff(), raises: 'auto', hiring: 'auto', leaving: 'auto', ...rules }
   } as unknown as StaffData
   let quiet = true
+  let paid = true
   const s = new Staffing({
-    data: () => d, quiet: () => quiet, busyFor: (id) => busy.get(id) ?? 0, changed: () => {}, forgotten: (f) => calls.forgotten.push(f.worker.id), news: (_k, t) => calls.news.push(t),
+    data: () => d, quiet: () => quiet, paid: () => paid, busyFor: (id) => busy.get(id) ?? 0, changed: () => {}, forgotten: (f) => calls.forgotten.push(f.worker.id), news: (_k, t) => calls.news.push(t),
     hire: (c, why) => {
       const x = w(c.role, { name: c.name, hiredAt: now, rate: askOf(c), ruled: { at: now, ...hireCost(d as OfficeState), item: null, why } })
       assert.equal(c.legend, undefined)
@@ -38,6 +39,7 @@ function studio(people: RoleId[], rules: Partial<StaffRules> = {}) {
     get now() { return now },
     set now(t: number) { now = t },
     quiet(v: boolean) { quiet = v },
+    paid(v: boolean) { paid = v },
     tick() { s.tick(now) },
     /** Active days go by: a job a day by these people, or by nobody in particular. */
     days(count: number, by: Worker[] = []) { for (let i = 0; i < count; i++) { now += DAY; s.worked(now); for (const x of by) x.lastWorkAt = now } },
@@ -340,4 +342,26 @@ test('the mark for a skill comes off a job, only at its end, and a long text doe
   const at = performance.now()
   jobName(' '.repeat(100_000) + 'x')
   assert.ok(performance.now() - at < 500)
+})
+
+test('while pay is paused, no notice, no hire and no day of debt', () => {
+  const o = studio(['programmer', 'writer', 'writer'])
+  const [p, a] = o.d.workers
+  o.paid(false)
+  o.days(RULE.idle + 1, [p, a])
+  o.need('sound', RULE.missing)
+  o.tick()
+  assert.ok(!o.d.workers.some((w) => w.notice))
+  assert.equal(o.d.workers.length, 3)
+  assert.match(o.st.hire.wait, /paused/)
+  o.d.loan = 1e8
+  for (let i = 0; i < 5; i++) { o.now += DAY; o.tick() }
+  assert.equal(o.st.debt.days, 0)
+  o.paid(true)
+  o.tick()
+  assert.equal(o.st.debt.days, 1)
+  o.d.loan = 0
+  o.tick()
+  assert.equal(o.d.workers.length, 4)
+  assert.ok(o.d.workers[2].notice)
 })

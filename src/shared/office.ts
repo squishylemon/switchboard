@@ -10,6 +10,7 @@ import type { Role as OutreachRole } from './outreach'
 import type { Pet } from './pets'
 import { cantPlaceOutside, placeOf, type Front, type Lot, type Signs } from './plot.ts'
 import type { Staff, Terms } from './staff'
+import type { StartLoan } from './startLoan'
 import type { Doing } from './tools'
 import type { Effort } from './types'
 
@@ -885,8 +886,14 @@ export interface RepoEdit {
 export interface RepoFile {
   /** From the folder, with forward slashes. */
   path: string
-  /** Everybody who changed it, the last one first. Empty when the studio never touched it. */
+  /** Everybody who surely changed it, the last one first. */
   by: { who: string; name: string; edits: number; added: number; removed: number; at: number }[]
+  /**
+   * The last change nobody can be named for. 'team': commands of several people ran, one of them was it.
+   * 'maybe': something long or in the background ran, and it could just as well have been the user.
+   * `who`: everybody it could have been; empty when that isn't known.
+   */
+  loose?: { at: number; kind: 'team' | 'maybe'; who: { who: string; name: string }[] }
   /** Not there any more. */
   gone?: true
 }
@@ -1010,6 +1017,8 @@ export interface Day {
   overhead: number
   upkeep: number
   shop: number
+  /** The starting loan: what was paid back, less what came in. */
+  loan?: number
 }
 /** The day a moment belongs to in the books, where the computer is: "2026-12-24". */
 export const dayOf = (t: number): string => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -1149,6 +1158,16 @@ export function wantsRaise(w: Worker, all: Worker[], now: number): Pick<Raise, '
 /** Somebody's score for an hour: what they changed and the applause for it, against the tokens it took. */
 export const hourScore = (h: Omit<Award, 'at'>): number => (Math.min(h.changes, 3000) / 10 + h.applause * 40) / Math.sqrt(1 + h.tokens / (2 * M))
 
+/**
+ * Pay runs while somebody works, for a short pause after that, and a little longer while a command runs in the
+ * background. It doesn't while everybody waits for a usage limit, to go on later, or for the user, while nothing but
+ * such a command is left ('command'), or when nobody has anything to do.
+ */
+export interface PayClockState {
+  runs: boolean
+  why: 'work' | 'background' | 'pause' | 'limit' | 'later' | 'asks' | 'command' | 'idle'
+}
+
 /** Something that happened in the studio. */
 export interface News {
   id: string
@@ -1225,7 +1244,10 @@ export interface OfficeState {
   rentAhead: number
   /** What the safe couldn't pay on paydays. */
   loan: number
-  payday: { every: number; next: number }
+  /** `held`: how much of the time since `next` nobody was paid for. */
+  payday: { every: number; next: number; held?: number }
+  /** Whether pay and rent run right now (main/officeClock.ts). */
+  clock: PayClockState
   hours: Hours
   /** Who moves the player: they do, or the game. */
   control: 'auto' | 'manual'
@@ -1286,6 +1308,8 @@ export interface OfficeState {
   /** The janitor (see Helper), and how lively the office is; without it: lively. Both since 0.5.0. */
   helpers?: Helper[]
   life?: Liveliness
+  /** The starting loan, once it was taken (see startLoan.ts); it's not in `loan`. */
+  start?: StartLoan
 }
 
 export const MANAGER = 'manager'
@@ -1295,6 +1319,9 @@ export const YOU = 'you'
 export const owed = (s: Pick<OfficeState, 'workers' | 'manager' | 'rent' | 'loan'>): number => s.loan + s.rent + s.manager.owed + s.workers.reduce((n, w) => n + w.owed, 0)
 
 const clamp = (v: number, a = 0, b = 100) => Math.max(a, Math.min(b, v))
+
+/** From here on, being hungry, thirsty or bored costs mood. */
+export const MINDS = { hunger: 75, thirst: 80, fun: 20 }
 
 /** How they feel about working here, 0 to 100, and why. */
 export function moodOf(w: Worker, s: Pick<OfficeState, 'items' | 'payday'>, now: number): { mood: number; why: string[] } {
@@ -1308,15 +1335,15 @@ export function moodOf(w: Worker, s: Pick<OfficeState, 'items' | 'payday'>, now:
   const praise = recent.filter((f) => f.kind === 'applause').length
   if (praise) add(Math.min(24, praise * 9), 'applause')
   if (recent.length > praise) add(-Math.min(18, (recent.length - praise) * 6), 'criticism')
-  if (now > s.payday.next + 10 * 60_000 && w.owed > 0) add(-15, 'waiting for pay')
+  if (now > s.payday.next + (s.payday.held ?? 0) + 10 * 60_000 && w.owed > 0) add(-15, 'waiting for pay')
   const left = w.morale ? 1 - (now - w.morale.at) / (2 * 86_400_000) : 0
   if (left > 0) add(w.morale!.n * left, w.morale!.why)
   if (w.rate < fairRate(w) * 0.85) add(-8, 'paid less than they’re worth')
   if (w.awards.length) add(Math.min(8, w.awards.length * 2), 'employee of the hour')
-  if (w.hunger > 75) add(-8, 'hungry')
-  if (w.thirst > 80) add(-5, 'thirsty')
+  if (w.hunger > MINDS.hunger) add(-8, 'hungry')
+  if (w.thirst > MINDS.thirst) add(-5, 'thirsty')
   if (w.energy < 25) add(-14, 'overworked')
-  if (w.fun < 20) add(-6, 'bored')
+  if (w.fun < MINDS.fun) add(-6, 'bored')
   add(Math.min(14, s.items.filter((p) => ['fun', 'comfort', 'kitchen', 'decor'].includes(ITEM[p.item]?.kind) && !isOutside(p.item)).length * 1.2), 'a nice office')
   add(Math.min(8, w.bought.length), 'their own desk')
   return { mood: clamp(mood), why }

@@ -20,6 +20,7 @@ import { fmtDuration } from '../turns'
 import { fmtRel } from '../util'
 import { Markdown } from './Markdown'
 import { HireHelper } from './OfficeHelper'
+import { LoanHiring } from './OfficeLoan'
 import { GiftsTab, hasGifts, waitingFor } from './OfficeGifts'
 import { useOffice } from './officePanels'
 import { FormerList, HireHint, StaffNote, StaysPin } from './OfficeStaff'
@@ -159,7 +160,7 @@ function Offer({ value, min, max, onChange, label, marks, state }: { state: Offi
   return (
     <div className="o-bid">
       <div className="o-row spread"><b>{label}</b><b className="o-text">{amountText(value)} a day</b></div>
-      <span className="o-dim">For 24 hours. That’s {eachText(value, state)}.</span>
+      <span className="o-dim">For 24 hours in which pay runs. That’s {eachText(value, state)}.</span>
       <div className="o-row">
         <Btn icon="minus" aria-label={`${label}: less`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - STEP))} />
         <input type="range" min={min} max={max} step={STEP} value={value} aria-label={label} aria-valuetext={`${amountText(value)} a day`} onChange={(e) => onChange(Number(e.target.value))} />
@@ -806,6 +807,7 @@ export function HirePanel({ state, first, onHired, onShop }: { state: OfficeStat
   return (
     <div className="o-scroll">
       <HireHint state={state} onRole={(r) => { setRole(r); setWhich(0); setName(null) }} />
+      <LoanHiring state={state} />
       {!state.hired && <p className="o-gift"><Ico name="hire" /> <span><b>Your first hire is free</b>, and so is their desk. You only pay the salary.</span></p>}
       <section>
         <h3 className="o-text">Main skill</h3>

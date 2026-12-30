@@ -6,9 +6,10 @@ import { CURRENCIES, currencyName, fmtDate, fmtMoney, fmtNumber, fmtTime, type F
 import { api } from '../api'
 import { useApp, type SettingsTab } from '../state'
 import {
-  accountColor, addStats, combinedUsage, emptyStats, fmtReset, fmtTokens, fmtUsd, isLimited, planName, sumStats, totalTokens, usageScore
+  accountColor, addStats, combinedUsage, emptyStats, fmtReset, fmtTokens, fmtUsd, isLimited, planName, sumStats, totalTokens, usageScore, weekUsedUp
 } from '../util'
-import { UsageBar } from './UsageBar'
+import { LimitTokens, TotalTokens } from './TokenUse'
+import { FiveHourAverage, UsageBar } from './UsageBar'
 import { UsageEvents } from './UsageEvents'
 import { pickMode } from './BypassAsk'
 import { MODES } from './Composer'
@@ -212,7 +213,7 @@ function UsageTab() {
   const periods: [string, number][] = [['Today', 1], ['7 days', 7], ['30 days', 30]]
   const totals = periods.map(([, d]) => accounts.reduce((acc, a) => addStats(acc, sumStats(a.stats, d)), emptyStats()))
   const headroom = accounts
-    .filter((a) => a.loggedIn && a.enabled && !isLimited(a) && usageScore(a.usage) != null)
+    .filter((a) => a.loggedIn && a.enabled && !isLimited(a) && !weekUsedUp(a) && usageScore(a.usage) != null)
     .sort((x, y) => (usageScore(x.usage) ?? 0) - (usageScore(y.usage) ?? 0))[0]
 
   return (
@@ -234,7 +235,7 @@ function UsageTab() {
       <h3>All accounts</h3>
       <div className="total-grid">
         <div className="stat-card">
-          <UsageBar label="5-hour limit, average" value={combined.fiveHour} />
+          <FiveHourAverage label="5-hour limit, average" combined={combined} />
         </div>
         <div className="stat-card">
           <UsageBar label="Weekly limit, average" value={combined.sevenDay} />
@@ -296,7 +297,9 @@ function UsageTab() {
                 {u?.available ? (
                   <>
                     <UsageBar label="5-hour" value={u.fiveHour?.utilization ?? null} resetsAt={u.fiveHour?.resetsAt} />
+                    <LimitTokens name="5-hour" use={a.tokens.five} blocked={!!weekUsedUp(a)} />
                     <UsageBar label="Weekly" value={u.sevenDay?.utilization ?? null} resetsAt={u.sevenDay?.resetsAt} />
+                    <LimitTokens name="weekly" use={a.tokens.week} />
                     {u.sevenDayOpus?.utilization != null && <UsageBar label="Weekly · Opus" value={u.sevenDayOpus.utilization} resetsAt={u.sevenDayOpus.resetsAt} />}
                     {u.sevenDaySonnet?.utilization != null && <UsageBar label="Weekly · Sonnet" value={u.sevenDaySonnet.utilization} resetsAt={u.sevenDaySonnet.resetsAt} />}
                     {u.modelScoped.map((m) => (
@@ -328,6 +331,7 @@ function UsageTab() {
                 <div>
                   <span className="stat-label">Live sessions</span> {a.liveSessions}
                 </div>
+                <TotalTokens view={a.tokens} />
               </div>
             </div>
           )
@@ -335,6 +339,9 @@ function UsageTab() {
       </div>
       <p className="hint">
         Plan limits are each account's own figures, read from the CLI's usage data. Token counts cover turns that Switchboard ran. The API-equivalent figure estimates what the same tokens would cost on the API; it isn't what your plan charges.
+      </p>
+      <p className="hint">
+        Anthropic only says how many percent of a limit are used. Switchboard compares that with the tokens used here to estimate how many the full limit allows. It depends on the model and the kind of work, because limits don’t count every kind of token the same, and most tokens are cache reads. Use outside Switchboard, for example on claude.ai or another computer, isn’t in the token counts. It’s left out of the estimate where it can be told apart; otherwise the estimate is too low.
       </p>
     </div>
   )

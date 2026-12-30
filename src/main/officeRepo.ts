@@ -1,19 +1,22 @@
 // The studio's work, told the way a code host would: its folders, who changed which file, and a
 // "commit" for everything a job changed. It's Switchboard's own record of the edits it saw, and of the
-// files that surely only one person's command can have changed (see officeTrace.ts). Git is only asked
+// files that surely only one person's command can have changed (see officeTrace.ts; for the others, officeMarks.ts). Git is only asked
 // which files there are; nothing here changes a repository.
 //
 // The window can ask for the text of a file, so what it may see is decided here: files in the folders
 // the studio's sessions work in, by their real path, and never ones that hold keys or passwords.
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { folderKey } from '../shared/projects'
 import { dayOf, type Award, type Feedback, type Job, type Made, type Portfolio, type Repo, type RepoCommit, type RepoEdit, type RepoFile, type RepoFolder, type RepoText } from '../shared/office'
+import { treeKiller } from './leftovers'
 import { fileUrl } from './media'
+import { gitSettings, onHost, placesIn, realPath } from './officeGuard'
 import { hideSecrets } from './officeNet'
 import { dataDir, inside, onPath } from './paths'
+import type { SavedMark } from './officeMarks'
 import type { SavedEdit } from './officeSave'
 
 const KEEP_EDITS = 1500
@@ -72,10 +75,10 @@ export function isSecret(path: string): boolean {
 /** The real path of a file in one of the folders, or null: links that lead out don't count. */
 async function within(path: string, folders: string[]): Promise<{ file: string; folder: string } | null> {
   // Looking at \\host\share would make Windows send credentials there.
-  if (/^[\\/]{2}/.test(path) || !isAbsolute(path) || path.includes('\0') || path.split(/[\\/]/).includes('..')) return null
+  if (onHost(path) || !isAbsolute(path) || path.includes('\0') || path.split(/[\\/]/).includes('..')) return null
   try {
-    const file = await realpath(path)
-    for (const folder of folders) if (inside(await realpath(folder), file)) return { file, folder }
+    const file = realPath(path)
+    if (file) for (const folder of folders) if (inside(await realpath(folder), file)) return { file, folder }
   } catch {
     /* it isn't there */
   }
@@ -110,14 +113,26 @@ export function nothing(): string {
 
 /**
  * Ask git something. The folder's own settings can name programs for it to run, so those are off: the
- * file monitor, hooks, a pager, and fetching what a partial clone left out.
+ * file monitor, hooks, a pager, and fetching what a partial clone left out. Filters aren't: whoever asks
+ * for something that compares contents has to switch those off (officeTrace.ts). `input` is typed into it.
  */
-export function git(cwd: string, folders: string[], args: string[]): Promise<string | null> {
+export async function git(cwd: string, folders: string[], args: string[], input?: string, patience = 15_000): Promise<string | null> {
   const file = gitFor([cwd, ...folders])
-  if (!file) return Promise.resolve(null)
-  const safe = ['--no-pager', '-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${nothing()}`]
+  if (!file || gitSettings(cwd) === null) return null
+  const safe = ['--no-pager', '-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', 'core.bigFileThreshold=50m', '-c', `core.hooksPath=${nothing()}`]
   const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: 'none', GIT_TERMINAL_PROMPT: '0' }
-  return new Promise((done) => execFile(file, [...safe, ...args], { cwd, windowsHide: true, timeout: 15_000, maxBuffer: 20_000_000, env }, (e, out) => done(e ? null : out)))
+  return new Promise((done) => {
+    const child = execFile(file, [...safe, ...args], { cwd, windowsHide: true, maxBuffer: 20_000_000, env }, (e, out) => { clearTimeout(late); done(e ? null : out) })
+    // On Windows git.exe is often only a starter: ending it alone leaves the real one running, for hours in a prepared repository.
+    const late = setTimeout(() => {
+      if (process.platform !== 'win32' || !child.pid) return void child.kill()
+      const [killer, how, its] = treeKiller([child.pid])
+      execFile(killer, how, { windowsHide: true, timeout: 20_000, env: its }, () => child.kill())
+    }, patience)
+    if (input === undefined) return
+    child.stdin?.on('error', () => {}) // it ended before it read everything
+    child.stdin?.end(input)
+  })
 }
 
 const SKIP = new Set(['node_modules', '.git', '.hg', '.svn', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.next', '.cache', '.idea', '.vs', 'Library', 'AppData'])
@@ -145,13 +160,10 @@ export async function walk(root: string): Promise<{ files: string[]; more: boole
   return { files: files.slice(0, MAX_FILES), more: more || files.length > MAX_FILES }
 }
 
-/** Without what's in folders that are links to somewhere else: on Windows, git goes into those. */
+/** Without what's in folders that are links to somewhere else, or to secrets: on Windows, git goes into those. */
 export async function staying(root: string, files: string[]): Promise<string[]> {
-  const dirOf = (f: string) => f.slice(0, Math.max(0, f.lastIndexOf('/')))
-  const real = await realpath(root).catch(() => root)
-  const dirs = [...new Set(files.map(dirOf))].filter(Boolean)
-  const out = new Set((await Promise.all(dirs.map(async (d) => (inside(real, await realpath(join(root, d)).catch(() => '')) ? '' : d)))).filter(Boolean))
-  return files.filter((f) => !out.has(dirOf(f)))
+  const places = await Promise.all(files.map(placesIn(root, isSecret)))
+  return files.filter((_, i) => places[i])
 }
 
 const trees = new Map<string, { at: number; tree: Promise<{ git: boolean; files: string[]; more: boolean }> }>()
@@ -176,12 +188,7 @@ function treeOf(folder: string, folders: string[]): Promise<{ git: boolean; file
 
 /** The real path of a file that was just edited: a link or a short name can lead to one with keys. */
 function realOf(path: string): string {
-  if (/^[\\/]{2}/.test(path)) return path
-  try {
-    return realpathSync.native(path)
-  } catch {
-    return path
-  }
+  return realPath(path) || path
 }
 
 /** Lines of a change ("+text") without the keys in them. */
@@ -190,12 +197,12 @@ function safeLines(lines: string[]): string[] {
   return lines.map((l, i) => l.slice(0, 1) + text[i])
 }
 
-/** Write down an edit. When there are too many, the older ones of a job to a file become one. */
-export function record(edits: SavedEdit[], e: SavedEdit, lines: string[]): void {
+/** Write down an edit. When there are too many, the older ones of a job to a file become one. Says which had to go. */
+export function record(edits: SavedEdit[], e: SavedEdit, lines: string[]): SavedEdit[] {
   edits.push(isSecret(e.path) || isSecret(realOf(e.path)) ? e : { ...e, lines: [...safeLines(lines).slice(0, LINES).map((l) => (l.length > 160 ? l.slice(0, 159) + '…' : l)), ...(lines.length > LINES ? [` … ${lines.length - LINES} more`] : [])] })
   const old = edits[edits.length - 1 - KEEP_LINES]
   if (old) delete old.lines
-  if (edits.length <= KEEP_EDITS) return
+  if (edits.length <= KEEP_EDITS) return []
   const half = KEEP_EDITS / 2
   const merged = new Map<string, SavedEdit>()
   for (const x of edits.slice(0, half)) {
@@ -205,12 +212,12 @@ export function record(edits: SavedEdit[], e: SavedEdit, lines: string[]): void 
     else merged.set(key, { ...x })
   }
   edits.splice(0, half, ...merged.values())
-  if (edits.length > KEEP_EDITS) edits.splice(0, edits.length - KEEP_EDITS)
+  return edits.splice(0, Math.max(0, edits.length - KEEP_EDITS))
 }
 
-interface Placed extends SavedEdit { folder: string; rel: string }
+type Placed<T = SavedEdit> = T & { folder: string; rel: string }
 
-function placed(edits: SavedEdit[], folders: string[]): Placed[] {
+function placed<T extends { path: string }>(edits: T[], folders: string[]): Placed<T>[] {
   const keys = folders.map((f) => [f, folderKey(f) + '/'] as const)
   return edits.flatMap((e) => {
     const k = folderKey(e.path)
@@ -219,8 +226,9 @@ function placed(edits: SavedEdit[], folders: string[]): Placed[] {
   })
 }
 
-export async function repoOf(all: SavedEdit[], folders: string[], running: (commit: string) => boolean): Promise<Repo> {
+export async function repoOf(all: SavedEdit[], marks: SavedMark[], folders: string[], running: (commit: string) => boolean): Promise<Repo> {
   const edits = placed(all, folders)
+  const known = placed(marks, folders)
   const list: RepoFolder[] = []
   for (const folder of folders) {
     const tree = await treeOf(folder, folders)
@@ -233,12 +241,31 @@ export async function repoOf(all: SavedEdit[], folders: string[], running: (comm
       const key = same.get(e.rel.toLowerCase()) ?? e.rel
       let f = files.get(key)
       if (!f) {
-        files.set(key, (f = { path: e.rel, by: [], ...(existsSync(join(folder, e.rel)) ? {} : { gone: true as const }) }))
+        files.set(key, (f = { path: e.rel, by: [], ...(realPath(join(folder, e.rel)) ? {} : { gone: true as const }) }))
         same.set(e.rel.toLowerCase(), key)
       }
       const who = f.by.find((b) => b.who === e.who)
       if (who) Object.assign(who, { edits: who.edits + 1, added: who.added + e.added, removed: who.removed + e.removed, at: Math.max(who.at, e.at), name: e.name })
       else f.by.push({ who: e.who, name: e.name, edits: 1, added: e.added, removed: e.removed, at: e.at })
+    }
+    for (const m of known) {
+      if (m.folder !== folder || isSecret(m.rel)) continue
+      const key = same.get(m.rel.toLowerCase()) ?? m.rel
+      let f = files.get(key)
+      if (!f) {
+        // What isn't in a whole list is gone, or git leaves it out on purpose. Of very many files at once, those that are gone don't matter.
+        const there = realPath(join(folder, m.rel))
+        if (there ? !tree.more : m.kind === 'sure' && !m.edits) continue
+        files.set(key, (f = { path: m.rel, by: [], ...(there ? {} : { gone: true as const }) }))
+        same.set(m.rel.toLowerCase(), key)
+      }
+      if (m.kind !== 'sure') { if (!f.loose || m.at > f.loose.at) f.loose = { at: m.at, kind: m.kind, who: m.who } }
+      else {
+        const [p] = m.who
+        const who = f.by.find((b) => b.who === p.who)
+        if (who) Object.assign(who, { at: Math.max(who.at, m.at), edits: who.edits + (m.edits ?? 0), added: who.added + (m.added ?? 0), removed: who.removed + (m.removed ?? 0) })
+        else f.by.push({ ...p, edits: m.edits ?? 0, added: m.added ?? 0, removed: m.removed ?? 0, at: m.at })
+      }
     }
     for (const f of files.values()) f.by.sort((a, b) => b.at - a.at)
     list.push({ path: slashes(folder), name: basename(folder) || folder, git: tree.git, files: [...files.values()].sort((a, b) => (a.path < b.path ? -1 : 1)), more: tree.more })
@@ -280,13 +307,13 @@ function editsOf(all: SavedEdit[], folders: string[], folder: string, path: stri
   return placed(all, folders).filter((e) => e.folder === folder && e.rel.toLowerCase() === rel).slice(-30).reverse().map(({ path: _p, title: _t, folder: _f, rel: _r, ...e }) => e)
 }
 
-export async function textOf(path: unknown, all: SavedEdit[], folders: string[]): Promise<RepoText> {
+export async function textOf(path: unknown, all: SavedEdit[], marks: SavedMark[], folders: string[]): Promise<RepoText> {
   const at = typeof path === 'string' ? await within(path, folders) : null
   if (typeof path !== 'string' || !at) {
     // A file that's gone still has its record. Nothing is read, so its written path is enough.
-    const [e] = typeof path === 'string' && !isSecret(path) ? placed([{ path } as SavedEdit], folders) : []
-    const edits = e && !existsSync(e.path) ? editsOf(all, folders, e.folder, e.rel) : []
-    if (!edits.length) throw new Error('That file isn’t in one of the studio’s folders any more.')
+    const [e] = typeof path === 'string' && !isSecret(path) ? placed([{ path }], folders) : []
+    const edits = e && !realPath(e.path) ? editsOf(all, folders, e.folder, e.rel) : []
+    if (!e || realPath(e.path) || (!edits.length && !placed(marks, folders).some((m) => m.folder === e.folder && m.rel.toLowerCase() === e.rel.toLowerCase()))) throw new Error('That file isn’t in one of the studio’s folders any more.')
     return { path: slashes(e.path), size: 0, text: null, why: 'This file isn’t in the folder now. What the team changed in it is still on record.', edits }
   }
   // By either name: a harmless link can lead to a file with keys.

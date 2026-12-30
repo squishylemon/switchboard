@@ -78,7 +78,12 @@ export function ProjectView({ project }: { project: Project }) {
             </button>
           )}
           {Board && <Suspense><Board project={project.id} /></Suspense>}
-          {mine.length === 0 && <div className="empty-card">No sessions yet. Write a message below to start one.</div>}
+          {mine.length === 0 && (
+            <div className="empty-card">
+              No sessions yet. Write a message below to start one.
+              {!__LITE__ && <> You can also <button className="link-btn" onClick={() => useApp.getState().setView('office')}>open the project’s office</button> first.</>}
+            </div>
+          )}
           {GROUPS.map(({ label, has }) => {
             const list = mine.filter((s) => has(runtimes[s.id]))
             if (!list.length) return null

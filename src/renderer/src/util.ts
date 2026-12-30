@@ -1,9 +1,9 @@
 import type { AccountUsage, AccountView, DayStats, TokenUsage, TranscriptItem } from '../../shared/types'
 
-import { fmtDate, fmtNumber } from '../../shared/format'
+import { fmtDate, fmtNumber } from '../../shared/format.ts'
 
-export { fmtTokens, fmtTokensFine, fmtUsd } from '../../shared/format'
-export { basename, fmtReset, toolSummary } from '../../shared/tools'
+export { fmtTokens, fmtTokensFine, fmtUsd } from '../../shared/format.ts'
+export { basename, fmtReset, toolSummary } from '../../shared/tools.ts'
 
 export const emptyUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 })
 
@@ -113,14 +113,43 @@ export function usageScore(u: AccountUsage | null | undefined): number | null {
   return Math.max(u.fiveHour?.utilization ?? 0, u.sevenDay?.utilization ?? 0)
 }
 
+/** Whether the account's weekly limit is used up, so that it can't work whatever is left of the five hours, and when it resets if that's known. */
+export function weekUsedUp(a: AccountView): { resetsAt: number | null } | null {
+  const now = Date.now()
+  const week = a.usage?.available ? a.usage.sevenDay : null
+  const resets = week?.resetsAt ? Date.parse(week.resetsAt) || null : null
+  // Opus and Sonnet have weekly limits of their own (seven_day_opus…): the account can still work with the other models.
+  const refused = a.limitedReason === 'seven_day' && isLimited(a)
+  // A reading from before the reset says nothing about the new week.
+  const full = (week?.utilization ?? 0) >= 100 && !(resets && resets <= now)
+  if (!refused && !full) return null
+  return { resetsAt: resets && resets > now ? resets : refused ? a.limitedUntil : null }
+}
+
+export interface CombinedUsage {
+  fiveHour: number | null
+  sevenDay: number | null
+  counted: number
+  /** Accounts whose week is used up: they don't count in `fiveHour`. `all`: no other one is left. `resetsAt`: the earliest reset. */
+  usedUp: { count: number; all: boolean; resetsAt: number | null }
+}
+
 /** Average utilization across signed-in, enabled accounts that report plan limits. */
-export function combinedUsage(accounts: AccountView[]): { fiveHour: number | null; sevenDay: number | null; counted: number } {
-  const xs = accounts.filter((a) => a.loggedIn && a.enabled && a.usage?.available)
-  const avg = (f: (u: AccountUsage) => number | null | undefined) => {
-    const vals = xs.map((a) => f(a.usage!)).filter((v): v is number => v != null)
+export function combinedUsage(accounts: AccountView[]): CombinedUsage {
+  const active = accounts.filter((a) => a.loggedIn && a.enabled)
+  const xs = active.filter((a) => a.usage?.available)
+  const weeks = active.map(weekUsedUp).filter((w) => w !== null)
+  const resets = weeks.map((w) => w.resetsAt).filter((t) => t !== null)
+  const avg = (of: AccountView[], f: (u: AccountUsage) => number | null | undefined) => {
+    const vals = of.map((a) => f(a.usage!)).filter((v): v is number => v != null)
     return vals.length ? vals.reduce((p, c) => p + c, 0) / vals.length : null
   }
-  return { fiveHour: avg((u) => u.fiveHour?.utilization), sevenDay: avg((u) => u.sevenDay?.utilization), counted: xs.length }
+  return {
+    fiveHour: avg(xs.filter((a) => !weekUsedUp(a)), (u) => u.fiveHour?.utilization),
+    sevenDay: avg(xs, (u) => u.sevenDay?.utilization),
+    counted: xs.length,
+    usedUp: { count: weeks.length, all: weeks.length > 0 && weeks.length === active.length, resetsAt: resets.length ? Math.min(...resets) : null }
+  }
 }
 
 export function isLimited(a: AccountView): boolean {

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback } from 'react'
 import { api } from '../api'
 import type { TranscriptItem } from '../../../shared/types'
-import { NEW_SESSION, useApp } from '../state'
+import { NEW_SESSION, newInProject, ownFolder, useApp } from '../state'
 import { Transcript } from './Transcript'
 import { SetupCard } from './SetupCard'
 import { PermissionDock } from './PermissionCard'
@@ -9,7 +9,7 @@ import { atDesk, useOfficeDesk } from './answering'
 import { Composer } from './Composer'
 import { ProjectView } from './ProjectView'
 import { Guard, plainOf, Unshown } from './Guard'
-import { ShieldAlert } from 'lucide-react'
+import { FolderOpen, ShieldAlert } from 'lucide-react'
 
 // Switchboard Lite is built without the game. (The constant itself, because the bundler doesn't see
 // through LITE here and would put it in after all.)
@@ -18,13 +18,25 @@ const NONE: TranscriptItem[] = []
 
 /** Instead of the office when it can't be drawn. */
 function Closed({ again }: { again: () => void }) {
+  const onProject = useApp((s) => !s.activeId && !!s.projectPage)
   return (
     <div className="center unshown" role="status">
-      <p>The office can’t be shown right now. Your conversation isn’t affected.</p>
+      <p>The office can’t be shown right now. Your {onProject ? 'project' : 'conversation'} isn’t affected.</p>
       <div className="unshown-actions">
         <button className="btn small" onClick={again}>Try again</button>
-        <button className="btn small ghost" onClick={() => useApp.getState().setView('chat')}>Show the conversation</button>
+        <button className="btn small ghost" onClick={() => useApp.getState().setView('chat')}>Show the {onProject ? 'project' : 'conversation'}</button>
       </div>
+    </div>
+  )
+}
+
+/** In the office of a project without a folder. Everything there works, but nobody can be sent to work yet. */
+function NoFolder({ project }: { project: string }) {
+  return (
+    <div className="folder-note" role="note">
+      <FolderOpen size={16} aria-hidden />
+      <p>This project has no folder yet. The team needs one before your first message.</p>
+      <button className="btn small" onClick={() => useApp.setState({ projectDialog: { id: project } })}>Add a folder…</button>
     </div>
   )
 }
@@ -36,8 +48,9 @@ export default function SessionView() {
   const loading = useApp((s) => (s.activeId ? s.loading[s.activeId] : false))
   const runtime = useApp((s) => (s.activeId ? s.runtimes[s.activeId] : undefined))
   const draftCwd = useApp((s) => s.draftCwd)
-  const project = useApp((s) => s.projects.find((p) => p.id === s.projectPage))
-  const view = useApp((s) => s.view)
+  const project = useApp((s) => (s.activeId ? undefined : s.projects.find((p) => p.id === s.projectPage)))
+  const inOffice = useApp((s) => s.view === 'office' && (!project || s.projectOffice))
+  const folder = useApp((s) => (project ? ownFolder(s, project.id) ?? '' : s.draftCwd))
   const hasCli = useApp((s) => !!s.info?.claudePath)
   const studio = useApp((s) => (s.office?.founded ? s.office.name : null))
   const busy = !!runtime && ['starting', 'running', 'waiting'].includes(runtime.status)
@@ -57,10 +70,10 @@ export default function SessionView() {
     )
   }
 
-  if (!activeId && project) return <ProjectView key={project.id} project={project} />
+  if (project && !inOffice) return <ProjectView key={project.id} project={project} />
 
   // The office is about everything the studio does, so it stays as it is when another session is opened.
-  if (view === 'office' && OfficeView) {
+  if (inOffice && OfficeView) {
     // Permissions are given at the computer in there. Until it's there, or when it can't be drawn, their card is here.
     const pending = runtime?.pending.filter((r) => !atDesk(r, desk)) ?? []
     return (
@@ -71,9 +84,11 @@ export default function SessionView() {
           </Suspense>
         </Guard>
         {pending.length ? <PermissionDock pending={pending} /> : null}
+        {project && !folder && <NoFolder project={project.id} />}
         <Composer
-          sessionKey={activeId ?? NEW_SESSION}
-          cwd={session?.cwd ?? draftCwd}
+          sessionKey={activeId ?? (project ? newInProject(project.id) : NEW_SESSION)}
+          projectId={project?.id}
+          cwd={session?.cwd ?? folder}
           busy={busy}
           onStop={stop}
           currentAccount={runtime?.accountId ?? session?.accountId ?? null}

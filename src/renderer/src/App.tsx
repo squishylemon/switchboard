@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Bot, Building2, LoaderCircle, MessageSquareText, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
+import { Bot, Building2, FolderKanban, LoaderCircle, MessageSquareText, PanelRight, SquareTerminal, TriangleAlert, X } from 'lucide-react'
 import { useApp, type View, useFormats } from './state'
 import { api } from './api'
 import { openTasks, useTasks } from './tasks'
@@ -86,18 +86,22 @@ const VIEWS: [View, typeof Bot, string, string][] = [
   ['chat', MessageSquareText, 'Conversation', 'The conversation'],
   ['office', Building2, 'Office', 'Office: run a studio whose people split up what you ask for']
 ]
+const PROJECT_VIEWS: typeof VIEWS = [
+  ['chat', FolderKanban, 'Project', 'The project and its sessions'],
+  ['office', Building2, 'Office', 'Office: this project’s studio, also before its first session']
+]
 
-function ViewSwitch() {
-  const view = useApp((s) => s.view)
+function ViewSwitch({ onProject }: { onProject: boolean }) {
+  const view = useApp((s) => (onProject && !s.projectOffice ? 'chat' : s.view))
   return (
     <div className="seg view-switch" role="group" aria-label="View">
-      {VIEWS.map(([v, Icon, label, title]) => (
+      {(onProject ? PROJECT_VIEWS : VIEWS).map(([v, Icon, label, title]) => (
         <button
           key={v}
           aria-pressed={view === v}
           aria-label={label}
           title={title}
-          onClick={() => useApp.getState().setView(v)}
+          onClick={() => v !== view && useApp.getState().setView(v)}
         >
           <Icon size={15} />
         </button>
@@ -148,7 +152,7 @@ function Topbar() {
       )}
       <div className="spacer" />
       {activeId && <SessionTokens key={activeId} sessionId={activeId} />}
-      {!LITE && !onProject && <ViewSwitch />}
+      {!LITE && <ViewSwitch onProject={onProject} />}
       <button
         className={`icon-btn ${logOpen ? 'on' : ''}`}
         onClick={() => {

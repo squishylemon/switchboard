@@ -62,6 +62,7 @@
 .rp-by { height: 100%; display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .rp-by > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .rp-unknown { color: var(--muted); }
+.rp-loose { font-style: italic; }
 .rp-when { text-align: right; }
 .rp-twist { flex: none; width: 9px; height: 9px; }
 .rp-twist:is(.open, .shut)::before { content: ''; display: block; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
@@ -212,8 +213,9 @@
 }
 @container rp (max-width: 460px) {
   .rp-row { grid-template-columns: minmax(0, 1fr) auto 62px; gap: 6px; padding-left: calc(2px + min(var(--level), 8) * 9px); }
-  .rp-by > span:last-child:not(.rp-unknown) { display: none; }
-  .rp-by .rp-unknown { font-size: 0; }
+  .rp-by > span:last-child:not(.rp-unknown, .rp-loose) { display: none; }
+  .rp-by :is(.rp-unknown, .rp-loose) { font-size: 0; }
+  .rp-by .rp-loose::before { content: attr(data-short); font-size: 12px; }
   .rp-by .rp-unknown::before { content: '?'; font-size: 12px; }
   .rp-code.marked { grid-template-columns: 58px minmax(0, 1fr); }
   .rp-marks .t { display: none; }

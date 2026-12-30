@@ -22,7 +22,7 @@ const HIRING_HINT: Record<Say, string> = {
 const LEAVING_HINT: Record<Say, string> = {
   off: 'Only you let people go.',
   suggest: `You get a suggestion on the card of anybody without a job for ${RULE.idle} working days, or when the studio is deep in debt.`,
-  auto: `Whoever had no job for ${RULE.idle} working days gets notice, or whoever is needed least when the studio is deep in debt. They leave after 24 opening hours, one a week at most. Never the last one with a skill, a legend, a marketer or support specialist, or anybody with “Stays”, a model or an effort of their own.`
+  auto: `Whoever had no job for ${RULE.idle} working days gets notice, or whoever is needed least when the studio is deep in debt. They leave after 24 opening hours in which pay runs, one a week at most. Never the last one with a skill, a legend, a marketer or support specialist, or anybody with “Stays”, a model or an effort of their own.`
 }
 
 const act = (what: Promise<void>): void => void what.catch(oops)
@@ -90,7 +90,7 @@ function Notice({ w, state, now }: { w: Worker; state: OfficeState; now: number 
   return (
     <div className="o-talk" role="group" aria-label={`${w.name} is leaving`}>
       <h3 className="o-text">{w.name} is leaving</h3>
-      <p>{w.notice!.why}. {last ? `The last day is ${fmtDate(last, { weekday: 'long' })} at the earliest.` : `That’s after ${Math.ceil(Math.max(0, w.notice!.left) / 3_600_000)} more opening hours.`} A job ends the notice.</p>
+      <p>{w.notice!.why}. {last ? `The last day is ${fmtDate(last, { weekday: 'long' })} at the earliest.` : `That’s after ${Math.ceil(Math.max(0, w.notice!.left) / 3_600_000)} more opening hours in which pay runs.`} A job ends the notice.</p>
       <Btn look="go" onClick={() => act(api.office.staff(state.id, 'keep', w.id))}>Keep {w.name}</Btn>
     </div>
   )

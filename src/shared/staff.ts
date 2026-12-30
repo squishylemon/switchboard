@@ -39,7 +39,7 @@ export const RULE = {
   unused: 5,
   /** In debt by this many days of pay, on so many days in a row. */
   debtPay: 7, debtDays: 3,
-  /** Time the studio is open between the notice and the goodbye. */
+  /** Time between the notice and the goodbye in which the studio is open and pay runs. */
   notice: DAY,
   leaveDays: 7, skillDays: 30, noDays: 30, keepDays: 30, undoDays: 7, formerDays: 60
 } as const
@@ -109,7 +109,7 @@ export interface Staff extends StaffRules {
 export interface Terms {
   /** Marked "Stays": for good, or until then. */
   stays?: true | number
-  /** They leave once the studio has been open for `left` more ms. */
+  /** They leave once the studio has been open for `left` more ms while pay ran. */
   notice?: { at: number; why: string; left: number; rule: 'idle' | 'money' }
   /** Their last raise, and until when they don't ask again. */
   raisedAt?: number
@@ -125,7 +125,7 @@ export const backUntil = (f: Pick<Former, 'at'>): number => f.at + RULE.formerDa
 /** Whether something about letting go waits for the player. */
 export const goWaits = (s: { staff: Staff; workers: Worker[] }): boolean => !!s.staff.go || !!s.staff.short || s.workers.some((w) => w.notice)
 
-/** The earliest day somebody's notice can be over, if Switchboard runs whenever the studio is open. Null when that's far away. */
+/** The earliest day somebody's notice can be over, if somebody works whenever the studio is open. Null when that's far away. */
 export function lastDay(s: { hours: Hours }, now: number, left: number): number | null {
   const step = 15 * 60_000
   for (let t = now; t < now + 60 * DAY; t += step) {

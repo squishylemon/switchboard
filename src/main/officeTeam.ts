@@ -40,6 +40,8 @@ export interface Studio {
   item(sessionId: string, item: TranscriptItem, agent?: string): void
   usage(sessionId: string, messageId: string, u: any, agent?: string): void
   runtime(rt: SessionRuntime): void
+  /** The session's next message waits for a usage limit, in this folder; null when none does. */
+  queued?(sessionId: string, cwd: string | null): void
   /** The user allowed a tool call that waited for them. */
   allowed?(sessionId: string, toolUseId: string): void
   /** A tool call is about to run. A promise makes it wait: for a look at the files, and never for long. */

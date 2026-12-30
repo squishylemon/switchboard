@@ -19,9 +19,9 @@ import type { Network } from './network'
 import { Office, type OfficePlace, type OfficeWorld } from './office'
 import { exchange, keptAs, officesAside, retire, studiosAside, type Aside } from './officeFiles'
 import { GUARDED, type Studio, type Team } from './officeTeam'
-import { SHELLS, trace } from './officeTrace'
+import { mentions, SHELLS, trace, type FileChange, type Where } from './officeTrace'
 import { dataDir } from './paths'
-import { listSessions } from './sessions'
+import { listSessions, sessionFile } from './sessions'
 import { BOARD_SERVER, isBoard, type BoardTools } from './board/tools'
 import { SERVER, whenBroken, type OutreachAgents } from './outreach/agents'
 import type { DutyWorld, Finished, Person } from './outreach/duty'
@@ -37,6 +37,8 @@ interface Index {
   last: Record<string, string>
   names: Record<string, { name: string; founded: number; people: number }>
 }
+
+const LOOK_BACK_MS = 20_000
 
 export class Offices implements Studio {
   private open = new Map<string, Office>()
@@ -65,6 +67,8 @@ export class Offices implements Studio {
       allSessions: () => listSessions().map((s) => s.id),
       cwdOf: (sessionId) => this.cwdOf(sessionId)
     }
+    trace.heard = (list) => this.traced(list)
+    setTimeout(() => void this.lookBack(), LOOK_BACK_MS).unref()
     const file = join(this.dir, 'index.json')
     let known = existsSync(file)
     if (known) {
@@ -99,7 +103,7 @@ export class Offices implements Studio {
     this.tell()
   }
 
-  /** Pay and rent run in every studio while Switchboard does, whether anybody looks at it or not. */
+  /** Pay and rent run in every studio while somebody works in it, whether anybody looks at it or not. */
   private openAll(): void {
     for (const id of Object.keys(this.index.names)) {
       try {
@@ -108,6 +112,22 @@ export class Offices implements Studio {
         log({ kind: 'warn', summary: `Couldn’t open the studio ${id}: ${(e as Error).message}` })
       }
     }
+  }
+
+  /** Files that commands changed, for every studio whose people it could have been. */
+  private traced(list: FileChange[]): void {
+    const by = new Map<Office, (FileChange & { people: { who: string; name: string }[] })[]>()
+    for (const c of list) {
+      const offices = c.who.map((d) => this.for(d.sessionId))
+      const people = [...new Map(c.who.map((d, i) => offices[i]?.personOf(d) ?? { who: MANAGER, name: 'Claude' }).map((p) => [p.who, p])).values()]
+      for (const o of new Set(offices)) if (o) { const own = by.get(o) ?? []; own.push({ ...c, people }); by.set(o, own) }
+    }
+    for (const [o, own] of by) o.traced(own)
+  }
+
+  /** Once for every studio, when the app has had time to start. */
+  private async lookBack(): Promise<void> {
+    for (const o of [...this.open.values()]) await o.lookBack(sessionFile).catch((e) => log({ kind: 'warn', summary: `Office: ${(e as Error).message}` }))
   }
 
   /* ---------- Which office ---------- */
@@ -351,11 +371,19 @@ export class Offices implements Studio {
 
   before(sessionId: string, id: string, input: any): Promise<void> | null {
     if (id !== 'before' || !SHELLS.has(String(input?.tool_name)) || !input.tool_use_id || !this.for(sessionId)?.has(sessionId)) return null
-    const cwd = this.cwdOf(sessionId)
+    const command = String(input.tool_input?.command ?? '')
+    return trace.before(String(input.tool_use_id), this.where(sessionId, String(input.cwd ?? ''), command), command)
+  }
+
+  /** Where a call works: its session's folder, and those of other sessions that it's in or names. */
+  private where(sessionId: string, cwd: string, command: string): Where {
+    const home = this.cwdOf(sessionId)
+    const inside = (folder: string, path: string) => `${folderKey(path)}/`.startsWith(`${folderKey(folder)}/`)
     // An agent with a git worktree of its own works in there.
-    const own = /^.*[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/.exec(String(input.cwd ?? ''))?.[0]
-    const folder = own && folderKey(own).startsWith(folderKey(cwd) + '/') ? own : cwd
-    return folder ? trace.before(String(input.tool_use_id), folder, String(input.tool_input?.command ?? '')) : null
+    const own = /^.*[\\/]\.claude[\\/]worktrees[\\/][^\\/]+/.exec(cwd)?.[0]
+    const folder = own && inside(home, own) ? own : home
+    const others = home ? [...new Set(this.cwds.values())].filter((f) => f && !inside(home, f) && !inside(f, home) && ((cwd && inside(f, cwd)) || mentions(command, f))) : []
+    return { cwd: cwd || folder, folders: [folder, ...others.slice(0, 3)].filter(Boolean) }
   }
 
   /** The studio whose people work in a session. Null when they don't. */
@@ -427,12 +455,17 @@ export class Offices implements Studio {
   }
 
   item(sessionId: string, item: TranscriptItem, agent?: string): void {
+    const office = this.for(sessionId)
     // Whoever's call it is: it could change the same files as somebody else's.
     for (const b of item.blocks) {
-      if (b.kind === 'tool_use') trace.begin(b.id, `${sessionId}/${agent ?? ''}`, sessionId, this.cwdOf(sessionId), b.name, b.input)
-      else if (b.kind === 'tool_result') trace.end(b.toolUseId)
+      const doer = { sessionId, agent: agent ?? null }
+      if (b.kind === 'tool_use') trace.begin(b.id, doer, this.where(sessionId, '', SHELLS.has(b.name) ? String((b.input as any)?.command ?? '') : ''), b.name, b.input, !!office?.founded)
+      else if (b.kind === 'tool_result') {
+        const path = trace.end(b.toolUseId, b.isError)
+        if (path) office?.edited(doer, path)
+      }
     }
-    this.for(sessionId)?.item(sessionId, item, agent)
+    office?.item(sessionId, item, agent)
   }
 
   usage(sessionId: string, messageId: string, u: any, agent?: string): void {
@@ -446,11 +479,20 @@ export class Offices implements Studio {
     const busy = ['starting', 'running', 'waiting'].includes(rt.status) || rt.backgroundTasks > 0
     if (busy && !this.bound.has(id)) this.bound.set(id, this.of(id))
     if (busy) this.busy.add(id)
-    this.for(id)?.runtime(rt)
+    const mine = this.for(id)
+    mine?.runtime(rt)
+    // It may have waited in another studio before.
+    for (const o of this.open.values()) if (o !== mine) o.paidFor(id, null)
     if (busy === this.busy.has(id)) return
     this.busy.delete(id)
     this.bound.delete(id)
     this.tell()
+  }
+
+  /** Its first message may be the one that waits: then only the message knows the folder. */
+  queued(sessionId: string, cwd: string | null): void {
+    const mine = cwd === null || isOutside(sessionId, cwd) ? null : this.peek(this.bound.get(sessionId) ?? this.finder()(sessionId, cwd))
+    for (const o of this.open.values()) o.queued(sessionId, o === mine)
   }
 
   stop(): void {

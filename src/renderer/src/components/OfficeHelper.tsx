@@ -93,7 +93,7 @@ export function HelperPanel({ h, state, doing }: { h: Helper; state: OfficeState
           <div><dt>Pay</dt><dd>{amountText(HELPER_RATE)} a day</dd></div>
           <div><dt>Hired</dt><dd>{fmtDate(h.hiredAt, { month: 'long', year: true })}</dd></div>
         </dl>
-        <p className="o-dim">Paid with rent and power, around the clock like everybody’s wages.</p>
+        <p className="o-dim">Paid with rent and power, whenever everybody’s pay runs.</p>
       </section>
       <Sure ask={`Let ${h.name} go? You can ask them back until you hire somebody else.`} yes={`Let ${h.name} go`} onYes={() => void api.office.helper(state.id, 'go').catch(oops)}>
         {(ask) => <Btn look="bad" onClick={ask}>Let {h.name} go…</Btn>}

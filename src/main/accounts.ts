@@ -13,6 +13,7 @@ import { powershell } from './leftovers'
 import { log } from './log'
 import { cliEnv, dataDir, launchCommand } from './paths'
 import { store } from './store'
+import { tokens } from './tokens'
 
 const isWin = process.platform === 'win32'
 
@@ -550,6 +551,7 @@ export class AccountManager {
       ...a,
       usage: store.data.usage[a.id] ?? null,
       stats: store.data.stats[a.id] ?? {},
+      tokens: tokens.view(a.id, store.data.usage[a.id] ?? null, store.data.stats[a.id] ?? {}),
       liveSessions: this.liveCount(a.id),
       loginInProgress: this.logins.has(a.id),
       ...(this.resetStep.has(a.id) ? { freeReset: this.resetStep.get(a.id) } : {}),
@@ -871,6 +873,7 @@ export class AccountManager {
     acc.organization = null
     acc.subscriptionType = null
     delete store.data.usage[id]
+    tokens.forget(id)
     store.save()
     this.broadcast()
   }
@@ -898,6 +901,7 @@ export class AccountManager {
     if (dir) writeFileSync(`${dir}${REMOVED}`, '')
     store.data.accounts = store.data.accounts.filter((a) => a.id !== id)
     delete store.data.usage[id]
+    tokens.remove(id)
     for (const [sid, aid] of Object.entries(store.data.sessionAccounts)) if (aid === id) delete store.data.sessionAccounts[sid]
     store.save()
     this.broadcast()
@@ -939,7 +943,10 @@ export class AccountManager {
     if (!acc || !info) return
     const loggedIn = !!info.email || (info.tokenSource && info.tokenSource !== 'none')
     // What was read for somebody else says nothing about this one.
-    if (!sameEmail(acc.email, info.email)) delete store.data.usage[id]
+    if (!sameEmail(acc.email, info.email)) {
+      delete store.data.usage[id]
+      tokens.forget(id)
+    }
     acc.loggedIn = !!loggedIn
     acc.email = info.email ?? null
     acc.organization = info.organization ?? null
@@ -995,6 +1002,8 @@ export class AccountManager {
       log({ kind: 'info', accountId: id, summary: `A free limit reset was used for "${this.get(id)?.label ?? id}"` })
     }
     store.data.usage[id] = u
+    // Somebody else's limits don't belong to it.
+    if (same) tokens.reading(id, u, store.data.stats[id] ?? {})
     const acc = this.get(id)
     if (acc) {
       if (u.available) u.notices = readNotices(acc.dir)
