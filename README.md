@@ -6,6 +6,8 @@
 
 **A desktop app for Claude Code that's signed in to several accounts at once.**
 
+**If you end up loving my work any donations help!** https://buymeacoffee.com/squishylemon
+
 [![Latest release](https://img.shields.io/github/v/release/squishylemon/switchboard?label=release&color=c8623c)](https://github.com/squishylemon/switchboard/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform: Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)
